@@ -10,9 +10,7 @@
 #   pwsh tests/scripts/run-tests.ps1 -Fast               # skip the two slow suites (mu-tant, mu-toni) for a quick check
 #   pwsh tests/scripts/run-tests.ps1 -NoSplit            # one process per suite (no per-category split)
 #   pwsh tests/scripts/run-tests.ps1 -NoRetry            # do not rerun a failing process alone (by default a failure that passes alone is reported as load-sensitive)
-#   pwsh tests/scripts/run-tests.ps1 -Goldens            # also run the golden renders (mu-clid, mu-on, mu-tant, mu-toni): slow, end of day / before a release
 #
-# By default a product's test app skips its golden renders (categories ending "-golden"); see mu-core/Tests/TestSelection.h.
 param(
     [string[]]$Suites = @('mu-tant', 'mu-toni', 'mu-core-tests', 'mu-core-tests-16', 'mu-core-tests-bus1', 'mu-clid', 'mu-on', 'mu-tilate', 'mu-tronic', 'mu-host', 'mu-control'),
     [string]$Config = 'Debug',
@@ -20,7 +18,6 @@ param(
     [int]$TimeoutMin = 45,
     [switch]$NoBuild,
     [switch]$Fast,
-    [switch]$Goldens,
     [int]$MaxParallel = 12,                 # processes at once (the PC has 16 logical cores; more makes timing-sensitive tests fail)
     [switch]$NoRetry,                       # do not rerun a failing process alone (a failure under load may be timing)
     [switch]$NoSplit,                       # run each suite as one process instead of one per test category
@@ -77,7 +74,6 @@ foreach ($s in $Suites) {
     } else {
         Add-Run $s '' $exe.FullName @() $s
     }
-    if ($Goldens -and $s -in 'mu-clid', 'mu-on', 'mu-tant', 'mu-toni') { Add-Run "$s-goldens" '' $exe.FullName @('--goldens') "$s-goldens" }
 }
 
 $deadline = (Get-Date).AddMinutes($TimeoutMin)

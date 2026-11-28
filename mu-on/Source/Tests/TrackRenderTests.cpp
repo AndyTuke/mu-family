@@ -4,6 +4,8 @@
 // the RumbleEngine's own tail handling (cleared by reset, skipped once a silent feed has let it die away).
 // Formerly GrooveVoicesTests: the per-slot engine owner is gone, each Track holds its one engine.
 
+// This translation unit carries the allocation probe's global operator new / delete (test executable only).
+#define MU_ALLOCATION_PROBE_DEFINE_OPERATORS
 #include "Plugin/MuOnLimits.h"
 #include "Plugin/PluginProcessor.h"
 #include "Tests/ProcessorSeamHelpers.h"

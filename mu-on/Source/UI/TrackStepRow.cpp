@@ -394,9 +394,9 @@ void TrackStepRow::mouseDrag(const juce::MouseEvent& e)
         dropStep = step != dragOrigin && step < host.getTrack(slot).row.numSteps() ? step : -1;
         if (dropStep >= 0)
         {
-            const auto name = "Step " + juce::String(dragOrigin + 1);
-            const auto value = juce::String(dropCopy ? "Copy to step " : "Move to step ") + juce::String(dropStep + 1);
-            if (onStatusUpdate) onStatusUpdate(name, value); else mu_ui::reportStatus(*this, name, value);
+            const auto dropName  = "Step " + juce::String(dragOrigin + 1);
+            const auto dropValue = juce::String(dropCopy ? "Copy to step " : "Move to step ") + juce::String(dropStep + 1);
+            if (onStatusUpdate) onStatusUpdate(dropName, dropValue); else mu_ui::reportStatus(*this, dropName, dropValue);
         }
         repaint();
         return;

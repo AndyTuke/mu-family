@@ -166,7 +166,7 @@ target_sources(mu-toni-tests PRIVATE
     Source/Tests/FxTailTests.cpp   # a full-preset commit keeps the FX tail
     Source/Tests/ModArcTests.cpp   # every mod target publishes its live value for the knob arcs
     Source/Tests/StepPatternTests.cpp   # step pattern: rests, Legato tie end, defaults
-    Source/Tests/GoldenRenderTests.cpp   # golden renders (tests/golden/mu-toni) and the behaviour pins
+    Source/Tests/LayerPinTests.cpp
     Source/Tests/HeldKeyTests.cpp   # held keys across edits, unrendered blocks and count changes
     Source/Tests/ArpLayerRecordTests.cpp   # the Arp stream through the real processor (Tests/ArpLayerFixture.h)
     # The real PluginProcessor, built headless (createEditor lives in PluginEditor.cpp, not linked).

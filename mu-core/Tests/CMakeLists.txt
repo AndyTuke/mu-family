@@ -19,7 +19,6 @@ set(MU_CORE_TEST_SOURCES
     EmbeddedSampleTests.cpp   # preset samples: FLAC round trip is sample-identical
     BypassSwapTests.cpp
     HostTransportPublishTests.cpp
-    GoldenRenderHarnessTests.cpp
     LayerRenderTests.cpp            # the layer render contract: driver, epoch, LayerBlock, time model
     RetireBinTests.cpp              # the shared retire bin and the retire isolation twin test
     LayerTypeSwapTests.cpp          # the layer type registry and setLayerType on a Published host

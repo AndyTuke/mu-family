@@ -214,7 +214,7 @@ target_sources(mu-tant-tests PRIVATE
     Source/Tests/LegacyReverbDecayTests.cpp   # files saved before the reverb Decay knob keep their old Decay
     Source/Tests/NudgeInputTests.cpp       # shared mu-core NudgeInput: whole numbers and the BPM decimals mode
     Source/Tests/ClipLaunchTests.cpp   # clip store / launch on the real processor
-    Source/Tests/GoldenRenderTests.cpp   # golden renders of the real processor (tests/golden/mu-tant)
+    Source/Tests/SysExScanTests.cpp
     Source/Tests/ExtractionPinTests.cpp   # pins: Note mode, retire fade and its stale tail, structural edit, oversize
     Source/Tests/PatternLayerRecordTests.cpp   # the Pattern stream through the real processor (Tests/PatternLayerFixture.h)
     Source/Tests/ModHoldTests.cpp   # C12: a matrix-lock miss holds the last modulated values

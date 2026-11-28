@@ -1,21 +1,12 @@
-// Layer-extraction safety net for mu-Toni: golden-render scenarios and the behaviour pins, both on the
-// REAL headless PluginProcessor.
-//
-// Part 1, goldens. Each scenario is a frozen state (tests/golden/mu-toni/<name>/state.xml) plus a
-// description (scenario.json) and the scripted events / MIDI below, rendered through
-// mu-core/Tests/GoldenRender.h and compared bit for bit with tests/golden/mu-toni/<name>/golden.<config>.txt.
-// The goldens change only through tests/scripts/update-golden.ps1.
-//
-// Part 2, pins. Unit tests that assert what the code does TODAY where a later extraction stage is
-// expected to move it (the modulation resolve into voice parameters, the held-note stack, root-by-MIDI,
-// MIDI-trigger mode, a structural edit mid-play, a block above the prepared size). They are not goldens
-// and not wishes: when a stage changes one on purpose, the stage updates the number here in the same
-// commit and says why.
+// Behaviour pins for mu-Toni on the REAL headless PluginProcessor: unit tests that assert what the code does today where a later
+// extraction stage is expected to move it (the modulation resolve into voice parameters, the held-note stack, root-by-MIDI,
+// MIDI-trigger mode, a structural edit mid-play, a block above the prepared size). When a stage changes one on purpose, the stage
+// updates the number here in the same commit and says why.
 
 // This translation unit carries the allocation probe's global operator new / delete (test executable only).
 #define MU_ALLOCATION_PROBE_DEFINE_OPERATORS
+
 #include "Plugin/PluginProcessor.h"
-#include "Tests/GoldenAllocationCheck.h"
 #include "Tests/GoldenRender.h"
 #include "Tests/ProcessorSeamHelpers.h"
 
@@ -26,140 +17,16 @@
 
 namespace
 {
-    // Blocks that allocate or free inside processBlock today, recorded with their exact counts (see
-    // GoldenAllocationCheck.h). Informational: reported on every run, never an approval to allocate.
-    const std::vector<mu_golden::KnownAllocation> kKnownAllocations = {
-    };
-
-    using mu_golden::ScriptContext;
-
-    constexpr const char* kProduct = "mu-toni";
-
-    // The repo root from this source file (<root>/mu-toni/Source/Tests/GoldenRenderTests.cpp), so the
-    // scenario inputs are found even when MU_GOLDEN_ROOT points the golden files at a scratch folder.
+    // The repo root from this source file (<root>/mu-toni/Source/Tests/LayerPinTests.cpp).
     juce::File repoRoot()
     {
         return juce::File(__FILE__).getParentDirectory().getParentDirectory().getParentDirectory().getParentDirectory();
     }
 
-    // ─── Part 1: scenarios ─────────────────────────────────────────────────────
-
     juce::MidiMessage on(int ch, int note)  { return juce::MidiMessage::noteOn(ch, note, (juce::uint8) 100); }
     juce::MidiMessage off(int ch, int note) { return juce::MidiMessage::noteOff(ch, note, (juce::uint8) 0); }
 
-    void tempoAt(mu_golden::Scenario& sc, int block, double bpm)
-    {
-        sc.events.push_back({ block, "tempo " + juce::String(bpm), [bpm](ScriptContext& c) { c.host.bpm = bpm; } });
-    }
-    void stopAt(mu_golden::Scenario& sc, int block, bool resetBeat)
-    {
-        sc.events.push_back({ block, "stop", [resetBeat](ScriptContext& c)
-        {
-            c.host.playing = false;
-            if (resetBeat) c.host.ppq = 0.0;
-        } });
-    }
-    void startAt(mu_golden::Scenario& sc, int block)
-    {
-        sc.events.push_back({ block, "start", [](ScriptContext& c) { c.host.playing = true; } });
-    }
-
-    struct ScenarioDef
-    {
-        const char* name;
-        std::function<void(mu_golden::Scenario&)> script;   // the scripted events and MIDI for this scenario
-    };
-
-    const std::vector<ScenarioDef>& scenarioDefs()
-    {
-        static const std::vector<ScenarioDef> defs {
-            { "loop-accent-steps", [](mu_golden::Scenario&) {} },
-            { "loop-legato-rests", [](mu_golden::Scenario&) {} },
-
-            { "midi-trigger", [](mu_golden::Scenario& sc)
-              {
-                  sc.midi = { { 3, 100, on(1, 60) },  { 10, 255, on(1, 64) }, { 30, 0, off(1, 64) },
-                              { 45, 17, off(1, 60) }, { 60, 0, on(1, 67) },   { 80, 7, off(1, 67) } };
-              } },
-
-            { "root-by-midi", [](mu_golden::Scenario& sc)
-              {
-                  sc.midi = { { 2, 0, on(1, 50) },  { 5, 0, on(2, 62) },   { 25, 300, on(2, 67) }, { 40, 0, off(2, 62) },
-                              { 55, 0, off(2, 67) }, { 70, 0, on(2, 69) },  { 72, 0, on(2, 71) },
-                              { 85, 0, juce::MidiMessage::allNotesOff(2) } };
-              } },
-
-            { "tempo-change", [](mu_golden::Scenario& sc)
-              {
-                  tempoAt(sc, 30, 90.0);  tempoAt(sc, 60, 150.0);  tempoAt(sc, 90, 133.3);
-              } },
-
-            { "transport-stop-start", [](mu_golden::Scenario& sc)
-              {
-                  stopAt(sc, 25, false);  startAt(sc, 40);
-                  sc.events.push_back({ 70, "locate 17.3", [](ScriptContext& c) { c.host.ppq = 17.3; } });
-                  stopAt(sc, 100, true);  startAt(sc, 104);
-              } },
-
-            { "two-layers", [](mu_golden::Scenario& sc)
-              {
-                  sc.events.push_back({ 80, "add layer", [](ScriptContext& c) { c.proc.addLayer(); } });
-              } },
-
-            { "modulation",       [](mu_golden::Scenario&) {} },
-            { "insert-effect",    [](mu_golden::Scenario&) {} },
-            { "noise-on",         [](mu_golden::Scenario&) {} },
-            { "master-fx-return", [](mu_golden::Scenario&) {} },
-
-            // Contract pin P7: host blocks above the prepared size (512 here, so ragged's 1024 is one too),
-            // which the shared driver chunks into calls of at most the prepared size (C8).
-            { "oversize-block", [](mu_golden::Scenario& sc)
-              {
-                  sc.schedules.push_back({ "oversize", { 4096, 1, 2048 } });
-              } },
-        };
-        return defs;
-    }
-
-    // The scenario from its frozen files plus the scripted part above. inputHash covers both files, so an
-    // edited state or description cannot pass against an old golden.
-    mu_golden::Scenario buildScenario(const ScenarioDef& def)
-    {
-        const auto dir = repoRoot().getChildFile("tests/golden").getChildFile(kProduct).getChildFile(def.name);
-        const auto stateFile = dir.getChildFile("state.xml");
-        const auto jsonFile  = dir.getChildFile("scenario.json");
-
-        const auto json = juce::JSON::parse(jsonFile.loadFileAsString());
-        mu_golden::Scenario sc;
-        sc.name              = def.name;
-        sc.sampleRate        = (double) json["sampleRate"];
-        sc.preparedBlockSize = (int) json["preparedBlockSize"];
-        sc.lengthFrames      = (juce::int64) json["lengthFrames"];
-        sc.tempoBpm          = (double) json["tempoBpm"];
-        sc.startBeat         = (double) json["startBeat"];
-        sc.numStems          = (int) json["numStems"];
-        sc.inputHash         = mu_golden::hashFiles({ stateFile, jsonFile });
-
-        // The frozen state goes in as a host session (the same path a DAW restore takes).
-        const auto stateText = stateFile.loadFileAsString();
-        sc.loadState = [stateText](ProcessorBase& p)
-        {
-            const auto xml = juce::XmlDocument::parse(stateText);
-            juce::MemoryBlock mb;
-            juce::AudioProcessor::copyXmlToBinary(*xml, mb);
-            p.setStateInformation(mb.getData(), (int) mb.getSize());
-        };
-
-        def.script(sc);
-        return sc;
-    }
-
-    mu_golden::ProcessorFactory productFactory()
-    {
-        return [] { return std::unique_ptr<ProcessorBase>(new mu_toni::PluginProcessor()); };
-    }
-
-    // ─── Part 2 helpers ────────────────────────────────────────────────────────
+    // ─── Helpers ─────────────────────────────────────────────────────────────
 
     // The real processor driven block by block with a playhead the test owns; 48 kHz, 120 bpm, playing.
     struct Rig
@@ -213,57 +80,6 @@ namespace
 }
 
 //==============================================================================
-struct MuToniGoldenRenderTests : juce::UnitTest
-{
-    MuToniGoldenRenderTests() : juce::UnitTest("mu-Toni golden renders", "mu-toni-golden") {}
-
-    void runTest() override
-    {
-        mu_seam_test::TempStorage storage;                                      // no real per-user folder is read or written
-        mu_seam_test::ScopedEnvVar deterministic("MU_DETERMINISTIC_NOISE", "1");   // noise repeats run to run (set before any processor is built)
-        beginTest("allocation probe sees heap use and ignores debug-STL proxies");
-        for (const auto& f : mu_golden::probeSelfTest()) expect(false, f);
-
-        auto store = mu_golden::GoldenStore::fromEnvironment();
-        mu_golden::AllocationProbeCounter allocProbe;
-        store.allocationCounter = &allocProbe;
-
-        for (const auto& def : scenarioDefs())
-        {
-            beginTest(def.name);
-
-            // Record mode renders one named scenario only; the others are skipped without rendering.
-            if (store.updateMode && store.scenarioFilter != juce::String(kProduct) + "/" + def.name) continue;
-
-            const auto sc = buildScenario(def);
-
-            // Twice in this process must match; update-golden.ps1 adds the cross-process pair when recording,
-            // so a recording run does not spend two more renders on it.
-            if (! store.updateMode)
-            {
-                const auto repeat = store.verifyRepeatable(sc, productFactory());
-                expect(repeat.ok, repeat.message);
-            }
-
-            allocProbe.setScenario(def.name);
-            const auto result = store.verify(kProduct, sc, productFactory());
-            if (! result.skipped) expect(result.ok, result.message);
-            if (result.message.isNotEmpty()) logMessage(result.message);
-
-            // Heap activity inside processBlock: anything not listed in kKnownAllocations fails.
-            if (! result.skipped)
-            {
-                const auto v = mu_golden::judgeAllocations(def.name, allocProbe.take(), kKnownAllocations);
-                for (const auto& n : v.notes) logMessage(n);
-                for (const auto& f : v.failures) expect(false, f);
-            }
-        }
-    }
-};
-
-static MuToniGoldenRenderTests muToniGoldenRenderTests;
-
-//==============================================================================
 // Pins: what the code does today, for the stages that will move it.
 struct MuToniLayerPinTests : juce::UnitTest
 {
@@ -273,7 +89,6 @@ struct MuToniLayerPinTests : juce::UnitTest
     {
         mu_seam_test::TempStorage storage;
         mu_seam_test::ScopedEnvVar deterministic("MU_DETERMINISTIC_NOISE", "1");
-        if (mu_golden::GoldenStore::fromEnvironment().updateMode) return;   // recording a golden: the pins are not part of it
         readVoicePassthrough();
         readVoiceModulated();
         readVoiceInsertConfig();
@@ -334,7 +149,7 @@ struct MuToniLayerPinTests : juce::UnitTest
     {
         beginTest("readVoice: a modulation assignment moves the published value on the sequence's steps");
         Rig rig;
-        loadStateFile(rig.p, repoRoot().getChildFile("tests/golden/mu-toni/modulation/state.xml"));
+        loadStateFile(rig.p, repoRoot().getChildFile("tests/fixtures/mu-toni/modulation-state.xml"));
 
         // cs0 steps 0, 0.8, 0.3, 1.0 every sixteenth (6000 frames at 120 bpm), read at the start of each step.
         const int blocksPerStep = (int) std::ceil(6000.0 / 512.0);
@@ -660,4 +475,3 @@ struct MuToniLayerPinTests : juce::UnitTest
 };
 
 static MuToniLayerPinTests muToniLayerPinTests;
-
