@@ -46,6 +46,7 @@ PluginEditor::PluginEditor(PluginProcessor& p)
 
     setMainArea(&sidebar, &layerPanel);
     setMixerOverlay(&mixerOverlay);
+    settingsOverlay.addProgramChangeSection("Layer Presets", "Full Presets");   // Ch 1-8 → layers, Ch 9 → full; also MIDI Mapping
     setSettingsOverlay(&settingsOverlay);
 
     // A program change loaded a layer preset: refresh that layer if it is on screen.

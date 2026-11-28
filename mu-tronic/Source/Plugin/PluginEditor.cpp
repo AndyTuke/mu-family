@@ -118,6 +118,7 @@ PluginEditor::PluginEditor(PluginProcessor& p, const EditorOptions& options)
 
     setMainArea(singleSlot ? nullptr : &sidebar, &layerPanel);   // one slot: no sidebar
     setMixerOverlay(&mixerOverlay);
+    settingsOverlay.addProgramChangeSection("Layer Presets", "Full Presets");   // Ch 1-N → slots, Ch 9 → full; also MIDI Mapping
     setSettingsOverlay(&settingsOverlay);
 
     sidebar.setSelectedIndex(0);
