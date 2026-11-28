@@ -397,8 +397,8 @@ struct MuClidExtractionPinTests : juce::UnitTest
             Rig rig(1024);   // the golden scenarios prepare at 1024
             auto& p = rig.p;
             const auto text = juce::File(__FILE__).getParentDirectory().getParentDirectory().getParentDirectory().getParentDirectory()
-                                  .getChildFile("tests/golden/mu-clid").getChildFile(scenario).getChildFile("state.xml").loadFileAsString();
-            expect(text.isNotEmpty(), juce::String(scenario) + ": golden state.xml found");
+                                  .getChildFile("tests/fixtures/mu-clid").getChildFile(juce::String(scenario) + "-state.xml").loadFileAsString();
+            expect(text.isNotEmpty(), juce::String(scenario) + ": fixture state found");
             p.setStateInformation(text.toRawUTF8(), (int) text.getNumBytesAsUTF8());
             struct Life { const VoiceEngine* e = nullptr; int start = 0; };
             Life life[8][4];
