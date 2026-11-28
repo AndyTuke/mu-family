@@ -144,7 +144,7 @@ footer { border-top: 1px solid var(--border); padding: 48px 0 36px; }
 
   <main style="padding-top: 120px; padding-bottom: 100px;">
     <article class="art manual">
-      <div class="kicker">User manual &middot; Version 1.1</div>
+      <div class="kicker">User manual &middot; Version 1.2</div>
       <h1>mu-Clid Manual: Euclidean Sequencer Plugin User Guide</h1>
       <p class="lede">mu-Clid: Polyrhythmic Euclidean Sequencer.</p>
 <p>Prefer a file? <a href="manuals/mu-Clid-User-Manual.pdf">Download the manual as a PDF</a>. Back to <a href="mu-clid.html">mu-Clid</a> &middot; <a href="mu-clid-releases.html">release notes</a> &middot; <a href="guides.html">all guides</a>.</p>
@@ -334,7 +334,7 @@ footer { border-top: 1px solid var(--border); padding: 48px 0 36px; }
 <p>So a legato phrase holds at the Sustain level and plays the sample out (or is retriggered by the next hit) rather than fading on a key-up - there is no note-off to start a release. To make a sound die away between hits, shape it with Decay and Sustain rather than Release.</p>
 <h3 id="effects-insert-and-sends-pink">Effects: Insert and Sends (pink)</h3>
 <p>The Effects box holds the voice&#x27;s insert effect and its three FX sends. The sends are Effect, Delay and Reverb. The Effect send is labelled with the name of the mixer&#x27;s current effect, for example Phaser. Each send goes from 0 to 100 percent, default 0, and can be modulated. They are the same sends as on the channel strip in the Mixer.</p>
-<p>The insert is a per-voice character effect placed in the voice chain after the amp envelope, so feedback-based algorithms (Karplus, Vocoder) can ring on past the envelope&#x27;s release from their own internal state — a sustained Karplus pluck will continue after a short envelope decay. Available algorithms (alphabetical in the dropdown after None):</p>
+<p>The insert is a per-voice character effect placed in the voice chain after the amp envelope, so feedback-based algorithms (Karplus, Vocoder) can ring on past the envelope&#x27;s release from their own internal state — a sustained Karplus pluck will continue after a short envelope decay. Available algorithms (alphabetical in the dropdown after None; the twelve effects added later are listed last here, and described below):</p>
 <ul>
 <li><strong>None</strong> &mdash; bypass with no CPU cost</li>
 <li><strong>3-Band EQ</strong> &mdash; low shelf, mid peak with adjustable centre frequency, and high shelf</li>
@@ -354,6 +354,18 @@ footer { border-top: 1px solid var(--border); padding: 48px 0 36px; }
 <li><strong>Tape Sat</strong> &mdash; tape-style saturation; Drive, Output, Head Bump and Tone knobs</li>
 <li><strong>Vocoder</strong> &mdash; voice/carrier vocoder with internal pitched carrier; 20 analysis bands</li>
 <li><strong>Vocoder St</strong> &mdash; stereo Vocoder; independent analysis on left/right channels for preserved width</li>
+<li><strong>Auto Pan</strong> &mdash; sweeps the sound from side to side at constant loudness</li>
+<li><strong>Comb</strong> &mdash; tuned resonator, set by a frequency in Hz</li>
+<li><strong>Formant</strong> &mdash; vowel filter that makes the sound talk</li>
+<li><strong>Freq Shift</strong> &mdash; moves every frequency by the same number of Hz</li>
+<li><strong>Gate</strong> &mdash; silences the sound below a level</li>
+<li><strong>Lo-Fi</strong> &mdash; worn record and tape: wobble, hiss, crackle, tone loss</li>
+<li><strong>Pitch Delay</strong> &mdash; echo where each repeat is shifted in pitch</li>
+<li><strong>Stutter</strong> &mdash; tempo-locked repeater</li>
+<li><strong>Tape Delay</strong> &mdash; tape-style echo that darkens with each repeat</li>
+<li><strong>Tape Spring</strong> &mdash; multi-head tape echo with spring reverb</li>
+<li><strong>Tremolo</strong> &mdash; steady wobble in volume</li>
+<li><strong>Waveshaper</strong> &mdash; valve-style distortion with bias and sag</li>
 </ul>
 <p>Each algorithm exposes four slot knobs that take on algorithm-specific meanings. For example in Bitcrusher mode the slots are Bits, Rate, Dither, and LPF; in 3-Band EQ mode they are Low, Mid, Mid Hz, and High; in Karplus mode they are Note, Octave, Feedback, and LPF. The four knobs appear once you choose an algorithm other than None, and their labels update when you switch algorithm. A Gain Reduction arc sweeps anti-clockwise over the Output knob when Compressor or Limiter is active.</p>
 <h4 id="karplus">Karplus</h4>
@@ -369,11 +381,34 @@ footer { border-top: 1px solid var(--border); padding: 48px 0 36px; }
 <li><strong>Tone (200 Hz to 20 kHz, default 20 kHz)</strong> &mdash; a low-pass filter on the result. Turn it down to soften the top end.</li>
 </ul>
 <h4 id="chorus-flanger-and-phaser">Chorus, Flanger and Phaser</h4>
-<p>Chorus, Flanger and Phaser are also available as insert effects. They use the same sound as the Effect send of the same name, with a Mix knob to blend with the unprocessed signal. Inserts saved before this change may sound wider and thicker now.</p>
+<p>Chorus, Flanger and Phaser are also available as insert effects. They use the same sound as the Effect send of the same name, with a Mix knob to blend with the unprocessed signal. Inserts saved before this change may sound wider and thicker now. Flanger and Phaser can also follow the tempo with the insert&#x27;s Sync switch, on the same scale as Tremolo (1/64 up to four bars).</p>
 <ul>
 <li><strong>Chorus</strong> &mdash; Rate (0.05 to 8 Hz, default 0.8), Depth (default 50 percent), Delay (5 to 30 ms, default 15) and Mix (default 50 percent). A three-voice chorus with the voices spread across the stereo field.</li>
 <li><strong>Flanger</strong> &mdash; Rate (0.05 to 5 Hz, default 0.3), Depth (default 70 percent), Feedback (-95 to 95 percent, default 50) and Mix (default 50 percent). The left and right sweeps run a quarter of a cycle apart for width.</li>
 <li><strong>Phaser</strong> &mdash; Rate (0.05 to 5 Hz, default 0.4), Depth (default 80 percent), Feedback (0 to 90 percent, default 40) and Mix (default 50 percent). Six stages, with the left and right sweeps a quarter of a cycle apart.</li>
+</ul>
+<h4 id="delay-echo-and-spring-inserts">Delay, Echo and Spring Inserts</h4>
+<p>Three inserts add time-based effects. Tape Delay, Pitch Delay and Tape Spring can follow the tempo: switch the insert&#x27;s Sync on and the time (or rate) knob steps through 1 to 16 sixteenth notes instead of milliseconds.</p>
+<ul>
+<li><strong>Tape Delay</strong> &mdash; an echo with the feel of an old tape machine. Each repeat comes back a little darker, thinner in the bass and unsteady, so the echoes sit behind the sound instead of competing with it. Time (20 ms to 1 s, default 350 ms) sets the gap between repeats, and turning it bends the pitch of the repeats like changing the tape speed. Feedback (0 to 110 percent, default 40) sets how many repeats you hear; above 100 percent the echoes build up and swirl but the tape saturation keeps them from running away. Mix (default 30 percent) blends the echoes with the dry sound. Wear (default 40 percent) ages the tape: more wobble, more saturation and a duller top end on every repeat.</li>
+<li><strong>Pitch Delay</strong> &mdash; an echo where every repeat is shifted in pitch again, so the repeats climb or fall in steps. Pitch (-12 to +12 semitones, default +7) sets the shift per repeat: +7 gives a rising fifth cascade, -12 falling octaves. Time (20 ms to 1 s, default 350 ms) sets the gap between repeats. Feedback (0 to 95 percent, default 40) sets how many repeats you hear. Mix (default 30 percent) blends the echoes with the dry sound. Good for shimmering tails and trails that climb or fall.</li>
+<li><strong>Tape Spring</strong> &mdash; a multi-head tape echo with a spring reverb, in the style of a classic space echo. Mode (1 to 12, default 7) chooses which of the three tape heads play and whether the spring is added: 1 to 3 are single heads, 4 is heads 2 and 3 together, then the same choices with the spring added, and 12 is the spring alone. Rate (default 50 percent) is the tape speed, from slow with long repeats to fast with short ones; turning it bends the pitch of the repeats. Intensity (default 35 percent) sets how much of the repeats is fed back. Mix (default 50 percent) sets the amount of echo and spring added to the dry sound, which is never touched.</li>
+</ul>
+<h4 id="tremolo-auto-pan-and-gate-inserts">Tremolo, Auto Pan and Gate Inserts</h4>
+<p>Three inserts move or shut the level of the sound. Tremolo and Auto Pan can follow the tempo with the insert&#x27;s Sync switch: the Rate knob then steps through 1/64, 1/32 and 1/16, then 2 to 64 sixteenth notes (up to four bars).</p>
+<ul>
+<li><strong>Tremolo</strong> &mdash; a steady wobble in volume. Rate (0.1 to 20 Hz, default 4) is the speed and Depth (default 60 percent) is how deep the dips go. Shape picks the wave (Sine, Triangle or Square; Square is gently rounded so it does not click). Phase (0 to 100 percent, default 0) offsets the left and right channels from each other; at 100 percent they swing in opposition and the sound moves from side to side. Use it for classic amp tremolo or choppy rhythmic pulsing.</li>
+<li><strong>Auto Pan</strong> &mdash; sweeps the sound from side to side across the stereo field with no change in loudness. Rate (0.1 to 20 Hz, default 0.5) is the speed. Depth (default 60 percent) is how far it swings from the centre; at 100 percent it reaches full left and full right. Shape picks Sine, Triangle or Square. Centre (-100 to +100 percent, default 0) moves the middle of the sweep, and at Depth 0 it works as a plain pan control. It works on stereo sounds; a mono sound passes through unchanged.</li>
+<li><strong>Gate</strong> &mdash; silences the sound when it falls below a level, to tighten tails and cut noise or ring. Threshold (-80 to 0 dB, default -40) is the level the sound must rise above to open the gate. Range (-80 to 0 dB, default -60) is how far a closed gate turns the sound down: -80 shuts it fully, 0 does nothing. Attack (0.1 to 50 ms, default 1) is how quickly the gate opens, and Release (5 ms to 2 s, default 150 ms) is how quickly it closes again. The gate has no Mix knob. It looks 2 ms ahead, so it is already open when a hit arrives and does not click, even when a new hit comes while it is still closing; the sound comes out 2 ms late. The Threshold knob shows two thin rings on its own -80 to 0 dB scale: the green outer ring grows from the start of the knob&#x27;s sweep with the incoming level, and the orange inner ring grows back from the end of the sweep with how much the gate is cutting. Set Threshold just above where the green ring sits between hits.</li>
+</ul>
+<h4 id="waveshaper-comb-freq-shift-formant-stutter-and-lo-fi-inserts">Waveshaper, Comb, Freq Shift, Formant, Stutter and Lo-Fi Inserts</h4>
+<ul>
+<li><strong>Waveshaper</strong> &mdash; valve-style distortion that adds warm even harmonics and reacts to how loud the sound is. Drive (default 30) pushes the signal in, Output (-24 to 0 dB) sets the level after it, Bias (default 30 percent) shifts the working point for a more lopsided, richer tone, and Sag (default 30 percent) lets loud passages squash the gain and recover slowly, like a tired valve power supply.</li>
+<li><strong>Comb</strong> &mdash; a resonator that rings at a pitch you set, colouring whatever passes through it with a metallic or hollow tone. It is tuned by the Freq knob in Hz (20 Hz to 5 kHz, default 220), not by note, and it does not follow the played note; to tune it to a note, set Freq by hand or move it with a modulator. Feedback (-95 to +95 percent, default 70) sets how long it rings; negative values give a hollow tone an octave lower. Damping (default 30 percent) darkens the ringing so it dies away sooner. Mix (default 50 percent) blends with the dry sound.</li>
+<li><strong>Freq Shift</strong> &mdash; moves every frequency in the sound up or down by the same number of Hz, which makes bell-like, metallic or phasing sounds that are not in tune with the original (unlike a pitch shifter). Shift (-1000 to +1000 Hz, default 60) is the coarse amount and Fine (-20 to +20 Hz) is added to it; small values give slow, swirling beats. Feedback (0 to 80 percent) feeds the result back for rising or falling spirals of repeats. Mix (default 50 percent) blends with the dry sound. Accuracy note: the shifting is cleanest from about 90 Hz upward at 44.1 kHz (about 380 Hz at 192 kHz); content below that low edge leaks a faint copy shifted the opposite way.</li>
+<li><strong>Formant</strong> &mdash; a vowel filter that makes the sound talk. Vowel (0 to 100 percent, default 0) morphs smoothly through A, E, I, O and U; Shift (-12 to +12 semitones) moves all the vowel peaks up for a smaller, brighter throat or down for a larger one; Resonance (default 40 percent) narrows the peaks from breathy to nasal and ringing; Mix (default 100 percent) blends with the dry sound. It works well on drones, pads and samples, and Vowel is a good knob to modulate.</li>
+<li><strong>Stutter</strong> &mdash; repeats the last slice of sound, like a glitch or beat-repeat effect. Size (5 to 500 ms, default 125 ms) is the length of the slice; with Sync on it is 1 to 16 sixteenth notes (capped at 2 seconds). Repeat (default 50 percent) is the chance that each slice is repeated: 0 never stutters and 100 stutters constantly; a repeat plays the slice four times, then returns to the live sound. Direction chooses Fwd, Rev or Alt (forwards, then backwards). Mix (default 100 percent) blends with the dry sound. Stutter is locked to the tempo but not to the bar: its slices are counted from when the layer or preset starts, so it cannot be made to start exactly on a bar line.</li>
+<li><strong>Lo-Fi</strong> &mdash; the sound of a worn record or tape. Wobble (default 25 percent) adds the pitch drift of wow and flutter. Noise adds steady hiss. Crackle adds random vinyl pops. Tone (500 Hz to 20 kHz, default 6 kHz) rolls off the highs of the music itself, not of the added hiss and pops; at 20 kHz it is open. Each knob is an amount that is zero when turned down, so there is no Mix knob: with Wobble, Noise and Crackle at 0 and Tone at 20 kHz the sound passes through unchanged.</li>
 </ul>
 <h4 id="vocoder-and-vocoder-stereo">Vocoder and Vocoder Stereo</h4>
 <p>Vocoder analyses the incoming sample as a modulator signal and shapes a pitched internal carrier with the resulting spectral envelope across 20 bands. The Wave knob picks the carrier waveform (Sine, Saw, White, Pink); for Sine and Saw the Note and Octave knobs set the pitch and Unison stacks up to seven detuned voices for width. The two noise carriers (White, Pink) grey out Note, Octave, and Unison since they have no fundamental pitch. Vocoder Stereo uses the same algorithm but with independent analysis on left and right channels — preserves stereo width from the source sample at extra CPU cost.</p>
@@ -425,7 +460,7 @@ footer { border-top: 1px solid var(--border); padding: 48px 0 36px; }
 <h3 id="fx-send-behaviour">FX Send Behaviour</h3>
 <p>All three FX sends (Effect, Delay, Reverb) on rhythm channels are standard parallel sends. The dry signal always passes to the master bus at the channel fader level, and the send knob adds a copy of the channel signal — scaled by the send amount — into the FX return bus. Turning a send up never reduces the dry signal.</p>
 <h3 id="master-inserts">Master Inserts</h3>
-<p>Two compact insert panels, Insert 1 and Insert 2, sit beside the Master strip. Each provides the same algorithm set as the per-rhythm voice insert (None plus the fourteen effects, including Karplus, Overdrive and the Vocoders). The summed output passes through Insert 1, then Insert 2, after the master fader.</p>
+<p>Two compact insert panels, Insert 1 and Insert 2, sit beside the Master strip. Each provides the same algorithm set as the per-rhythm voice insert (None plus the 29 effects, including Karplus, Overdrive and the Vocoders). The summed output passes through Insert 1, then Insert 2, after the master fader.</p>
 <h3 id="fx-rows">FX Rows</h3>
 <p>Three bordered panels below the channel strips for Effect, Delay, and Reverb. Each has an on/off toggle, an algorithm dropdown, and parameter knobs. See Chapter 13.</p>
 <h3 id="multi-bus-output-daw">Multi-Bus Output (DAW)</h3>
@@ -559,14 +594,16 @@ footer { border-top: 1px solid var(--border); padding: 48px 0 36px; }
 <ul>
 <li><strong>MIDI Clock, Source (standalone)</strong> &mdash; Internal, or MIDI In to follow an external clock. With MIDI In, the Messages choice and the Sync offset field appear (see MIDI Clock Sync).</li>
 <li><strong>MIDI Mode (DAW)</strong> &mdash; Free or Note (see MIDI Mode).</li>
-<li><strong>MIDI Program Change</strong> &mdash; the Rhythm Preset Table and Main Preset Table buttons (see MIDI Program Change to Preset).</li>
+<li><strong>MIDI Program Change</strong> &mdash; the Rhythm Preset Table and Main Preset Table buttons (see MIDI Program Change to Preset), and MIDI Mapping... (see below).</li>
 </ul>
 <p>Locations:</p>
 <ul>
 <li><strong>Sample Library</strong> &mdash; the folder the sample browser opens in. Browse… chooses another folder; Default goes back to the standard one.</li>
 <li><strong>Content Folder</strong> &mdash; where mu-Clid keeps presets, rhythm presets and samples. Browse… and Default work the same way.</li>
 </ul>
+<p>MIDI Mapping..., beside the program-change buttons, opens the MIDI Mapping page: the list of your controller mappings. Click Add mapping, then move a knob or fader, or press a pad or key, on your controller; the row shows what it heard, for example CC 21 Ch 1. Then choose its Action: Parameter (click Choose parameter... to pick the control it turns; knobs and faders only, not notes), Play / Stop, Play, Stop, Mute layer, Solo layer or Select layer (with the layer it acts on), Launch clip, Launch scene, Next clip or Previous clip, Next preset, Previous preset, or Panic. Learn on a row listens again for a new control; it gives up after ten seconds or when you press Esc. Delete removes a row, and Clear all removes every mapping after asking. Mute / solo timing (Off, Beat or Bar) sets whether mute and solo from your controller happen at once or wait for the next beat or bar. Mappings are kept by the app, not in presets, so they stay the same whichever preset you load. Close returns to Settings.</p>
 <p>A Contact Support link at the bottom of the page is there when you need help. The Settings page also has a Send Feedback link (feedback@transwarp.me) beside Contact Support.</p>
+<p>Bounce to WAV... (standalone only), at the bottom right of the Settings page, records what you have built to a WAV file. Set Length (1 to 300 seconds, default 8), Tail (0 to 30 seconds, default 1: extra time at the end so delays and reverbs can ring out) and the sample rate (44100, 48000, 88200 or 96000 Hz; it starts at the rate the app is running at). Choose file... picks where it goes; the default is a file named after the loaded preset with _bounced.wav at the end, in the Bounces folder of the app&#x27;s content folder. Click Bounce: the app renders from the start, the live transport pauses while it works, and a message tells you where the 24-bit file was saved. In a DAW, use the DAW&#x27;s own export instead.</p>
 <figure><img src="manual-images/mu-clid-manual-settings.webp" alt="Settings overlay open over the main window." width="1100" height="697" loading="lazy"><figcaption>Settings overlay open over the main window.</figcaption></figure>
 <h3 id="update-check">Update Check</h3>
 <p>mu-Clid can tell you when a newer version is available. Once a day it asks the transwarp.me website for the latest version number. When a newer version exists, a small Update available link appears at the right of the Status Bar, beside the Support link. Hover over it to see which version is out and which one you have.</p>
@@ -612,7 +649,7 @@ footer { border-top: 1px solid var(--border); padding: 48px 0 36px; }
 <li>Steps per generator: 1 to 64</li>
 <li>Voices per rhythm: 4-voice polyphonic pool with round-robin steal</li>
 <li>Filter types: 16 (LP / HP / BP at 6, 12, and 24 dB per octave; Notch 12/24; AP 12; Comb + / Comb −; Peak; Lo Shelf; Hi Shelf)</li>
-<li>Insert effects: 14 plus None (Soft Clip, Hard Clip, Fold, Bitcrusher, Clipper, 3-Band EQ, Compressor, Limiter, Ring Mod, Tape Sat, Overdrive, Karplus, Vocoder, Vocoder Stereo) — on both the per-rhythm voice insert and the master insert</li>
+<li><strong>Insert effects: 29 plus None</strong> &mdash; on both the per-rhythm voice insert and the master insert</li>
 <li>Modulators per rhythm: 8 (smooth LFO or stepped)</li>
 <li>Modulation assignments: up to 64 per rhythm</li>
 <li>Output buses (DAW): up to 10 stereo (Master + 8 Direct Outs + FX Returns)</li>
