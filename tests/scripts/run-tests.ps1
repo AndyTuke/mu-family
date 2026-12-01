@@ -15,6 +15,7 @@ param(
     # The *-layer-tests render each layer with no processor against the same recorded stream hash as the product and
     # mu-Tronic suites; they are listed so a stale hash pin fails the sweep instead of hiding in an unrun target.
     [string[]]$Suites = @('mu-tant', 'mu-toni', 'mu-core-tests', 'mu-core-tests-16', 'mu-core-tests-bus1', 'mu-clid', 'mu-on', 'mu-tilate', 'mu-tronic', 'mu-host', 'mu-control',
+                          'mu-clid-midi', 'mu-toni-midi', 'mu-link',
                           'mu-tant-layer-tests', 'mu-toni-layer-tests', 'mu-clid-layer-tests', 'mu-on-layer-tests'),
     [string]$Config = 'Debug',
     [string]$BuildDir = (Join-Path (Split-Path $PSScriptRoot -Parent | Split-Path -Parent) 'build'),

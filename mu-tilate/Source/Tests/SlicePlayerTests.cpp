@@ -3,7 +3,12 @@
 
 #include "Audio/SlicePlayer.h"
 
+#include "Tests/AliasMeasure.h"   // mu-core: the shared alias measurement
+
 #include <juce_core/juce_core.h>
+
+#include <cmath>
+#include <vector>
 
 using namespace mu_tilate;
 
@@ -144,3 +149,56 @@ struct SlicePlayerTests : public juce::UnitTest
 };
 
 static SlicePlayerTests slicePlayerTests;
+
+// What re-pitching puts below Nyquist that is not a harmonic: a band-limited saw played at rate 1 to 4. The read is a
+// Catmull-Rom interpolation with no low-pass ahead of it, so above rate 1 the source's top octave folds. Measured and logged
+// for the decision on anti-aliasing; only finite output is asserted.
+struct SlicePlayerAliasMeasure : public juce::UnitTest
+{
+    SlicePlayerAliasMeasure() : juce::UnitTest("Slice player: re-pitch alias measure", "mu-tilate") {}
+
+    void runTest() override
+    {
+        beginTest("a band-limited 523 Hz saw re-pitched at rate 1, 2, 3 and 4: strongest alias and floor (logged)");
+        {
+            constexpr int kOrder = 15, kLen = 1 << kOrder, kSettle = 2048;
+            constexpr double kF0 = 523.0;   // sr / f0 is not a whole number at any of the rates, so folds fall between harmonics
+
+            // The source: every saw harmonic below Nyquist (45 of them), so all of the source is legitimate and any fold is the player's.
+            const int srcLen = (kSettle + kLen) * 4 + 64;
+            juce::AudioBuffer<float> src(1, srcLen);
+            for (int i = 0; i < srcLen; ++i)
+            {
+                double acc = 0.0;
+                for (int k = 1; (double) k * kF0 < 0.5 * kSr; ++k)   // additive band-limited saw
+                    acc += std::sin(6.283185307179586 * kF0 * (double) k * (double) i / kSr) / (double) k;
+                src.setSample(0, i, (float) (0.5 * 2.0 / 3.141592653589793 * acc));
+            }
+
+            for (const float rate : { 1.0f, 2.0f, 3.0f, 4.0f })
+            {
+                SlicePlayer player; player.prepare(kSr);
+                SliceParams sp; sp.rate = rate;
+                player.trigger(&src, { 0, srcLen }, sp);
+                // Render in 512-sample blocks; the player adds into the buffer, so each block starts cleared.
+                std::vector<float> out((size_t) (kSettle + kLen));
+                juce::AudioBuffer<float> buf(1, 512);
+                for (int s = 0; s < (int) out.size(); s += 512)
+                {
+                    const int n = juce::jmin(512, (int) out.size() - s);
+                    buf.clear();
+                    player.render(buf, n);
+                    for (int i = 0; i < n; ++i) out[(size_t) (s + i)] = buf.getSample(0, i);
+                }
+                const auto r = mu_test::alias::analyse(out, kSettle, kOrder, kF0 * (double) rate, kSr);
+                logMessage("rate " + juce::String(rate, 0) + " (" + juce::String(kF0 * rate, 0) + " Hz): strongest "
+                           + juce::String(r.strongestDb, 1) + " dB at " + juce::String(r.strongestHz / 1000.0, 2) + " kHz, below 15 kHz "
+                           + juce::String(r.audibleDb, 1) + " dB at " + juce::String(r.audibleHz / 1000.0, 2) + " kHz, floor "
+                           + juce::String(r.floorDb, 1) + " dB");
+                expect(r.finite, "the re-pitched output is finite");
+            }
+        }
+    }
+};
+
+static SlicePlayerAliasMeasure slicePlayerAliasMeasure;

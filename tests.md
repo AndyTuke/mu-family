@@ -8,6 +8,8 @@ Three test layers run for every release:
 | Audio behaviour | Python pipeline rendering presets via the standalone's `--render` CLI, then asserting on the WAV | `python tests/scripts/run-listening-tests.py --config Release` |
 | Manual smoke | 25-step walkthrough of the standalone UI | [docs/mu-clid/TestPlan.md](docs/mu-clid/TestPlan.md) |
 
+The unit-test sweep is `pwsh tests/scripts/run-tests.ps1`. Since 2026-12-01 its default list also holds `mu-clid-midi`, `mu-toni-midi` and `mu-link` (they were built but never run by the sweep); first sweep run of the three: Pass, 81 / 15 / 86 results, 0 failures (Debug, build 1501).
+
 The audio pipeline is the one most often forgotten — wire it into the same shell that runs the C++ unit tests on Release builds.
 
 ---
@@ -234,6 +236,16 @@ Not tested, and why:
 - **mu-Tant and mu-Clid Note-mode MIDI scans under the allocation probe**: need Note mode set up on the real processors with a SysEx in `processBlock`; not attempted without a compiler. The shared `MidiClockSync` scan and the raw-byte helpers they call are covered.
 - **Ladder (24 dB) Bp24 / Notch24 band-pass gain**: the product row leaves it unverified, so there is nothing to assert yet.
 
+### Alias measures (row 1851, logged only)
+
+Measurements for the anti-aliasing decision, not regression tests: each logs its numbers and asserts only finite output. The shared analyser `mu-core/Tests/AliasMeasure.h` takes a 32768-sample Blackman-Harris spectrum (48 kHz), masks DC and every true harmonic of the tone below Nyquist (+-8 bins), and reports the strongest remaining tone relative to the fundamental (anywhere, and below 15 kHz), and the floor (all non-harmonic power over all power). Tones avoid frequencies that divide 48 kHz (1990 rather than 2000 Hz, 1010 / 4040 rather than 1 / 4 kHz), or the folds would land on harmonics and hide. The drive and wavetable measures run in the default `mu-core-tests` run (about 2 s in Debug); the re-pitch one in the default `mu-tilate` category.
+
+| Coverage | File | Status |
+|---|---|---|
+| **Voice filter drive** (`MultiModeFilter`, LP12 at 20 kHz, resonance 0, 0.5 sine at 1990 / 5000 / 9000 Hz, drive 0.5 and 1.0): the product path, the same curve plain and with first-order ADAA computed in the test (antiderivative log cosh y above 0, -y - ln(1 - y) below). Strongest alias below 15 kHz, product / ADAA: drive 0.5: -67.3 / -76.2, -44.6 / -55.4, -31.4 / -47.1 dB; drive 1.0: -54.6 / -63.6, -30.0 / -40.9, -23.0 / -40.8 dB (2, 5, 9 kHz). Strongest anywhere (near Nyquist, where the LP12 at 20 kHz already helps the product): drive 1.0 at 9 kHz product -19.8, plain -13.4, ADAA -19.4 dB. Cost of the drive stage per sample, plain / ADAA: Debug 9.2 / 21.4 ns (2.3x); Release (a stand-alone `cl /O2` copy of the two loops, not the product build) 3.9 / 8.7 ns (2.25x) | `mu-core/Tests/AliasMeasureTests.cpp` (`DriveAliasMeasureTest`) | Run (measure), Debug, build 1501, 2026-12-01: logged, 0 failures (mu-core-tests 1005 results; the tree also held uncommitted `VoiceEngine.cpp` / `DelaySlot.cpp` edits, outside the measured paths) |
+| **Wavetable oscillator** (factory "Saw Morph" at position 1, 1010 and 4040 Hz): unmodulated spectrum, and the error against an ideal render of the same mip's harmonics (with the linear-interpolation droop, harmonics past the instantaneous Nyquist dropped) unmodulated, under exponential FM x0.5..x2 and through-zero FM x-1..x3 (137 Hz sine modulator). 1010 Hz (mip 32): strongest alias -38.9 dB at 23.8 kHz, below 15 kHz -47.7 dB, floor -33.7 dB; interpolation images -26.9 dB of the signal; harmonics folded past Nyquist under FM -31.8 dB, TZFM -23.4 dB. 4040 Hz (mip 8): strongest -26.5 dB at 23.8 kHz, below 15 kHz -35.4 dB, floor -25.2 dB; images -21.0 dB; folds under FM -26.9 dB, TZFM -16.7 dB | `mu-core/Tests/AliasMeasureTests.cpp` (`WavetableAliasMeasureTest`) | Run (measure), as above |
+| **mu-Tilate re-pitch** (`SlicePlayer`, Catmull-Rom read, a band-limited 523 Hz saw with every harmonic below 24 kHz, rate 1 / 2 / 3 / 4): strongest alias -109.2 (rate 1, the analyser's floor) / -27.2 / -24.1 / -21.6 dB, below 15 kHz -109.2 / -30.1 / -26.8 / -24.1 dB, floor -101.8 / -18.6 / -15.8 / -14.0 dB. Above rate 1 the source's top octave folds whole: there is no low-pass ahead of the read | `mu-tilate/Source/Tests/SlicePlayerTests.cpp` (`SlicePlayerAliasMeasure`) | Run (measure), Debug, build 1501, 2026-12-01: logged, 0 failures (category `mu-tilate`, 107 results) |
+
 ### DSP audit 2026-12-01 (rows 1842 to 1845)
 
 Regression tests for the audit fixes in build 1499. Each case would fail on the code before the fix: the insert and filter cases carry a control run that shows the old state still ringing without the switch, the mixer cases bound the step a hard gain switch would make (the whole return or dry level). Not confirmed against a reverted build.
@@ -382,6 +394,7 @@ cmake --build build --target mu-tilate-tests --config Debug && build/mu-tilate/m
 | Coverage | File | Status |
 |---|---|---|
 | `SlicePlayer` (8): native-rate playback exact then stops, mono in both channels, neighbours never leak, rate 2, reverse, edge fades, a new slice cuts the sounding one through the cut fade (no step over the fade's limit), a slice past the loop end is clamped | `SlicePlayerTests.cpp` | Debug, 2026-11-01, pass |
+| Re-pitch alias measure (`SlicePlayerAliasMeasure`, logs only): a band-limited saw at rate 1 to 4; numbers under "Alias measures (row 1851)" in the audit-fix section | `SlicePlayerTests.cpp` | Run (measure), Debug, build 1501, 2026-12-01 |
 | Slice shaping (11): pitch, equal-power pan, low-pass / high-pass / band-pass level, amp attack, looping slice (past its end, shorter than the step, no jump at the loop point), a second pre-fade does not cut the first, a pre-fade is its own voice (survives a slice trigger and cut), stretched slice at 192 kHz | `SliceShapingTests.cpp` | Debug, 2026-11-01, pass |
 | Stretched slice (9): 1.5x lasts 1.5x, compression ends early, dry head is the source for the hold, pitch and level kept, no neighbour leak, Strength 0 has no dry head, cut by a new slice, trigger and render allocate nothing (with a proof that the probe counts) | `StretchSliceTests.cpp` | Debug, 2026-11-01, pass |
 | Stretched-slice prime perf probe (`StretchPrimePerfProbe`, category `mu-tilate-perf`, logs only, never fails; runs only by name: `mu-tilate-tests mu-tilate-perf`, excluded from the default run and from `run-tests.ps1`): times a Strength-0 stretched trigger (the `outputSeek` prime), 16 back to back (one player each, as on one mu-Tronic step) and the mean / worst 64-sample render block, at 48 and 192 kHz, both windows, ratios 0.25 / 1.5 / 4. Measured 2026-12-01, build 1500, Release (scratch tree): one trigger 0.8 ms (48k default) / 0.2 ms (48k short) / 5.2 ms (192k default) / 1.2 ms (192k short) against deadlines of 1.333 / 0.333 ms; 16 triggers 13 / 3.1 / 103 / 24 ms. Debug is about 20x slower. Not a pass/fail record: it is the measurement behind the trigger-time prime finding | `StretchSliceTests.cpp` | Run (probe), Debug and Release, build 1500, 2026-12-01 |
@@ -462,7 +475,7 @@ The render tests drive `MidiRhythmCore` (the audio path `PluginProcessor` delega
 | Sample-accurate timing: at 90 / 140 / 240 BPM every step note-on lands on the same sample (within 1) at block 64 and block 4096, none dropped, gaps match the step length; a transport jump back across a step boundary mid-run fires no step twice and keeps a regular grid; a tempo ramp 100 to 200 BPM (beat summed per block) gives one note per step at block 64 and 1024, count within 1 of the integral of the tempo; all end with matched note pairs | `MidiRenderTests.cpp` |
 | Parameter change off the message thread: the listener allocates nothing (operator new counted on that thread against the host-notification baseline), the field is written at once, the pattern rebuild waits for the message thread, `mstrLoop` set | `MidiRenderTests.cpp` |
 
-**Current status:** Pass, 81 results, 0 failures (Debug; run reported by the main conversation, build number not recorded here; the 3 sample-timing results were added after build 1300). Mutation check: removing the lock-skip flush, or rebuilding the pattern on the calling thread, makes the render tests fail.
+**Current status:** Pass, 81 results, 0 failures (Debug, build 1501, 2026-12-01, run by the test-steward through `run-tests.ps1`, which now runs this suite by default). Mutation check: removing the lock-skip flush, or rebuilding the pattern on the calling thread, makes the render tests fail.
 
 ---
 
@@ -480,7 +493,7 @@ cmake --build build --target mu-link-tests --config Debug && build/mu-link/mu-li
 | Client: the server can request a depth and the client follows it (a withdrawn request returns to the client's own depth), default depth, depth clamps (ring maximum, floor of one render chunk, negatives), underrun count and output latency read back, a depth sweep | `mu-link/Source/Tests/ClientTests.cpp` |
 | Window: Latency Low / Normal / High asks every connected slot for 2048 / 0 (the app's own default) / 8192 and is remembered with the settings; the Dropouts lamp goes red on an underrun, latches amber, and clears on a click or a Latency change | `mu-link/Source/Tests/MuLinkWindowTests.cpp` |
 
-**Current status:** Pass, 81 results, 0 failures (Debug, build 1409).
+**Current status:** Pass, 86 results, 0 failures (Debug, build 1501, 2026-12-01, run by the test-steward through `run-tests.ps1`, which now runs this suite by default).
 
 **Latency coverage and gaps:** covered are the three choices, the protocol-v4 request field, the underrun counter, the client following the server depth, depth clamps and the lamp. Not covered: the MIDI due-time compensation and listening re-validation of each Latency setting on real devices (hardware items), and the literal value 4096 (the test compares the client default with `kDefaultTargetDepthFrames`, which is defined as `kDefaultClientDepthFrames`, so changing the constant would not fail a test).
 
