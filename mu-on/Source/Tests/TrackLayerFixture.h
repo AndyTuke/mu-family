@@ -75,10 +75,10 @@ namespace mu_on_fixture
     };
 
     // The streams' hash as recorded (both targets must reproduce it).
-    constexpr std::uint64_t kRecordedHash = 0x668b5c255e9167aeull;
+    constexpr std::uint64_t kRecordedHash = 0xcce15aa2d2b2a4bdull;
 
     // ── One non-Rumble Track alone ───────────────────────────────────────────────────────────────────────────────
-    // The same scenario on slot 0 for each of the five engines a mu-Tronic slot can lock (Kick, Bass, Hat, Snare, FM Perc): the
+    // The same scenario on slot 0 for each of the six engines a mu-Tronic slot can lock (Kick, Bass, Hat, Snare, FM Perc, Chord): the
     // real mu-On processor (mu-on-tests, an unlocked track told its engine by `t0_eng`) and a mu-Tronic slot of the
     // type (mu-tronic-tests, a locked track) must both hash channel 0's pre-mixer stream, kBlocks blocks long, to
     // kSingleHash[engine index]. Rows as configureRow sets them; the same swing and accent.
@@ -116,15 +116,19 @@ namespace mu_on_fixture
                 set(mu_on::engineParamId(0, engine, "tune"), 110.0f);
                 break;
             case EngineType::Rumble: break;
-            case EngineType::Chord: break;   // its defaults
+            case EngineType::Chord:   // its defaults, in C major: the hosts' default keys differ (mu-On Chromatic, mu-Tronic the
+                                      // shared Major), and a chord is voiced in the key
+                set(mu_on::kRootParamId, 0.0f);
+                set(mu_on::kScaleParamId, 0.0f);
+                break;
         }
         set(mu_on::layerParamId(0, "swing"), 0.3f);
         set(mu_on::layerParamId(0, "accent"), 0.6f);
     }
 
     // The hash of channel 0's stream for each engine, indexed by EngineType (Rumble has none: it processes another track).
-    constexpr std::uint64_t kSingleHash[7] = { 0x215e638e585324c9ull, 0x1e97865a69d37539ull, 0x537b9c40d4de34b1ull, 0x14889ca97cbd63adull,   // Kick, Bass, Hat, Snare
+    constexpr std::uint64_t kSingleHash[7] = { 0x41e61fbc8a23a0d9ull, 0x6ae4113cb2be47b5ull, 0x3dff7f90daaacc9dull, 0x1714860532348ffdull,   // Kick, Bass, Hat, Snare
                                                0ull,                                                                                      // Rumble: none
                                                0xcf9d8b87c609bcd1ull,                                                                      // FM Perc
-                                               0x70208056c71ef0a5ull };                                                                     // Chord
+                                               0xbd0ccf71bcd104d5ull };                                                                     // Chord
 }

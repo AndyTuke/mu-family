@@ -11,6 +11,7 @@
 #include "Tests/ProcessorSeamHelpers.h"
 #include "Tests/AllocationProbe.h"   // mu-core: heap activity inside a scope
 #include "Tests/GoldenRender.h"      // mu-core: MockHost
+#include "Sequencer/StepRepeats.h"
 
 #include <thread>
 
@@ -59,6 +60,71 @@ namespace
         c.peers = peers;
         c.numPeers = peers != nullptr ? mu_on::kLimits.layers : 0;
         return c;
+    }
+
+    // Appends channel 0's pre-mixer stream as the mixer receives it (sized up front: nothing allocates while rendering).
+    struct Channel0Tap : MixerEngine::ChannelTap
+    {
+        explicit Channel0Tap(int frames) { buf.setSize(2, frames); buf.clear(); }
+        void capture(int ch, const juce::AudioBuffer<float>& b, int n) noexcept override
+        {
+            if (ch != 0) return;
+            const int len = juce::jmin(n, buf.getNumSamples() - written);
+            for (int c = 0; c < 2 && c < b.getNumChannels(); ++c)
+                if (len > 0) juce::FloatVectorOperations::copy(buf.getWritePointer(c) + written, b.getReadPointer(c), len);
+            written += juce::jmax(0, len);
+        }
+        juce::AudioBuffer<float> buf;
+        int written = 0;
+    };
+
+    // Track 0's stream through the real processor, prepared for and played in host blocks of `block`, `total` frames
+    // from beat 0 at `bpm`; `setup` sets the engine, its knobs and the row. Deterministic noise, so two runs compare.
+    template <typename Setup>
+    juce::AudioBuffer<float> renderTrack0(Setup&& setup, double bpm, int block, int total)
+    {
+        constexpr double sr = 48000.0;
+        mu_seam_test::TempStorage storage;
+        mu_seam_test::ScopedEnvVar deterministic("MU_DETERMINISTIC_NOISE", "1");
+        mu_on::PluginProcessor p;
+        mu_golden::MockHost host;
+        host.bpm = bpm;
+        p.setPlayHead(&host);
+        p.setRateAndBufferSizeDetails(sr, block);
+        p.prepareToPlay(sr, block);
+        setup(p);
+        Channel0Tap tap(total);
+        p.setChannelTapForTest(&tap);
+        juce::AudioBuffer<float> buf(2, block);
+        // Play the blocks back to back, the host's beat advancing with each.
+        for (int pos = 0; pos < total; pos += block)
+        {
+            juce::MidiBuffer midi;
+            host.timeInSamples = pos;
+            buf.clear();
+            p.processBlock(buf, midi);
+            host.ppq += (double) block * bpm / (60.0 * sr);
+        }
+        p.setChannelTapForTest(nullptr);
+        p.setPlayHead(nullptr);
+        p.releaseResources();
+        return tap.buf;
+    }
+
+    // A row with only `steps` on (every other step off).
+    void onlySteps(mu_on::StepRow& row, std::initializer_list<int> steps)
+    {
+        for (int s = 0; s < mu_on::StepRow::kMaxSteps; ++s) row.setOn(s, false);
+        for (int s : steps) row.setOn(s, true);
+    }
+
+    // The largest difference between two streams over their first n frames, both sides.
+    float largestDifference(const juce::AudioBuffer<float>& a, const juce::AudioBuffer<float>& b, int n)
+    {
+        float worst = 0.0f;
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < n; ++i) worst = juce::jmax(worst, std::abs(a.getSample(c, i) - b.getSample(c, i)));
+        return worst;
     }
 }
 
@@ -434,6 +500,155 @@ public:
             expect(repeatsEnergy(0.8f, 80.0f) < lowNone * 0.25f, "right (high-pass) takes the lows out of the repeats");
             expect(repeatsEnergy(0.8f, 6000.0f) > highNone * 0.5f, "right keeps the highs");
             expectEquals(repeatsEnergy(0.01f, 6000.0f), highNone, "a nudge inside the dead zone is no filter at all");
+        }
+
+        // Several hits in one host block: each must sound at its own sample, however large the block. At 170 BPM a 1/64
+        // repeat is 1059 samples apart, so a 2048 block holds two hits; block 64 never holds two, so it is the reference.
+        beginTest("Kick 1/64 repeats at 170 BPM: every hit sounds at blocks of 64, 512 and 2048, and the streams agree");
+        {
+            constexpr double bpm = 170.0;
+            constexpr int kHits = 17, kTotal = 13 * 2048;   // step 0 and its 16 repeats, inside the first beat and a half
+            const double hitSpacing = step_repeats::rateBeats(7) * 60.0 / bpm * sr;   // 1/64 in samples
+            auto setup = [](PluginProcessor& p)
+            {
+                // A short, high, undriven kick: each hit has died to a third of its level before the next, and a 420-sample
+                // window covers a whole cycle, so a window's peak follows the envelope rather than the phase.
+                setParam(p.apvts, engineParamId(0, EngineType::Kick, "tune"), 120.0f);
+                setParam(p.apvts, engineParamId(0, EngineType::Kick, "adec"), 20.0f);
+                setParam(p.apvts, engineParamId(0, EngineType::Kick, "drive"), 0.0f);
+                setParam(p.apvts, layerParamId(0, "swing"), 0.0f);
+                auto& row = p.getTrack(0).row;
+                onlySteps(row, { 0 });
+                row.setStepRepeats(0, 16);
+                row.setStepRepeatRate(0, 7);   // 1/64
+            };
+            // A hit sounds where the window after its sample peaks above the window before it (a lost hit is the old one decaying).
+            auto countOnsets = [&](const juce::AudioBuffer<float>& s)
+            {
+                constexpr int kWin = 420;
+                int found = 0;
+                for (int k = 0; k < kHits; ++k)
+                {
+                    const int at = (int) std::lround(k * hitSpacing);
+                    const float before = at >= kWin ? s.getMagnitude(0, at - kWin, kWin) : 0.0f;
+                    const float after  = s.getMagnitude(0, at, kWin);
+                    if (after > 0.01f && after > 1.2f * before) ++found;
+                }
+                return found;
+            };
+            const auto ref = renderTrack0(setup, bpm, 64, kTotal);
+            expectEquals(countOnsets(ref), kHits, "block 64: every hit sounds");
+            for (int blk : { 512, 2048 })
+            {
+                const auto got = renderTrack0(setup, bpm, blk, kTotal);
+                expectEquals(countOnsets(got), kHits, "block " + juce::String(blk) + ": every hit sounds");
+                const float diff = largestDifference(got, ref, kTotal);
+                logMessage("Kick 1/64, block " + juce::String(blk) + ": largest difference from block 64 " + juce::String(diff, 8));
+                expect(diff < 1.0e-4f, "block " + juce::String(blk) + " plays the stream block 64 plays (difference " + juce::String(diff, 6) + ")");
+            }
+        }
+
+        // A Hat retrigger cuts the ringing hit at the new hit's own sample: the old one plays right up to it, with no silence
+        // from the block's start to the onset.
+        beginTest("open hats on every 1/16 at block 2048: no run of silence before any onset");
+        {
+            constexpr int kBlk = 2048, kTotal = 48 * kBlk;   // two bars at 120 BPM: 1/16 = 6000 samples, so onsets land mid-block
+            auto setup = [](PluginProcessor& p)
+            {
+                setParam(p.apvts, layerParamId(0, "eng"), (float) toIndex(EngineType::Hat));
+                setParam(p.apvts, layerParamId(0, "swing"), 0.0f);
+                auto& row = p.getTrack(0).row;
+                for (int s = 0; s < StepRow::kNumSteps; ++s) { row.setOn(s, true); row.setOpen(s, true); }
+            };
+            const auto s = renderTrack0(setup, 120.0, kBlk, kTotal);
+            int worstRun = 0, quietBefore = 0;
+            for (int k = 1; k * 6000 < kTotal; ++k)
+            {
+                // The longest run of exact zeros in the 512 samples before onset k, and whether the old hit is still heard there.
+                const int at = k * 6000;
+                int run = 0;
+                for (int i = at - 512; i < at; ++i)
+                {
+                    run = s.getSample(0, i) == 0.0f ? run + 1 : 0;
+                    worstRun = juce::jmax(worstRun, run);
+                }
+                if (s.getMagnitude(0, at - 64, 64) < 1.0e-3f) ++quietBefore;
+            }
+            logMessage("open hats at block 2048: longest zero run before an onset " + juce::String(worstRun));
+            expect(worstRun < 4, "a run of " + juce::String(worstRun) + " zero samples before an onset");
+            expectEquals(quietBefore, 0, "the ringing open hat is heard right up to every new hit");
+        }
+
+        // A new chord over a sounding one fades the old voice out under the new attack; a hard reset jumps by the old level.
+        beginTest("Chord retrigger on default settings: the sample-to-sample step at each onset is no larger than in the body");
+        {
+            constexpr int kBlk = 512, kTotal = 192 * kBlk;   // 1/16 every 6000 samples at 120 BPM, each chord still sounding at the next
+            auto setup = [](PluginProcessor& p)
+            {
+                setParam(p.apvts, layerParamId(0, "eng"), (float) toIndex(EngineType::Chord));
+                setParam(p.apvts, layerParamId(0, "swing"), 0.0f);
+                auto& row = p.getTrack(0).row;
+                for (int s = 0; s < StepRow::kNumSteps; ++s) row.setOn(s, true);
+            };
+            const auto s = renderTrack0(setup, 120.0, kBlk, kTotal);
+            // The largest |x[i] - x[i-1]| on the left side over [from, to).
+            auto peakStep = [&](int from, int to)
+            {
+                float m = 0.0f;
+                for (int i = juce::jmax(1, from); i < to; ++i) m = juce::jmax(m, std::abs(s.getSample(0, i) - s.getSample(0, i - 1)));
+                return m;
+            };
+            float worstRatio = 0.0f;
+            for (int k = 1; k * 6000 + 96 < kTotal; ++k)
+            {
+                const int at = k * 6000;
+                const float onset = peakStep(at - 8, at + 96);    // across the retrigger
+                const float body  = peakStep(at - 1200, at - 200);   // the sounding chord just before it
+                expect(body > 1.0e-3f, "the chord is sounding before onset " + juce::String(k));
+                worstRatio = juce::jmax(worstRatio, onset / juce::jmax(1.0e-6f, body));
+            }
+            logMessage("Chord retrigger: worst onset step / body step " + juce::String(worstRatio, 3));
+            expect(worstRatio < 1.5f, "a retrigger steps " + juce::String(worstRatio, 2) + "x the body's largest step (a click)");
+        }
+
+        // The feedback round trip is a whole number of 1/16 notes, so the echo it makes falls at the same time at any block size.
+        beginTest("RumbleEngine: an impulse with Feedback 0.5 echoes at the same times at blocks of 128 and 2048");
+        {
+            constexpr int kTotal = 16 * 2048;   // 120 BPM: the tap at 1/16 = 6000, the first fed-back echo at 12000
+            auto impulseResponse = [&](int blk)
+            {
+                RumbleEngine r;
+                r.prepare(sr, blk);
+                juce::AudioBuffer<float> all(2, kTotal), in(2, blk), out(2, blk);
+                all.clear();
+                // One impulse in the first block, then silence; dry, one tap at 1/16, no reverb, open filters.
+                for (int pos = 0; pos < kTotal; pos += blk)
+                {
+                    r.setParams(120.0, 0.0f, 1.0f, 0.0f, 0.0f, 0.5f, 0.0f, 18000.0f, 20000.0f, 0.0f, 20000.0f, 0.5f);
+                    in.clear();
+                    if (pos == 0) { in.setSample(0, 0, 1.0f); in.setSample(1, 0, 1.0f); }
+                    out.clear();
+                    r.render(in, out, blk);
+                    for (int c = 0; c < 2; ++c) all.copyFrom(c, pos, out, c, 0, blk);
+                }
+                return all;
+            };
+            // Where the loudest sample of [from, to) lies.
+            auto peakAt = [](const juce::AudioBuffer<float>& b, int from, int to)
+            {
+                int best = from;
+                for (int i = from; i < to; ++i) if (std::abs(b.getSample(0, i)) > std::abs(b.getSample(0, best))) best = i;
+                return best;
+            };
+            const auto small = impulseResponse(128), large = impulseResponse(2048);
+            const int echoSmall = peakAt(small, 7000, 15000), echoLarge = peakAt(large, 7000, 15000);
+            logMessage("Rumble second echo at " + juce::String(echoSmall) + " (block 128) and " + juce::String(echoLarge) + " (block 2048)");
+            expectEquals(echoSmall, echoLarge, "the second echo falls at the same sample");
+            expect(std::abs(echoSmall - 12000) <= 4, "a 1/16 tap plus a 1/16 feedback round trip: about 12000 samples, not " + juce::String(echoSmall));
+            expect(std::abs(small.getSample(0, echoSmall)) > 0.05f, "and the echo is audible");
+            const float diff = largestDifference(small, large, kTotal);
+            logMessage("Rumble impulse: largest difference between blocks 128 and 2048 " + juce::String(diff, 8));
+            expect(diff < 1.0e-5f, "the whole response is the same at both block sizes (difference " + juce::String(diff, 6) + ")");
         }
     }
 };

@@ -361,6 +361,61 @@ public:
             expect(changed >= 0.9f * unchanged, "the retrigger restarted from silence (peak " + juce::String(changed, 4)
                                                  + " against " + juce::String(unchanged, 4) + ")");
         }
+
+        // The envelopes, glide and cutoff step at a fixed control rate, so the same notes sound the same whatever the host
+        // block size. A voice that stepped them once per block would sweep a pluck or a slide in 2048-sample stairs.
+        beginTest("Block size: a filter-envelope pluck and a glide render the same at blocks of 64, 512 and 2048");
+        {
+            constexpr int kMaxBlk = 2048, kTotal = kMaxBlk * 12;   // 0.5 s: every event lands on a block edge of each size
+            constexpr int kLegatoAt = kMaxBlk * 4, kOffAt = kMaxBlk * 8;
+            // One fixed performance in blocks of `blk`: a resonant pluck (filter env, pitch env on osc 2) on C3, a tied slide
+            // to C4 over 120 ms, then a note-off; the whole stereo output is returned. The accent is held: a gliding accent
+            // still moves the cutoff once per process call, so it would differ by block size.
+            auto perform = [&](int blk)
+            {
+                ToniVoice v;
+                v.setBank(&bank);
+                v.setSlotIndex(0, 0);
+                v.prepare(kSr, kMaxBlk);
+                ToniVoiceParams p;
+                p.cutoff = 300.0f;  p.resonance = 0.6f;  p.filterEnvDepth = 0.9f;  p.fA = 0.001f;  p.fD = 0.08f;  p.fS = 0.0f;
+                p.pitchEnvDepth = 12.0f;  p.pD = 0.03f;
+                p.portamentoMs = 120.0f;  p.legato = true;
+                v.setParams(p);
+                v.setAccent(0.5f, false);
+                juce::AudioBuffer<float> all(2, kTotal), b(2, blk);
+                all.clear();
+                // Render the whole performance block by block, firing each event at the block that starts on its sample.
+                for (int pos = 0; pos < kTotal; pos += blk)
+                {
+                    if (pos == 0)         v.noteOn(48);
+                    if (pos == kLegatoAt) v.noteOnLegato(60);
+                    if (pos == kOffAt)    v.noteOff();
+                    b.clear();
+                    v.process(b, blk);
+                    for (int c = 0; c < 2; ++c) all.copyFrom(c, pos, b, c, 0, blk);
+                }
+                return all;
+            };
+            const auto ref = perform(64);
+            expect(ref.getMagnitude(0, kTotal) > 0.01f, "the reference performance is audible");
+            for (int blk : { 512, 2048 })
+            {
+                const auto got = perform(blk);
+                float worst = 0.0f;
+                int firstAt = -1;   // the first sample that differs, to place a failure in the performance
+                for (int c = 0; c < 2; ++c)
+                    for (int i = 0; i < kTotal; ++i)
+                    {
+                        const float d = std::abs(got.getSample(c, i) - ref.getSample(c, i));
+                        if (d >= 1.0e-5f && (firstAt < 0 || i < firstAt)) firstAt = i;
+                        worst = juce::jmax(worst, d);
+                    }
+                logMessage("block " + juce::String(blk) + ": largest difference from block 64 " + juce::String(worst, 8)
+                           + (firstAt >= 0 ? ", first at sample " + juce::String(firstAt) : juce::String()));
+                expect(worst < 1.0e-5f, "block " + juce::String(blk) + " differs from block 64 by " + juce::String(worst, 6));
+            }
+        }
     }
 };
 

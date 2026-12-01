@@ -66,5 +66,5 @@ namespace mu_toni_fixture
     };
 
     // The stream's hash as recorded (both targets must reproduce it).
-    constexpr std::uint64_t kRecordedHash = 0x2e00d6a1c09216c9ull;
+    constexpr std::uint64_t kRecordedHash = 0xb64d6a3e710fce2dull;
 }
