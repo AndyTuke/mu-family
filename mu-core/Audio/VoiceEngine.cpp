@@ -300,6 +300,8 @@ void VoiceEngine::process(juce::AudioBuffer<float>& output, int numSamples)
 
     // ── Insert effects (delegated to InsertProcessor) ────────────────────────
     insertProc.process(tempBuffer, ns, nCh, activeParams);
+    if (insertProc.hadNonFinite())
+        voiceFilter.reset();   // the bad value may have come through the filter, whose state would keep the layer silent
 
     if (retired && retireDrainBlocks > 0)
         --retireDrainBlocks;

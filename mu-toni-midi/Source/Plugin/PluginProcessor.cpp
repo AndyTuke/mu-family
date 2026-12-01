@@ -84,6 +84,7 @@ void PluginProcessor::setStateInformation(const void* data, int sizeInBytes)
 {
     // The edit runs under suspendProcessing so no block reads a half-restored state.
     suspendProcessing(true);
+    core.beginRestore();
     if (auto xml = getXmlFromBinary(data, sizeInBytes))
         if (xml->hasTagName(apvts.state.getType()))
         {
@@ -91,7 +92,7 @@ void PluginProcessor::setStateInformation(const void* data, int sizeInBytes)
             apvts.replaceState(tree);
             core.getLayer().applyExtras(tree.getChildWithName(kModulatorNode));   // an absent node clears the modulators
         }
-    core.reset();
+    core.endRestore();
     suspendProcessing(false);
     notifyHostStateRestored();
 }

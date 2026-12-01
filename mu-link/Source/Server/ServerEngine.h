@@ -269,6 +269,14 @@ public:
         // publish/advance, so the master rides the external clock yet stays sample-accurate
         // (the frame counter is still the timebase; only its tempo tracks the estimate).
         const bool external = clockSource.load(std::memory_order_relaxed) == ClockSource::ExternalMidi && midiClock != nullptr;
+        if (! external && midiClock != nullptr)
+        {
+            // Internal clock: a Start or Song Position arriving now is not ours to act on. Drop it, so switching to
+            // External later does not fire a stale rewind or locate on its first block.
+            double ignored = 0.0;
+            midiClock->consumeLocate(ignored);
+            midiClock->consumeReset();
+        }
         if (external)
         {
             // Read the run state first (acquire): a Start / Song Position that set it is then
@@ -473,7 +481,10 @@ public:
                 ++stats.activeClients;
 
                 AudioRingView ring = mem->ring(slot);
-                const int rc  = ring.numChannels();
+                if (! ring.hasGeometry(kMaxChannels, kRingCapacityFrames))
+                    continue;   // a corrupted header would overrun the de-interleave scratch: skip this client
+                // The channel count comes from shared memory any process can write: clamp it to what the scratch holds.
+                const int rc  = juce::jlimit(1, kMaxChannels, ring.numChannels());
                 float*    tmp = scratch.data();                       // interleaved, rc channels
                 // Never read more than the de-interleave scratch was sized for in prepare()
                 // — a driver delivering a block larger than the prepared max must not overrun.
@@ -499,7 +510,11 @@ public:
                 // Per-channel constants (source index + gain) are hoisted out of the sample
                 // loop — the inner loop is then a tight multiply-add on the audio thread.
                 float chPk[2] = { 0.0f, 0.0f };   // post-fader peak per output channel (L, R) for the stereo meter
-                if (clientEqActive[slot].load(std::memory_order_relaxed) != 0 && got > 0)
+                const bool eqOn = clientEqActive[slot].load(std::memory_order_relaxed) != 0;
+                if (eqOn && ! clientEqWasOn[slot])
+                    clientEqInsert[slot].reset();   // arming starts from clean filter state, not the last tenant's
+                clientEqWasOn[slot] = eqOn;
+                if (eqOn && got > 0)
                 {
                     // Armed EQ: de-interleave the client's frames (mono ring feeds every
                     // channel), run the 3-band EQ in place, then sum the EQ'd output into
@@ -555,16 +570,19 @@ public:
         // Master-bus insert effects (two slots, like the products' master inserts). Each runs
         // in place on the summed bus when its algorithm isn't None (0). Wrapping `output`
         // (already-summed device buffers) in an AudioBuffer is alloc-free — it just refers.
+        // The inserts were prepared for maxBlockFrames, so a larger driver block runs in prepared-size chunks.
+        for (int w = 0; w < kMasterInserts; ++w)
         {
-            juce::AudioBuffer<float> masterBuf(output, chans, numFrames);
-            for (int w = 0; w < kMasterInserts; ++w)
+            const int algo = masterInsAlgo[w].load(std::memory_order_relaxed);
+            if (algo <= 0) continue;
+            masterVp.insertAlgo = algo;
+            for (int s = 0; s < VoiceParams::kInsertSlotCount; ++s)
+                masterVp.insertParam[s] = masterInsParam[w][s].load(std::memory_order_relaxed);
+            for (int start = 0; start < numFrames; start += maxBlockFrames)
             {
-                const int algo = masterInsAlgo[w].load(std::memory_order_relaxed);
-                if (algo <= 0) continue;
-                masterVp.insertAlgo = algo;
-                for (int s = 0; s < VoiceParams::kInsertSlotCount; ++s)
-                    masterVp.insertParam[s] = masterInsParam[w][s].load(std::memory_order_relaxed);
-                masterInsert[w].process(masterBuf, numFrames, chans, masterVp);
+                const int n = std::min(maxBlockFrames, numFrames - start);
+                juce::AudioBuffer<float> chunk(output, chans, start, n);
+                masterInsert[w].process(chunk, n, chans, masterVp);
             }
         }
 
@@ -681,6 +699,7 @@ private:
     std::atomic<float>         clientEqParam[kMaxClients][kEqBands];   // normalised, 0.5 = flat
     std::atomic<std::uint32_t> clientEqActive[kMaxClients];           // 0 = flat (skip), 1 = armed
     EqInsert                   clientEqInsert[kMaxClients];           // audio-thread DSP state
+    bool                       clientEqWasOn[kMaxClients] {};         // audio thread only: last block's EQ state
     VoiceParams                eqVp;                                  // shared param carrier (algo 6)
     juce::AudioBuffer<float>   eqScratch;                             // de-interleave buffer (EQ path)
 

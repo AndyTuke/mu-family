@@ -14,6 +14,7 @@ void MidiControlMap::setStorageFile(juce::File f) { storageFile = std::move(f); 
 void MidiControlMap::republish()
 {
     epochCounter.fetch_add(1, std::memory_order_acq_rel);   // odd: rewriting
+    std::atomic_thread_fence(std::memory_order_release);   // seqlock writer: the odd count is ordered before the data stores
     for (auto& l : lookup) l.store(-1, std::memory_order_relaxed);
     for (auto& f : flags)  f.store(0, std::memory_order_relaxed);
     for (size_t i = 0; i < dirty.size(); ++i)   // every slot, so a stale flag past the new size cannot fire later

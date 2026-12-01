@@ -37,15 +37,15 @@ public:
     // Sync mode: denominator of note value (1=whole, 2=half, 4=quarter, 8=eighth, etc.)
     // dotted and triplet modify the time.  count multiplies the resulting duration.
     void setTimeDivision(int denominator, bool dotted, bool triplet);
-    void setTimeMode(TimeMode m) { timeMode.store(m, std::memory_order_relaxed); updateDelayFromMode(); }
+    void setTimeMode(TimeMode m) { timeMode.store(m, std::memory_order_relaxed); }   // the targets follow at the next block
     void setTimeCount(int count);
     TimeMode getTimeMode() const { return timeMode.load(std::memory_order_relaxed); }
 
     void setFeedback(float fb)  { feedback.store(juce::jlimit(0.0f, 0.98f, fb), std::memory_order_relaxed); }
-    // Spread sets the right-channel delay target, so it re-derives both targets (as a time change does).
-    void setSpread(float s)     { spread.store(juce::jlimit(0.0f, 1.0f, s), std::memory_order_relaxed); updateDelayFromMode(); }
+    // Spread widens the right-channel delay target (derived with the others at the top of each block).
+    void setSpread(float s)     { spread.store(juce::jlimit(0.0f, 1.0f, s), std::memory_order_relaxed); }
     void setDirt(float d)       { dirt.store(juce::jlimit(0.0f, 1.0f, d), std::memory_order_relaxed); }
-    void setHostBpm(double bpm) { hostBpm.store(bpm, std::memory_order_relaxed); if (timeMode.load(std::memory_order_relaxed) == TimeMode::Sync) updateDelayFromMode(); }
+    void setHostBpm(double bpm) { hostBpm.store(bpm, std::memory_order_relaxed); }
 
 private:
     void updateDelayFromMode();
@@ -78,7 +78,7 @@ private:
     std::atomic<bool>  syncTriplet     { false };
     std::atomic<int>   syncCount       { 1 };
 
-    std::atomic<float> targetDelayL { 0.0f };  // in samples (target); two writers, one audio reader
+    std::atomic<float> targetDelayL { 0.0f };  // in samples (target); written by prepare and the audio thread
     std::atomic<float> targetDelayR { 0.0f };
     float smoothedDelayL = 0.0f;  // exponentially smoothed toward target (50ms glide)
     float smoothedDelayR = 0.0f;

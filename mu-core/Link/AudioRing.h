@@ -83,6 +83,14 @@ public:
     int numChannels()    const noexcept { return (int) header->channels; }
     int capacityFrames() const noexcept { return (int) header->capacity; }
 
+    // True when the header still holds the geometry the region was sized for; shared memory is writable by
+    // any process, so both sides check this before trusting channels / capacity for their copies.
+    bool hasGeometry(int channelCount, int capacityFrameCount) const noexcept
+    {
+        return header->channels == (std::uint32_t) channelCount
+            && header->capacity == roundedCapacity(capacityFrameCount);
+    }
+
     // Frames the consumer can read right now / the producer can still write.
     int readAvailable() const noexcept
     {

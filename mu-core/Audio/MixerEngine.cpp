@@ -188,6 +188,9 @@ void MixerEngine::processBlock(juce::AudioBuffer<float>&    output,
                                 const RetiredVoices*         retired,
                                 const RenderChannelFn*       renderChannel)
 {
+    jassert(numActiveChannels >= 0 && numActiveChannels <= numChannels);
+    numActiveChannels = juce::jlimit(0, numChannels, numActiveChannels);   // the strip arrays hold numChannels
+
     // Strips whose follower a type change asked to be zeroed start this block from silence.
     for (auto& request : scEnvResetRequest)
         if (request.load(std::memory_order_acquire) && request.exchange(false, std::memory_order_acq_rel))
@@ -250,7 +253,12 @@ void MixerEngine::processBlock(juce::AudioBuffer<float>&    output,
     const bool anyReturnSolo = returns[0].solo.load(std::memory_order_relaxed)
                             || returns[1].solo.load(std::memory_order_relaxed)
                             || returns[2].solo.load(std::memory_order_relaxed);
-    const int  numOutCh      = output.getNumChannels();
+    // The dry master path (master-routed channels and buses) fades over one block when a return solo starts or ends.
+    const bool  returnSoloHeld = anyReturnSolo && prevAnyReturnSolo;
+    const float dryG0 = prevAnyReturnSolo ? 0.0f : 1.0f;
+    const float dryG1 = anyReturnSolo     ? 0.0f : 1.0f;
+    prevAnyReturnSolo = anyReturnSolo;
+    const int  numOutCh      = juce::jmin(output.getNumChannels(), 2);   // internal channel, send and bus buffers are stereo
 
     // Clear peaks for inactive channels this block so their VUs go silent.
     // Same for sidechainGR so a removed channel cannot leave a ghost reading on the
@@ -370,7 +378,7 @@ void MixerEngine::processBlock(juce::AudioBuffer<float>&    output,
         channelLastBus[r] = chBus[r];
         const bool hardMute   = ! chAudible[r];
         const bool fadingOut  = hardMute && ramp.primed && (ramp.l > 0.0f || ramp.r > 0.0f);
-        const bool skipMaster = (hardMute && ! fadingOut) || anyReturnSolo;
+        const bool skipMaster = (hardMute && ! fadingOut) || returnSoloHeld;
 
         if (hardMute && ! fadingOut)
         {
@@ -393,6 +401,7 @@ void MixerEngine::processBlock(juce::AudioBuffer<float>&    output,
             auto routeTo = [&](int dest, float g0, float g1)
             {
                 if (dest < 0 && skipMaster) return;
+                if (dest < 0) { g0 *= dryG0; g1 *= dryG1; }
                 auto& dst = dest >= 0 ? busBufs[dest] : output;
                 for (int c = 0; c < numOutCh; ++c)
                     dst.addFromWithRamp(c, 0, buf.getReadPointer(c), numSamples, g0, g1);
@@ -500,9 +509,9 @@ void MixerEngine::processBlock(juce::AudioBuffer<float>&    output,
                                 ChannelState::effective(bus.pan, bus.panMod), numSamples, busGain);
         storePeak(buf, numSamples, busPeaks[b], busPeaksL[b], busPeaksR[b]);
 
-        if (! anyReturnSolo)
+        if (! returnSoloHeld)
             for (int c = 0; c < numOutCh; ++c)
-                output.addFrom(c, 0, buf, c, 0, numSamples);
+                output.addFromWithRamp(c, 0, buf.getReadPointer(c), numSamples, dryG0, dryG1);
 
         const float sEff = ChannelState::effective(bus.sendEffect, bus.sendEffectMod);
         const float sDly = ChannelState::effective(bus.sendDelay,  bus.sendDelayMod);
@@ -609,7 +618,9 @@ void MixerEngine::processBlock(juce::AudioBuffer<float>&    output,
         const bool fading  = ! audible && gain.primed && (gain.l > 0.0f || gain.r > 0.0f);
         if (! audible && ! fading)
         {
-            gain.primed = false;
+            // Held at zero, not unprimed: unmuting over a sounding tail then ramps up instead of stepping to full.
+            gain.l = gain.r = 0.0f;
+            gain.primed = true;
             clearPeak(returnPeaks[ri], returnPeaksL[ri], returnPeaksR[ri]);
             return;
         }
@@ -663,11 +674,12 @@ void MixerEngine::processBlock(juce::AudioBuffer<float>&    output,
     {
         output.clear(0, numSamples);
         fxChain.resetState();
-        masterInsert.reset();
-        masterInsert2.reset();
+        // Only the algorithm each insert ran can hold the bad value; resetting all thirty would be a CPU spike.
+        masterInsert.resetActive();
+        masterInsert2.resetActive();
         for (auto& bus : buses)
             for (auto& ins : bus.insert)
-                ins.processor.reset();
+                ins.processor.resetActive();
         // A NaN that reached a ducking envelope would latch it, so clear those too.
         for (auto& e : scEnv)    e = 0.0f;
         for (auto& e : scRetEnv) e = 0.0f;

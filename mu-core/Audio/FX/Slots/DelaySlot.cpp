@@ -56,6 +56,8 @@ void DelaySlot::reset()
     std::fill(bufL.begin(), bufL.end(), 0.0f);
     std::fill(bufR.begin(), bufR.end(), 0.0f);
     feedL = feedR = 0.0f;
+    smoothedDelayL = targetDelayL.load(std::memory_order_relaxed);   // a NaN that latched the glide is cleared too
+    smoothedDelayR = targetDelayR.load(std::memory_order_relaxed);
 }
 
 void DelaySlot::process(juce::AudioBuffer<float>& buffer)
@@ -77,6 +79,9 @@ void DelaySlot::processReturn(juce::AudioBuffer<float>& buffer)
     auto* outL = (numCh > 0) ? buffer.getWritePointer(0) : nullptr;
     auto* outR = (numCh > 1) ? buffer.getWritePointer(1) : outL;
 
+    // The targets are derived here, once per block, so the audio thread is their only writer: a setter on another
+    // thread only stores its setting, and no stale derivation can land after a newer one.
+    updateDelayFromMode();
     // One snapshot of the targets per block; they glide through the smoothers below.
     const float tgtL = targetDelayL.load(std::memory_order_relaxed);
     const float tgtR = targetDelayR.load(std::memory_order_relaxed);
@@ -110,15 +115,11 @@ void DelaySlot::processReturn(juce::AudioBuffer<float>& buffer)
 void DelaySlot::setTimeCount(int count)
 {
     syncCount.store(juce::jmax(1, count), std::memory_order_relaxed);
-    if (timeMode.load(std::memory_order_relaxed) == TimeMode::Sync)
-        updateDelayFromMode();
 }
 
 void DelaySlot::setDelayMs(float ms)
 {
     delayMs.store(juce::jlimit(1.0f, 4000.0f, ms), std::memory_order_relaxed);
-    if (timeMode.load(std::memory_order_relaxed) == TimeMode::Free)
-        updateDelayFromMode();
 }
 
 void DelaySlot::setTimeDivision(int denominator, bool dotted, bool triplet)
@@ -126,8 +127,6 @@ void DelaySlot::setTimeDivision(int denominator, bool dotted, bool triplet)
     syncDenominator.store(denominator, std::memory_order_relaxed);
     syncDotted.store(dotted, std::memory_order_relaxed);
     syncTriplet.store(triplet, std::memory_order_relaxed);
-    if (timeMode.load(std::memory_order_relaxed) == TimeMode::Sync)
-        updateDelayFromMode();
 }
 
 void DelaySlot::updateDelayFromMode()
@@ -139,7 +138,8 @@ void DelaySlot::updateDelayFromMode()
     }
     else
     {
-        const double beatMs = 60000.0 / hostBpm.load(std::memory_order_relaxed);
+        const double bpm    = hostBpm.load(std::memory_order_relaxed);
+        const double beatMs = 60000.0 / (std::isfinite(bpm) && bpm > 1.0 ? bpm : 120.0);   // a NaN or zero tempo must not reach the index
         double noteMs = beatMs * 4.0 / syncDenominator.load(std::memory_order_relaxed);
         if (syncDotted.load(std::memory_order_relaxed))   noteMs *= 1.5;
         if (syncTriplet.load(std::memory_order_relaxed))  noteMs *= 2.0 / 3.0;

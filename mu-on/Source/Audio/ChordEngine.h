@@ -25,7 +25,8 @@ public:
         sampleRate = sr > 0.0 ? sr : 44100.0;
         filter.prepare(sampleRate, maxBlock, 2);
         filter.setType(0);   // LP12
-        active = false;
+        carryMul = std::exp(-1.0f / (0.0015f * (float) sampleRate));   // the old chord fades out over about 1.5 ms at a retrigger
+        active = false; carry = 0.0f;
     }
 
     // wave 0..2; cutHz; res 0..1; drv 0..1 (the filter's input drive); env 0..1 (filter envelope depth); edecMs the
@@ -59,7 +60,7 @@ public:
         pendingGate = juce::jmax(0, gateSamples); pendingHit = hit;
     }
 
-    void reset() noexcept { active = false; restart = false; releasing = false; gateLeft = 0; feHold = 0.0f; feAtRelease = 0.0f; relT = 0.0f; filter.reset(); }
+    void reset() noexcept { active = false; restart = false; carry = 0.0f; releasing = false; gateLeft = 0; feHold = 0.0f; feAtRelease = 0.0f; relT = 0.0f; filter.reset(); }
     void resetFilterSmoothing() noexcept { filter.resetSmoothers(); }
 
     void render(juce::AudioBuffer<float>& buf, int n)
@@ -92,6 +93,13 @@ public:
             if (restart && i >= pendingOnset)
             {
                 restart = false;
+                // A chord still sounding keeps its oscillators and fades out under the new one's attack (carry), instead of
+                // dropping to zero with every phase reset: a click on each stab otherwise.
+                if (active)
+                {
+                    oldPhase = phase; oldInc = inc; oldVoices = voices;
+                    carry = lastGain;
+                }
                 const auto notes = voiceChord(keyRoot, keyScale, pendingHit);
                 voices = notes.count;
                 for (int v = 0; v < voices; ++v)
@@ -120,10 +128,23 @@ public:
                     phase[(size_t) v] += inc[(size_t) v];
                     if (phase[(size_t) v] >= 1.0f) phase[(size_t) v] -= 1.0f;
                 }
-                s = sum * (0.55f / std::sqrt((float) juce::jmax(1, voices))) * amp * vel * relGain;
+                lastGain = (0.55f / std::sqrt((float) juce::jmax(1, voices))) * amp * vel * relGain;
+                s = sum * lastGain;
 
                 t += 1.0f;
                 if (releasing && relGain < 1.0e-4f) active = false;
+            }
+            if (carry > 1.0e-5f)
+            {
+                float old = 0.0f;
+                for (int v = 0; v < oldVoices; ++v)
+                {
+                    old += osc(oldPhase[(size_t) v], oldInc[(size_t) v]);
+                    oldPhase[(size_t) v] += oldInc[(size_t) v];
+                    if (oldPhase[(size_t) v] >= 1.0f) oldPhase[(size_t) v] -= 1.0f;
+                }
+                s += old * carry;
+                carry *= carryMul;
             }
             for (int c = 0; c < chs; ++c) buf.addSample(c, i, s);
         }
@@ -160,6 +181,9 @@ private:
     mu_core::ExpDecay decayEnv;
     std::array<float, 6> phase {}, inc {};
     int    voices = 0;
+    std::array<float, 6> oldPhase {}, oldInc {};   // the previous chord's oscillators while its carry fades out
+    int    oldVoices = 0;
+    float  carry = 0.0f, lastGain = 0.0f, carryMul = 0.99f;   // the previous chord's gain at a retrigger, fading out
     float  t = 0.0f, amp = 0.0f, vel = 1.0f, pendingVel = 1.0f, relGain = 1.0f;
     int    pendingOnset = 0, pendingGate = 0, gateLeft = 0;
     ChordHit pendingHit;

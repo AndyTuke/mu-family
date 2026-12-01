@@ -44,9 +44,10 @@ void Phrase::attachResampled(PhraseData& d) const
 {
     d.resampled.reset();
     d.resampledRate = 0.0;
-    if (d.audio == nullptr || hostRate <= 0.0 || std::abs(hostRate - d.fileSampleRate) < 0.5) return;
-    d.resampled = mu_core::resampleLoop(*d.audio, d.fileSampleRate, hostRate);
-    d.resampledRate = hostRate;
+    const double rate = hostRate.load(std::memory_order_acquire);
+    if (d.audio == nullptr || rate <= 0.0 || std::abs(rate - d.fileSampleRate) < 0.5) return;
+    d.resampled = mu_core::resampleLoop(*d.audio, d.fileSampleRate, rate);
+    d.resampledRate = rate;
 }
 
 void Phrase::installLoop(std::shared_ptr<const juce::AudioBuffer<float>> audio, double fileSampleRate,
@@ -121,7 +122,7 @@ void Phrase::startPreview(PreviewKind kind, int slice, double bpm)
     s.fadeInMs = g(ppi::fadeIn);
     s.fadeOutMs = g(ppi::fadeOut);
     if (s.loopTempo <= 0.0 || bpm <= 0.0) return;
-    const double sr = hostRate > 0.0 ? hostRate : 48000.0;
+    const double sr = hostRate.load(std::memory_order_acquire) > 0.0 ? hostRate.load(std::memory_order_acquire) : 48000.0;
 
     std::vector<double> beats;
     for (int i = 0; i < d->slices.size(); ++i)
@@ -296,18 +297,26 @@ void Phrase::applyExtras(const juce::ValueTree& node)
 void Phrase::prepare(double sampleRate, int blockSize)
 {
     // A host rate that differs from the one the loop was resampled for needs a new copy (Stretch plays only a loop at the host rate).
-    hostRate = sampleRate;
-    if (const auto cur = getData(); cur != nullptr && cur->audio != nullptr)
+    // prepare may run on a host thread while a loop load completes on the message thread: the copy replaces the data only if
+    // it is still the data it was made from (else the new loop, built for this rate, would be overwritten), and retries if not.
+    hostRate.store(sampleRate, std::memory_order_release);
+    for (int attempt = 0; attempt < 4; ++attempt)
     {
+        const auto cur = getData();
+        if (cur == nullptr || cur->audio == nullptr) break;
         const bool needs = std::abs(sampleRate - cur->fileSampleRate) >= 0.5;
-        if ((needs && std::abs(cur->resampledRate - sampleRate) >= 0.5) || (! needs && cur->resampled != nullptr))
+        if (! ((needs && std::abs(cur->resampledRate - sampleRate) >= 0.5) || (! needs && cur->resampled != nullptr))) break;
+        auto d = std::make_shared<PhraseData>(*cur);
+        attachResampled(*d);
+        d->version = nextPhraseId();
+        d->audioId = nextPhraseId();   // a new host-rate copy: the voices may point into the old one
+        std::shared_ptr<const PhraseData> next = std::move(d);
+        bool replaced = false;
         {
-            auto d = std::make_shared<PhraseData>(*cur);
-            attachResampled(*d);
-            d->version = nextPhraseId();
-            d->audioId = nextPhraseId();   // a new host-rate copy: the voices may point into the old one
-            setData(std::move(d));
+            mu_core::ScopedSpinLock<CopyableSpinLock> lock(dataLock);
+            if (data == cur) { data.swap(next); replaced = true; }
         }
+        if (replaced) break;   // the copy keeps the timeline, so the loop length is unchanged; `next` (the old data) is freed here, outside the lock
     }
 
     // The stretch window is a per-layer choice made here (Short for drums, Default for tonal loops).

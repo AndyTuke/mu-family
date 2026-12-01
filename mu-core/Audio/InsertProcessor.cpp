@@ -109,6 +109,14 @@ void InsertProcessor::reset()
     postDriveTone[1].reset();
 }
 
+void InsertProcessor::resetActive() noexcept
+{
+    if (lastIdx >= 0)
+        if (auto* algo = dispatch[(size_t) lastIdx]) algo->reset();
+    postDriveTone[0].reset();
+    postDriveTone[1].reset();
+}
+
 void InsertProcessor::process(juce::AudioBuffer<float>& buf, int ns, int nCh,
                               const VoiceParams& p)
 {
@@ -117,9 +125,13 @@ void InsertProcessor::process(juce::AudioBuffer<float>& buf, int ns, int nCh,
     float gr = 0.0f;
     if (auto* algo = dispatch[(size_t) idx])
     {
+        // An idle algorithm keeps the state it was left with (echoes, feedback, smoothers): selecting it again starts clean.
+        if (idx != lastIdx && lastIdx >= 0 && algo != dispatch[(size_t) lastIdx])
+            algo->reset();
         algo->tempoBpm = tempo.load(std::memory_order_relaxed);
         algo->process(buf, ns, nCh, p, gr);
     }
+    lastIdx = idx;
     grReduction.store(gr);
 
     // Post-drive 1-pole LP tone filter — only for the drive-family algorithms
@@ -163,7 +175,8 @@ void InsertProcessor::process(juce::AudioBuffer<float>& buf, int ns, int nCh,
         for (int i = 0; i < ns; ++i)
             probe += data[i] * 0.0f;
     }
-    if (! std::isfinite(probe))
+    lastBlockNonFinite = ! std::isfinite(probe);
+    if (lastBlockNonFinite)
     {
         for (int ch = 0; ch < nCh; ++ch)
             buf.clear(ch, 0, ns);

@@ -179,7 +179,7 @@ private:
     void applyPlayArea() noexcept;
     // Fills in the host-rate copy of the loop when its rate differs from the file's (message thread, not processing).
     void attachResampled(PhraseData& d) const;
-    double hostRate = 0.0;                         // the rate prepare last ran at (message thread)
+    std::atomic<double> hostRate { 0.0 };          // the rate prepare last ran at (a host thread; read by loop installs)
 
     // Message thread only: what a saved layer asked for before its loop was loaded, and where the loop came from.
     PhraseState  pending;

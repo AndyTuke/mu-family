@@ -69,6 +69,7 @@ public:
 private:
     double currentSampleRate = 44100.0;
     int    typeCodeValue = 0;
+    int    lastIdx       = -1;   // audio thread: the algorithm that ran last block
     float  cutoffHz      = 1000.0f;
     float  resonance     = 0.1f;
 

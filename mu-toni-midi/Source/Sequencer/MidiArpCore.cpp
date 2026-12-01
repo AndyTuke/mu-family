@@ -35,7 +35,7 @@ void MidiArpCore::prepare(double sr, int blockSize)
     maxBlock = juce::jmax(1, blockSize);
     runner.prepare(sampleRate, maxBlock);
     dummy.setSize(1, maxBlock);
-    outBuf.ensureSize(4096);
+    outBuf.ensureSize(65536);   // pass-through room for dense CC / MPE streams and dumps without growing in processBlock
     reset();
 }
 
@@ -70,6 +70,15 @@ void MidiArpCore::flushNoteOff(juce::MidiBuffer& midi)
 void MidiArpCore::processBlock(bool playing, double startBeat, double bpm, juce::MidiBuffer& midi, int numSamples)
 {
     if (numSamples <= 0) return;
+    // A state restore is replacing the parameters and modulators: skip the block, letting only an owed note-off out.
+    if (restoreInProgress.load(std::memory_order_acquire))
+    {
+        midi.clear();   // held keys are not tracked this block, so no note passes through raw
+        flushNoteOff(midi);
+        return;
+    }
+    if (resetRequested.exchange(false, std::memory_order_acq_rel))
+        reset();   // the restore's reset, done here so only the audio thread writes the runner
     const int inChannel = juce::roundToInt(p(inCh));
     const bool inputReset = inChannel != lastInCh;   // MIDI In changed: a release on the old channel will not arrive
     if (inputReset) { heldNotes.clear(); lastInCh = inChannel; }
@@ -82,9 +91,11 @@ void MidiArpCore::processBlock(bool playing, double startBeat, double bpm, juce:
     bool noteOnEdge = false;
     for (const auto meta : midi)
     {
-        const auto m = meta.getMessage();
-        const bool isNote = m.isNoteOnOrOff();
-        const bool isAllOff = m.isAllNotesOff() || m.isAllSoundOff();
+        // Raw bytes, not getMessage(): a MidiMessage longer than 8 bytes (SysEx) would allocate here.
+        const juce::uint8* d = meta.data;
+        const int  type     = meta.numBytes >= 3 ? (d[0] & 0xF0) : 0;
+        const bool isNote   = type == 0x80 || type == 0x90;
+        const bool isAllOff = type == 0xB0 && (d[1] == 120 || d[1] == 123);   // All Sound Off / All Notes Off
         if (isNote || isAllOff)
         {
             mu_core::MidiEvent e {};
@@ -94,7 +105,7 @@ void MidiArpCore::processBlock(bool playing, double startBeat, double bpm, juce:
             heldNotes.apply(e, inChannel, true, noteOnEdge);
         }
         else
-            outBuf.addEvent(m, meta.samplePosition);
+            outBuf.addEvent(meta.data, meta.numBytes, meta.samplePosition);
     }
 
     // 2. The arp for this block: the parameters, with the modulators resolved at the block's beat over the targets (the integer

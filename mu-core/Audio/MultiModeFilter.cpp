@@ -115,7 +115,12 @@ void MultiModeFilter::process(juce::AudioBuffer<float>& buffer,
     // Main filter algorithm.
     const int idx = juce::jlimit(0, kNumFilterAlgos - 1, typeCodeValue);
     if (auto* algo = algorithms[(size_t) idx].get())
+    {
+        // An idle filter keeps the state it was left with (a ringing comb at 0.99): selecting it again starts clean.
+        if (idx != lastIdx && lastIdx >= 0) algo->reset();
         algo->process(buffer, ns, nCh, safeCut, resonance);
+    }
+    lastIdx = idx;
 
     // Post-filter 4-pole high-pass (lo-cut). Per-block smoothed; bypassed at 0.
     const float loHz = smoothedLowCutHz.skip(ns);

@@ -80,7 +80,12 @@ public:
             mem = MuLinkClientMemory{};   // no free slot — release the mapping
             return false;
         }
-        ringChannels = juce::jlimit(1, kMaxChannels, mem.ring().numChannels());
+        if (! mem.ring().hasGeometry(kMaxChannels, kRingCapacityFrames))
+        {
+            mem = MuLinkClientMemory{};   // a ring of another shape would overrun our copies: refuse to attach
+            return false;
+        }
+        ringChannels = kMaxChannels;
         lastPcEpoch  = 0;   // claimSlot reset the slot's pcEpoch to 0 — match it so no stale fire
         lastDepthRequest = 0;   // a request from before this attach is re-read and applied afresh
         defaultDepth = 0;
@@ -214,7 +219,11 @@ private:
 
                 // The depth to hold: the requested target, but at least two server blocks (it
                 // reads a block at a time) and never more than the ring holds.
-                TransportSnapshot snap = readTransport(mem.transport());
+                // A failed read (the server pre-empted mid-write) ends this pass: the ring still holds its depth, and
+                // rendering against a stopped transport at beat 0 would cut notes and re-anchor every pattern.
+                TransportSnapshot snap;
+                if (! tryReadTransport(mem.transport(), snap))
+                    break;
                 const int serverBlock = (int) juce::jmin(snap.blockSize, (std::uint32_t) 4096);   // shared memory: don't trust it blindly
                 const int depth = juce::jmin(juce::jmax(targetDepth.load(std::memory_order_relaxed), 2 * serverBlock),
                                              kRingCapacityFrames - kRenderChunk);

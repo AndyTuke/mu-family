@@ -221,6 +221,7 @@ public:
     struct GainRamp { float l = 1.0f, r = 1.0f; bool primed = false; };
     mu_core::FlatArray<GainRamp> channelRamp, busRamp;
     GainRamp returnRamp[3];   // effect, delay, reverb returns
+    bool     prevAnyReturnSolo = false;   // audio thread: last block's return-solo state (the dry path fades on a change)
     GainRamp masterRamp;
     // The bus (-1 = master) each channel's dry signal went to last block; kBusUnset until its first block.
     // A change crossfades old to new across the block.
@@ -452,7 +453,11 @@ public:
         const int n   = juce::jmin(scBuf.getNumSamples(),  extScCapture.getNumSamples());
         if (nCh < 1 || n < 1) { extScL = extScR = nullptr; return; }
         for (int c = 0; c < nCh; ++c)
+        {
             extScCapture.copyFrom(c, 0, scBuf, c, 0, n);
+            if (n < extScCapture.getNumSamples())
+                extScCapture.clear(c, n, extScCapture.getNumSamples() - n);   // a shorter sidechain block leaves no stale tail
+        }
         extScL = extScCapture.getReadPointer(0);
         extScR = (nCh >= 2) ? extScCapture.getReadPointer(1) : extScL;
     }

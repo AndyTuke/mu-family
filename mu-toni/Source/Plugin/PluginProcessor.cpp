@@ -55,8 +55,7 @@ PluginProcessor::PluginProcessor()
     unsavedLayerCount = 4;                           // a state saved before layers were editable held four
     // A key pressed or released while an edit silences the audio still reaches the layers' held keys.
     setCarrySkippedMidi(true);
-    // An Arp leaves at once (RetirePolicy None): the shared retire bin holds nothing, so the count policy
-    // is the default and never decides anything here.
+    // An Arp fades out when it leaves (RetirePolicy Fade, see Arp::retirePolicy); the count policy is the default.
 
     // A saved MIDI map written under the old "v{N}_" ids is renamed as it loads (set before initAppSettings loads it).
     getMidiControlMap().setIdPrefixRenames(layerParamPrefixRenames(mu_toni::kLimits.layers));

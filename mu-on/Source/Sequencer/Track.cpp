@@ -413,7 +413,7 @@ void Track::clockRow(const mu_core::RenderContext& ctx, TrackEngine* fireInto, i
                               const int gap = (int) (ev.repeatBeats / beatsPerSample * 0.9);
                               if (firstGate > 0) firstGate = juce::jmin(firstGate, gap);
                           }
-                          fireInto->trigger(firstVelocity, ev.offset, ev.open, ev.tied, firstGate, ev.semitones, &ev.chord);
+                          queueTrigger(firstVelocity, ev.offset, ev.open, ev.tied, firstGate, ev.semitones, ev.chord);
                           if (ev.repeats > 0) scheduleRepeats(ev, startBeat + (double) ev.offset * beatsPerSample);
                           if (drumTrigCount < 16) drumTrigOffsets[drumTrigCount++] = ev.offset;   // the filter envelope restarts here
                           triggers.fetch_add(1, std::memory_order_relaxed);
@@ -484,12 +484,47 @@ void Track::fireRepeats(const mu_core::RenderContext& ctx, TrackEngine* fireInto
             const float velocity = p.ev.velocity * step_repeats::gain(p.hit, p.ev.repeats, p.ev.repeatFade);
             int gate = p.ev.gateSamples;
             if (gate > 0) gate = juce::jmin(gate, (int) (p.ev.repeatBeats / ctx.beatsPerSample * 0.9));
-            fireInto->trigger(velocity, offset, p.ev.open, false, gate, p.ev.semitones, &p.ev.chord);
+            juce::ignoreUnused(fireInto);   // non-null: this call sounds (the hit is queued for renderWithTriggers)
+            queueTrigger(velocity, offset, p.ev.open, false, gate, p.ev.semitones, p.ev.chord);
             if (drumTrigCount < 16) drumTrigOffsets[drumTrigCount++] = offset;   // the filter envelope restarts here too
             triggers.fetch_add(1, std::memory_order_relaxed);
         }
         pendingRepeats[(size_t) i] = pendingRepeats[(size_t) --numPendingRepeats];   // played, or already past: drop it
     }
+}
+
+void Track::queueTrigger(float velocity, int offset, bool open, bool tied, int gate, float semitones, const ChordHit& chord) noexcept
+{
+    if (numQueuedTriggers >= (int) queuedTriggers.size()) return;
+    queuedTriggers[(size_t) numQueuedTriggers++] = { offset, velocity, open, tied, gate, semitones, chord };
+}
+
+// The engine's block in pieces split at each queued hit, in time order: the voice sounds up to the hit's sample, then is
+// triggered at the start of the next piece. A stable sort keeps the firing order of hits on the same sample (the last wins).
+void Track::renderWithTriggers(TrackEngine& eng, juce::AudioBuffer<float>& out, int n) noexcept
+{
+    for (int i = 1; i < numQueuedTriggers; ++i)   // insertion sort by offset: a handful of entries
+        for (int j = i; j > 0 && queuedTriggers[(size_t) j - 1].offset > queuedTriggers[(size_t) j].offset; --j)
+            std::swap(queuedTriggers[(size_t) j - 1], queuedTriggers[(size_t) j]);
+
+    const int chs = out.getNumChannels();
+    int pos = 0;
+    auto renderSpan = [&](int from, int to)
+    {
+        if (to <= from) return;
+        juce::AudioBuffer<float> view(out.getArrayOfWritePointers(), chs, from, to - from);   // a view: no allocation
+        eng.render(view, to - from, silence, false);
+    };
+    for (int k = 0; k < numQueuedTriggers; ++k)
+    {
+        const auto& q = queuedTriggers[(size_t) k];
+        const int at = juce::jlimit(0, juce::jmax(0, n - 1), q.offset);
+        renderSpan(pos, at);
+        pos = juce::jmax(pos, at);
+        eng.trigger(q.velocity, 0, q.open, q.tied, q.gate, q.semitones, &q.chord);
+    }
+    renderSpan(pos, n);
+    numQueuedTriggers = 0;
 }
 
 bool Track::previousPlayed(int step, long long pass, bool fill) const noexcept
@@ -564,6 +599,7 @@ void Track::render(const mu_core::RenderContext& ctx, juce::AudioBuffer<float>& 
 
     // Phase 4: the row's steps in this call trigger the engine (before the render, so a step sounds in its own block).
     drumTrigCount = 0;
+    numQueuedTriggers = 0;
     clockRow(ctx, eng, e, n);
 
     // Phase 5: the engine's block. A Rumble processes its source track's block (a priority-0 peer, post-insert and
@@ -582,7 +618,7 @@ void Track::render(const mu_core::RenderContext& ctx, juce::AudioBuffer<float>& 
             eng->render(out, n, silence, false);
     }
     else
-        eng->render(out, n, silence, false);
+        renderWithTriggers(*eng, out, n);
     applyDrumFilter(out, n, e);   // a Kick, Hat, Snare or FM Perc through its filter (open: untouched)
 
     // Phase 6: the track's insert effect on the block just rendered (None skips it).

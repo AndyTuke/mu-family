@@ -21,10 +21,8 @@ void EffectSlot::prepare(double sampleRate, int blockSize)
     oversampler = std::make_unique<OversampledProcessor>(1);
     oversampler->prepare(sampleRate, blockSize);
 
-    // prepare every algorithm — they're all live, just inactive. Subsequent
-    // setAlgorithm calls do NOT re-prepare (would alloc); state from prior activation
-    // persists. The artifact of stale state on swap is a minor click compared to the
-    // audio-thread allocation it replaces.
+    // prepare every algorithm — they're all live, just inactive. setAlgorithm does NOT re-prepare (would alloc);
+    // processReturn resets the newly selected one instead, so no stale state is heard.
     for (auto& a : algorithms)
         if (a) a->prepareInner(sampleRate, blockSize);
 
@@ -63,7 +61,15 @@ void EffectSlot::processReturn(juce::AudioBuffer<float>& buffer)
     // A disabled slot returns silence: the buffer arrives holding the dry send, which is already in
     // the main bus and must not be added back through the return.
     if (!enabled.load(std::memory_order_relaxed)) { buffer.clear(); return; }
-    if (algorithmIndex.load(std::memory_order_relaxed) == kEchoAlgoIndex)
+    // An idle algorithm keeps the state it was left with (old echoes, LFO phase): selecting it again starts clean.
+    const int idx = algorithmIndex.load(std::memory_order_relaxed);
+    if (idx != lastRunIdx && lastRunIdx >= 0)
+    {
+        if (idx == kEchoAlgoIndex) echoDelay.reset();
+        else if (auto* a = currentAlgorithm()) a->reset();
+    }
+    lastRunIdx = idx;
+    if (idx == kEchoAlgoIndex)
     {
         echoDelay.processReturn(buffer);   // clears the buffer itself when the echo delay is off
         return;

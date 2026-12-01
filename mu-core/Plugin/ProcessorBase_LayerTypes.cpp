@@ -172,6 +172,14 @@ bool ProcessorBase::setLayerType(int slot, mu_core::LayerTypeId type, const juce
         const juce::ScopedLock sl(layersLock);
         layers[(size_t) slot] = std::move(fresh);
     }
+    // The old layer's modulated Pan and sends would otherwise stay on the strip: a new type that publishes none
+    // (Rhythm, Empty) left the strip's own knobs dead. The new layer writes its own values from its first block.
+    if (slot < mixerEngine.channels.size())
+    {
+        auto& strip = mixerEngine.channels[(size_t) slot];
+        for (auto* m : { &strip.panMod, &strip.sendEffectMod, &strip.sendDelayMod, &strip.sendReverbMod })
+            m->store(MixerEngine::ChannelState::kNoMod, std::memory_order_relaxed);
+    }
     layerLayout.setLivePrefix(slot, info != nullptr && info->paramPrefixLetter != 0
                                         ? juce::String::charToString((juce::juce_wchar) info->paramPrefixLetter) + juce::String(slot) + "_"
                                         : juce::String());

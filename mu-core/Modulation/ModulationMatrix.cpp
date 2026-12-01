@@ -112,7 +112,10 @@ void ModulationMatrix::rebuildCache()
     std::atomic_store(&published, std::shared_ptr<const AssignedSnapshot>(std::move(snap)));
 
     cachedSortOrder = getSortedOrder();
-    outputKeyScratch.reserve(128);   // room for a UUID-length sequence id plus "_output"
+    // Room for the longest key an assignment reads ("<sequence id>_output"), so process() never grows the scratch.
+    std::size_t longestSource = 128;
+    for (const auto& a : assignments) longestSource = std::max(longestSource, a.sourceId.size());
+    outputKeyScratch.reserve(longestSource);
 
     const std::size_t n = assignments.size();
     cachedDepthKeys.resize(n);
@@ -155,6 +158,7 @@ void ModulationMatrix::process(const std::vector<ControlSequence>& sequences,
     // find-and-skip: an id that rebuildCache() did not seed (and no assignment reads) would insert a node here.
     for (const auto& cs : sequences)
     {
+        if (cs.id.size() + 7 > outputKeyScratch.capacity()) continue;   // longer than any assigned source: no assignment reads it
         outputKeyScratch.assign(cs.id);
         outputKeyScratch += "_output";
         auto it = workMap.find(outputKeyScratch);

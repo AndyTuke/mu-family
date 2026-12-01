@@ -39,9 +39,17 @@ inline bool resolveLaneSeeded(Layer* slot, double beat, int count,
                               const mu_core::LockSeed* lock,
                               SeedFn&& actualOf)
 {
+    // The caller seeds every id on the message thread; find() keeps a missing one from inserting (allocating) here.
+    auto slotOf = [&map](const char* id) -> float*
+    {
+        auto it = map.find(id);
+        jassert(it != map.end());
+        return it != map.end() ? &it->second : nullptr;
+    };
     for (int i = 0; i < count; ++i)
-        map[ids[i]] = lock != nullptr && i < 32 && (lock->mask >> i & 1u) ? lock->value01[(size_t) i]
-                                                                           : ranges[i].convertTo0to1(actualOf(i));
+        if (float* v = slotOf(ids[i]))
+            *v = lock != nullptr && i < 32 && (lock->mask >> i & 1u) ? lock->value01[(size_t) i]
+                                                                     : ranges[i].convertTo0to1(actualOf(i));
 
     bool resolved = true;
     if (slot != nullptr)
@@ -56,10 +64,14 @@ inline bool resolveLaneSeeded(Layer* slot, double beat, int count,
 
     if (lock != nullptr && ! lock->modulate)   // locked and unmodulated: the lock itself, whatever the matrix did
         for (int i = 0; i < count && i < 32; ++i)
-            if (lock->mask >> i & 1u) map[ids[i]] = lock->value01[(size_t) i];
+            if (lock->mask >> i & 1u)
+                if (float* v = slotOf(ids[i])) *v = lock->value01[(size_t) i];
 
     for (int i = 0; i < count; ++i)
-        out[i] = ranges[i].convertFrom0to1(juce::jlimit(0.0f, 1.0f, map[ids[i]]));
+    {
+        const float* v = slotOf(ids[i]);
+        out[i] = v != nullptr ? ranges[i].convertFrom0to1(juce::jlimit(0.0f, 1.0f, *v)) : actualOf(i);
+    }
     return resolved;
 }
 

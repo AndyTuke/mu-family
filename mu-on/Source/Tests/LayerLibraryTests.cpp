@@ -105,7 +105,7 @@ struct MuOnLayerLibraryTests : juce::UnitTest
         }
 
         logMessage("Track layer stream hash " + juce::String::toHexString((juce::int64) hash.h));
-        expect(hash.h == fx::kRecordedHash, "the layers alone render the streams the processor records");
+        expectEquals(juce::String::toHexString((juce::int64) hash.h), juce::String::toHexString((juce::int64) fx::kRecordedHash), "the layers alone render the streams the processor records");
         expect(hash.peak > 0.01f && hash.peak < 4.0f, "and they are real, bounded sounds");
     }
 };

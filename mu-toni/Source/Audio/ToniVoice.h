@@ -116,7 +116,9 @@ public:
     {
         targetMidi = (float) midiNote;
         pitchGlide.setCurrentAndTargetValue(targetMidi);
-        oscs.osc1.resetPhase(); oscs.osc2.resetPhase();
+        // A fresh note starts its oscillators at phase 0; one over a release still sounding keeps the phase, as a jump
+        // there is a click on every retrigger (the envelope carries on from the tail level).
+        if (! ampEnv.isActive()) { oscs.osc1.resetPhase(); oscs.osc2.resetPhase(); }
         releasing = false;
         // An envelope still in its release is first moved on to attack: ADSR::setParameters resets a release
         // to zero (Sustain 0), which would restart the new note from silence instead of the tail level.
@@ -166,43 +168,51 @@ public:
     {
         if (! ampEnv.isActive() || numSamples <= 0) return;
 
-        // Block-rate control: sample filter/pitch envelopes (advance n to stay in sync).
-        const float envF = filterEnv.getNextSample();
-        const float envP = pitchEnv.getNextSample();
-        for (int i = 1; i < numSamples; ++i) { filterEnv.getNextSample(); pitchEnv.getNextSample(); }
+        numSamples = juce::jmin(numSamples, mono.getNumSamples());   // the scratch holds one prepared block
 
-        const float baseMidi = pitchGlide.getCurrentValue();
-        pitchGlide.skip(numSamples);
-
-        // Pitch envelope → osc 2 only, or both oscillators (per pitchEnvTarget).
-        const float envPitch = params.pitchEnvDepth * envP;
-        const float m1 = baseMidi + osc1Semis + (params.pitchEnvTarget == 0 ? envPitch : 0.0f);
-        const float m2 = baseMidi + osc2Semis + envPitch;
-        // Keep both oscillators below ~0.45 sr so a high note plus pitch envelope cannot alias or run away.
-        const float maxHz = (float) (0.45 * sr);
-        oscs.osc1.setFrequency(juce::jmin(midiToFreq(m1), maxHz));
-        oscs.osc2.setFrequency(juce::jmin(midiToFreq(m2), maxHz));
-
-        // Filter cutoff with envelope (depth in octaves), clamped to a safe range.
-        const float accentNow = accentLevel.getCurrentValue();
-        const float cut = juce::jlimit(20.0f, (float) (0.45 * sr),
-                                       params.cutoff * std::pow(2.0f, params.filterEnvDepth * envF * kFilterEnvOctaves
-                                                                      + accentNow * kAccentOctaves));
-        filter.setCutoff(cut);
-
-        // Osc 1 (carrier) + Osc 2 (modulator) through the 2-lane X-Mod, plus noise.
+        // Control rate: the filter and pitch envelopes, the glide and the accent shift are read every kRampChunk samples, so a
+        // pluck or a slide moves in small steps whatever the host block size (as mu-Tant's SynthVoice does).
         float* m = mono.getWritePointer(0);
-        oscs.beginBlock(params.xmod, numSamples);
-        for (int i = 0; i < numSamples; ++i)
+        const float maxHz = (float) (0.45 * sr);   // keep both oscillators below ~0.45 sr so a high note plus pitch envelope cannot alias or run away
+        for (int off = 0; off < numSamples; off += kRampChunk)
         {
-            const auto o = oscs.next();
-            float s = o.carrier * osc1Gain + o.modulator * osc2Gain;
-            if (noiseGain > 0.0f) s += renderNoise() * noiseGain;
-            m[i] = s;
-        }
-        oscs.endBlock();
+            const int n = juce::jmin(kRampChunk, numSamples - off);
 
-        filter.process(mono, numSamples, 1);
+            // This chunk's envelope values (read at its start, then advanced to stay in sync).
+            const float envF = filterEnv.getNextSample();
+            const float envP = pitchEnv.getNextSample();
+            for (int i = 1; i < n; ++i) { filterEnv.getNextSample(); pitchEnv.getNextSample(); }
+
+            const float baseMidi = pitchGlide.getCurrentValue();
+            pitchGlide.skip(n);
+
+            // Pitch envelope → osc 2 only, or both oscillators (per pitchEnvTarget).
+            const float envPitch = params.pitchEnvDepth * envP;
+            const float m1 = baseMidi + osc1Semis + (params.pitchEnvTarget == 0 ? envPitch : 0.0f);
+            const float m2 = baseMidi + osc2Semis + envPitch;
+            oscs.osc1.setFrequency(juce::jmin(midiToFreq(m1), maxHz));
+            oscs.osc2.setFrequency(juce::jmin(midiToFreq(m2), maxHz));
+
+            // Filter cutoff with envelope (depth in octaves), clamped to a safe range.
+            const float accentNow = accentLevel.getCurrentValue();
+            const float cut = juce::jlimit(20.0f, maxHz,
+                                           params.cutoff * std::pow(2.0f, params.filterEnvDepth * envF * kFilterEnvOctaves
+                                                                          + accentNow * kAccentOctaves));
+            filter.setCutoff(cut);
+
+            // Osc 1 (carrier) + Osc 2 (modulator) through the 2-lane X-Mod, plus noise, then the filter on this chunk.
+            oscs.beginBlock(params.xmod, n);
+            for (int i = 0; i < n; ++i)
+            {
+                const auto o = oscs.next();
+                float s = o.carrier * osc1Gain + o.modulator * osc2Gain;
+                if (noiseGain > 0.0f) s += renderNoise() * noiseGain;
+                m[off + i] = s;
+            }
+            oscs.endBlock();
+            juce::AudioBuffer<float> chunk(mono.getArrayOfWritePointers(), 1, off, n);   // a view: no allocation
+            filter.process(chunk, n, 1);
+        }
 
         float* L = out.getWritePointer(0) + startSample;
         float* R = (out.getNumChannels() > 1 ? out.getWritePointer(1) : out.getWritePointer(0)) + startSample;
@@ -236,6 +246,7 @@ private:
         return (pb0 + pb1 + pb2 + white * 0.1848f) * 0.2f;
     }
 
+    static constexpr int   kRampChunk        = 32;                   // control-rate step: envelopes, glide and cutoff (as mu-Tant)
     static constexpr float kFilterEnvOctaves = 5.0f;
     static constexpr float kAccentDb         = 6.0f;                 // full accent: +6 dB …
     static constexpr float kAccentGainMax    = 1.9952623f;           //   … as a gain (10^(6/20))

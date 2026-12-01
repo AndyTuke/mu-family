@@ -53,13 +53,23 @@ public:
         // our playhead, then render the block through the real processor with the app's MIDI in,
         // and queue the MIDI it produces to go out when mu-link plays the block (the bus renders
         // up to one ring ahead of what is heard).
-        scratchMidi.ensureSize(2048);   // so MIDI in / an injected program change rarely allocate on the bus thread
+        scratchMidi.ensureSize(16384);   // so a burst of MIDI in / an injected program change does not allocate on the bus thread
 
         client.onRender([this] (float* const* output, int numChannels, int numFrames,
                                 const TransportSnapshot& t)
         {
             playHead.setSnapshot(t);
             juce::AudioBuffer<float> buffer(const_cast<float**>(output), numChannels, numFrames);
+
+            // The processor's callback lock and suspend flag, as JUCE's AudioProcessorPlayer honours them: a state
+            // load that suspends processing gets silence here instead of a block racing it. Taken before MIDI in and
+            // the scene poll, so neither is consumed by a block that does not run.
+            const juce::ScopedTryLock callbackLock(processor.getCallbackLock());
+            if (! callbackLock.isLocked() || processor.isSuspended())
+            {
+                buffer.clear();
+                return;
+            }
             scratchMidi.clear();
             midiIn.removeNextBlockOfMessages(scratchMidi, numFrames);   // the app's enabled MIDI inputs
 

@@ -117,7 +117,9 @@ inline void writeTransport(TransportBlock& t, const TransportSnapshot& s) noexce
 // kMaxSpins (the mu-link server crashed mid-write, leaving generation odd forever) we fail
 // safe to a stopped snapshot rather than hang the caller's render thread. The bridge's
 // generation-stall watchdog then detaches the client back to its own device.
-inline TransportSnapshot readTransport(const TransportBlock& t) noexcept
+// tryReadTransport reports the failure instead, so a caller with a buffer in hand can wait for the next
+// pass rather than act on a stopped transport at beat 0.
+inline bool tryReadTransport(const TransportBlock& t, TransportSnapshot& out) noexcept
 {
     constexpr int kMaxSpins = 4096;   // ample: the writer holds odd for ~5 relaxed stores
     for (int spin = 0; spin < kMaxSpins; ++spin)
@@ -135,9 +137,18 @@ inline TransportSnapshot readTransport(const TransportBlock& t) noexcept
         s.outputLatencyFrames = t.outputLatencyFrames.load(std::memory_order_relaxed);
         std::atomic_thread_fence(std::memory_order_acquire);
         if (t.generation.load(std::memory_order_acquire) == g1)
-            return s;                                             // stable across the read
+        {
+            out = s;                                              // stable across the read
+            return true;
+        }
     }
-    return TransportSnapshot{};   // writer stuck (server died mid-write) → fail safe to stopped
+    return false;   // writer stuck (pre-empted, or the server died mid-write)
+}
+
+inline TransportSnapshot readTransport(const TransportBlock& t) noexcept
+{
+    TransportSnapshot s;
+    return tryReadTransport(t, s) ? s : TransportSnapshot{};   // fail safe to stopped
 }
 
 // One row of the client registry — how a client announces itself to the server and

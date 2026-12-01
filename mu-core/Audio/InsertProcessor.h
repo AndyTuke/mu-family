@@ -44,6 +44,13 @@ public:
     // filter for cases 0–5) in place.
     void process(juce::AudioBuffer<float>& buf, int ns, int nCh, const VoiceParams& p);
 
+    // Audio thread: clear only the algorithm that ran last (the idle ones hold no live signal); cheap next to reset().
+    void resetActive() noexcept;
+
+    // True when the last process() met a NaN or infinite sample (and silenced it), so the owner can clear
+    // any state upstream of the insert that may hold the same bad value.
+    bool hadNonFinite() const noexcept { return lastBlockNonFinite; }
+
     // The tempo the owner runs at, for the tempo-synced algorithms; set once per block (any thread).
     void setTempo(double bpm) noexcept { tempo.store(bpm, std::memory_order_relaxed); }
 
@@ -73,6 +80,8 @@ private:
 
     double currentSampleRate = 44100.0;
     std::atomic<double> tempo { 120.0 };
+    int lastIdx = -1;   // audio thread: the algorithm that ran last block (a switch resets the newly selected one)
+    bool lastBlockNonFinite = false;
 
     // Post-drive tone filter — runs after the algorithm dispatch ONLY for
     // insertAlgo < 6, where p.insertTone is interpreted as a 1-pole LP cutoff.

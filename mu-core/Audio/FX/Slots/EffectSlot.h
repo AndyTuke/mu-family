@@ -84,6 +84,7 @@ private:
     // Fields read on the audio thread are atomic — setEnabled / setAlgorithm can be
     // called from parameterChanged on any thread when a DAW automates eff_algo/bypass.
     std::atomic<int>  algorithmIndex { 0 };
+    int               lastRunIdx = -1;   // audio thread: the algorithm processReturn ran last
     std::atomic<bool> enabled        { true };
     double currentRate    = 44100.0;
     int    currentBlock   = 512;

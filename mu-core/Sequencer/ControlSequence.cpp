@@ -61,6 +61,8 @@ float ControlSequence::evaluate(double songBeatPos) const
     double phase = std::fmod(songBeatPos, loop) / loop;
     if (phase < 0.0)
         phase += 1.0;
+    if (! std::isfinite(phase))
+        phase = 0.0;   // a NaN beat would index the step table out of range
 
     // Evaluate the active mode's shape, but fall back to the other representation
     // when the active one carries no data (e.g. a preset authored as mode="Smooth"

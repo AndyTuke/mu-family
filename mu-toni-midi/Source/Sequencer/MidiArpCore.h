@@ -45,6 +45,16 @@ public:
     // the next block, so the instrument it drives never keeps a stuck note.
     void reset() noexcept;
 
+    // Message thread, around a state restore. Blocks are skipped while it runs (only an owed note-off goes out), and the
+    // reset itself is done by the audio thread at the next block: a CLAP host does not honour suspendProcessing, so
+    // the message thread must never write the runner's state while a block may be inside it.
+    void beginRestore() noexcept { restoreInProgress.store(true, std::memory_order_release); }
+    void endRestore() noexcept
+    {
+        resetRequested.store(true, std::memory_order_release);
+        restoreInProgress.store(false, std::memory_order_release);
+    }
+
     // Audio thread. `midi` holds the block's input and is replaced by the block's output.
     void processBlock(bool playing, double startBeat, double bpm, juce::MidiBuffer& midi, int numSamples);
 
@@ -90,6 +100,7 @@ private:
     std::atomic<int>  pendingOffNote { -1 }, pendingOffChannel { 1 };   // a note reset() silenced, whose off is still to be sent
     std::atomic<double> uiBeat { 0.0 };
     std::atomic<bool> uiPlaying { false };
+    std::atomic<bool> restoreInProgress { false }, resetRequested { false };
 };
 
 } // namespace mu_toni_midi

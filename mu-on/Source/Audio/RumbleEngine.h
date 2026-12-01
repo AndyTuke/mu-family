@@ -170,11 +170,11 @@ public:
         const int t2 = juce::jlimit(1, cap - 1, (int) std::lround(spb * 0.50));
         const int t3 = juce::jlimit(1, cap - 1, (int) std::lround(spb * 0.75));
 
-        // Feedback: the final output of one block-length ago (so the loop is never zero-delay, whatever the block size)
-        // goes into the delay line with the input. Its gain is held under 1 even with all three taps up (the taps add), and
-        // tanh bounds what is written, so the loop cannot run away however the filter resonance and the reverb colour it.
+        // Feedback: the final output re-enters the delay line a whole number of 1/16 notes later (fbRing holds it, indexed in
+        // delay-line time, until then), so each round trip lands on the tempo grid whatever the block size. The lag is at
+        // least one block, so the loop is never zero-delay. Its gain is held under 1 even with all three taps up (the taps
+        // add), and tanh bounds the fed-back term, so the loop cannot run away however the filter and reverb colour it.
         const float fbGain = fbAmt / juce::jmax(1.0f, lvl1 + lvl2 + lvl3);
-        const int fbLag = juce::jmin(maxBlockSize, cap - 1);
         const int blockStart = writePos;
 
         int wp = writePos;
@@ -186,8 +186,9 @@ public:
                 float* s  = scratch.getWritePointer(c);
                 if (fbGain > 0.0f)
                 {
-                    int fr = wp - fbLag; if (fr < 0) fr += cap;
-                    dl[wp] = std::tanh(s[i] + shapeFeedback(c, fbRing.getReadPointer(c)[fr]) * fbGain);
+                    float& due = fbRing.getWritePointer(c)[wp];
+                    dl[wp] = s[i] + std::tanh(due);
+                    due = 0.0f;   // consumed: the slot is free for a later write
                 }
                 else
                     dl[wp] = s[i];
@@ -227,15 +228,20 @@ public:
         for (int c = 0; c < ch; ++c)
             out.addFrom(c, 0, work, c, 0, ns);
 
-        // Keep this block's final output where the feedback will read it, one block later.
-        if (fbAmt > 0.0f)
+        // Schedule this block's final output to re-enter the delay line fbLag samples on: the smallest whole number of
+        // 1/16 notes that is at least one block, so it always lands in a block not yet processed.
+        if (fbGain > 0.0f)
+        {
+            const int sixteenth = juce::jmax(1, t1);
+            const int fbLag = juce::jmin(cap - ns, sixteenth * ((maxBlockSize + sixteenth - 1) / sixteenth));
             for (int c = 0; c < ch; ++c)
             {
                 float* ring = fbRing.getWritePointer(c);
                 const float* w = work.getReadPointer(c);
-                int pos = blockStart;
-                for (int i = 0; i < ns; ++i) { ring[pos] = w[i]; if (++pos >= cap) pos = 0; }
+                int pos = blockStart + fbLag; if (pos >= cap) pos -= cap;
+                for (int i = 0; i < ns; ++i) { ring[pos] += shapeFeedback(c, w[i]) * fbGain; if (++pos >= cap) pos = 0; }
             }
+        }
     }
 
 private:
@@ -281,7 +287,7 @@ private:
 
     MultiModeFilter inLp, filter, revLp;
     ReverbSlot      reverb;
-    juce::AudioBuffer<float> delayBuf, scratch, revWet, fbRing;   // fbRing: the final output, in step with delayBuf
+    juce::AudioBuffer<float> delayBuf, scratch, revWet, fbRing;   // fbRing: fed-back output waiting to re-enter delayBuf, indexed in delay-line time
 
     double sampleRate = 44100.0, bpm = 120.0;
     int    maxBlockSize = 512, writePos = 0, tailLeft = 0;

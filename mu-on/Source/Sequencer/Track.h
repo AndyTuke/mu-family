@@ -186,6 +186,14 @@ private:
     struct PendingRepeat { double beat = 0.0; int hit = 0; StepEvent ev {}; };
     std::array<PendingRepeat, 32> pendingRepeats;
     int numPendingRepeats = 0;
+    // The hits of this render call, in the order fired, played by renderWithTriggers in time order: an engine holds one
+    // pending hit, so two in one call would otherwise collapse into the last, and a retrigger would cut the ringing hit at the
+    // call's start instead of at its own sample. A full list drops the extras.
+    struct QueuedTrigger { int offset = 0; float velocity = 0.0f; bool open = false, tied = false; int gate = 0; float semitones = 0.0f; ChordHit chord {}; };
+    std::array<QueuedTrigger, 64> queuedTriggers;
+    int numQueuedTriggers = 0;
+    void queueTrigger(float velocity, int offset, bool open, bool tied, int gate, float semitones, const ChordHit& chord) noexcept;
+    void renderWithTriggers(TrackEngine& eng, juce::AudioBuffer<float>& out, int n) noexcept;
     std::atomic<bool> fillModNow { false };   // this block's modulated Fill (written by the audio thread): it acts like the Fill button
     void scheduleRepeats(const StepEvent& ev, double firstBeat) noexcept;
     void fireRepeats(const mu_core::RenderContext& ctx, TrackEngine* fireInto, int n) noexcept;

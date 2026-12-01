@@ -26,6 +26,7 @@ public:
         const uint8_t type   = (uint8_t) (status & 0xf0);
         const int     channel = type != 0xf0 ? (status & 0x0f) + 1 : 0;   // 0: a system message (juce::MidiMessage::getChannel)
         if (inChannel > 0 && channel != inChannel) return;
+        if (e.size < 3) return;   // note and controller messages have three bytes; a shorter one carries nothing read here
 
         const int note = e.bytes[1];
         const int velocity = e.bytes[2];

@@ -263,7 +263,7 @@ int Pattern::hearNotes(const mu_core::RenderContext& ctx) noexcept
     // isNoteOn / isNoteOff), on every channel.
     mu_core::forEachMidi(ctx, [this](const mu_core::MidiEvent& e, int)
     {
-        if (e.size < 1) return;
+        if (e.size < 3) return;   // a note message has three bytes; anything shorter has no note or velocity to read
         const int type = e.bytes[0] & 0xf0;
         if (type == 0x90 && e.bytes[2] != 0)       notes.held.push(e.bytes[1]);
         else if (type == 0x80 || type == 0x90)     notes.held.remove(e.bytes[1]);

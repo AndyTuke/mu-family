@@ -183,7 +183,7 @@ public:
     void process(juce::AudioBuffer<float>& audio, int numSamples, int numChannels,
                  float cutoffHz, float resonance) override
     {
-        smoothedRes.setTargetValue(resonance);
+        smoothedRes.setTargetValue(juce::jlimit(0.0f, 0.99f, resonance));   // feedback of 1 or more is unstable
         smoothedDelay.setTargetValue(static_cast<float>(currentSampleRate) / juce::jmax(20.0f, cutoffHz));
         // A block larger than the prepared ramps is processed in ramp-sized chunks, so none of it is left unfiltered.
         const int nCh      = juce::jmin(numChannels, 2);
@@ -216,7 +216,8 @@ public:
                     const int   r1    = (r0 + 1) % bufSize;
                     const float frac  = readF - std::floor(readF);
                     const float delayed = b[r0] + frac * (b[r1] - b[r0]);
-                    const float out   = data[i] + g * delayed;
+                    // Input scaled by sqrt(1 - g^2) as CombInsert does, so the resonant peak stays bounded near full resonance.
+                    const float out   = data[i] * std::sqrt(1.0f - g * g) + g * delayed;
                     b[w] = out;
                     data[i] = out;
                     w = (w + 1) % bufSize;

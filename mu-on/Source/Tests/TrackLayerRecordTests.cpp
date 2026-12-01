@@ -69,7 +69,7 @@ struct MuOnTrackLayerRecordTests : juce::UnitTest
         for (int b = 0; b < fx::kBlocks; ++b)
             for (int t = 0; t < 2; ++t) hash.add(tap.buf[(size_t) t], fx::kBlock, b * fx::kBlock);
         logMessage("Track layer stream hash " + juce::String::toHexString((juce::int64) hash.h));
-        expect(hash.h == fx::kRecordedHash, "the processor renders the recorded layer streams");
+        expectEquals(juce::String::toHexString((juce::int64) hash.h), juce::String::toHexString((juce::int64) fx::kRecordedHash), "the processor renders the recorded layer streams");
         expect(hash.peak > 0.01f && hash.peak < 4.0f, "and they are real, bounded sounds");
 
         // One track alone per engine: the streams mu-Tronic's locked Kick, Bass, Hat, Snare and FM Perc layers must reproduce.
@@ -106,7 +106,7 @@ struct MuOnTrackLayerRecordTests : juce::UnitTest
             fx::StreamHash single;
             for (int b = 0; b < fx::kBlocks; ++b) single.add(tap2.buf[0], fx::kBlock, b * fx::kBlock);
             logMessage(juce::String(mu_on::engineName(engine)) + " single-track stream hash " + juce::String::toHexString((juce::int64) single.h));
-            expect(single.h == fx::kSingleHash[e], juce::String(mu_on::engineName(engine)) + " renders its recorded single-track stream");
+            expectEquals(juce::String::toHexString((juce::int64) single.h), juce::String::toHexString((juce::int64) fx::kSingleHash[e]), juce::String(mu_on::engineName(engine)) + " renders its recorded single-track stream");
             expect(single.peak > 0.01f && single.peak < 4.0f, "and it is a real, bounded sound");
         }
     }
