@@ -71,6 +71,7 @@ set(MU_CORE_TEST_SOURCES
     BarPositionTests.cpp
     RhythmPlayStateTests.cpp
     StepFractionTests.cpp
+    StepBoundaryWalkTests.cpp   # the in-block 1/16 boundary walk and its re-walk guard (Sequencer/StepBoundaryWalk.h)
     RhythmCircleStepTests.cpp
     HotSwapTests.cpp
     DeferredWorkTests.cpp

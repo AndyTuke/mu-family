@@ -150,6 +150,7 @@ struct MuTronicRhythmTests : juce::UnitTest
         slotSaveCard();
         midiModeSilencesStrip();
         sameStreamAsMuClid();
+        blockSizeDoesNotMoveHits();
         stoppedTransportAndRestart();
         sampleLibraryAndPreview();
         midiOutputMode();
@@ -514,6 +515,97 @@ struct MuTronicRhythmTests : juce::UnitTest
             expect(hash.h == fx::kRecordedHash, juce::String(variant == 0 ? "the slot" : "a slot loaded from mu-Clid's file") + " renders the recorded Rhythm stream");
             expect(hash.peak > 0.01f && hash.peak < 4.0f, "and it is a real, bounded sound");
             p.flushPendingAsyncUpdates();
+        }
+    }
+
+    // Hits are sample-accurate in a slot as in mu-Clid: a 16/16 Rhythm at 180 bpm (a 16th is 4000 frames) gives the same onset
+    // frames and hit count with host blocks of 32, 512 and 4096 frames. Sample mode is read from the slot's channel stream (a
+    // short envelope leaves silence between hits), MIDI mode from the note-ons.
+    void blockSizeDoesNotMoveHits()
+    {
+        beginTest("a Rhythm in a slot hits on the same frames with 32, 512 and 4096-frame blocks, in Sample and MIDI mode");
+        static constexpr int kStep = 4000;
+        static constexpr int kSteps = 32;
+        static constexpr int kFrames = kSteps * kStep;
+        auto onsetsFor = [this](bool midi, int blockSize)
+        {
+            mu_seam_test::TempStorage storage;
+            RhythmProcessor p;
+            expect(p.setLayerType(0, LayerTypeId::Rhythm));
+            mu_seam_test::setParam(p.apvts, "r0_hitsA", 16.0f);
+            if (midi)
+            {
+                mu_seam_test::setParam(p.apvts, "r0_outMode", 1.0f);
+                mu_seam_test::setParam(p.apvts, "r0_midiNote", 60.0f);
+            }
+            else
+            {
+                servicesOf(p).samples.load(0, putSample(p));
+                mu_seam_test::setParam(p.apvts, "r0_aEnvAtk", 0.0f);
+                mu_seam_test::setParam(p.apvts, "r0_aEnvDec", 0.02f);
+                mu_seam_test::setParam(p.apvts, "r0_aEnvSus", 0.0f);
+                mu_seam_test::setParam(p.apvts, "r0_aEnvRel", 0.01f);   // each hit is gone well inside its 4000-frame step
+            }
+            Channel0Tap tap(kFrames + blockSize);
+            p.setChannelTapForTest(&tap);
+            std::vector<juce::int64> onsets;
+            {
+                Run run(p, blockSize);
+                run.host.bpm = 180.0;
+                // Render the 32 steps (the last block may run past them; hits there are dropped below).
+                while ((juce::int64) run.index * blockSize < kFrames) run.block();
+                if (midi)
+                    for (const auto& n : run.notes)
+                        if (n.on && (juce::int64) n.block * blockSize + n.offset < kFrames)
+                            onsets.push_back((juce::int64) n.block * blockSize + n.offset);
+            }
+            p.setChannelTapForTest(nullptr);
+            if (! midi)
+            {
+                // An onset is the first sample above the threshold after at least 1000 quiet frames.
+                constexpr float kThreshold = 1.0e-4f;
+                int quiet = 1000;
+                for (int i = 0; i < juce::jmin(kFrames, tap.written); ++i)
+                {
+                    const float v = juce::jmax(std::abs(tap.buf.getSample(0, i)), std::abs(tap.buf.getSample(1, i)));
+                    if (v > kThreshold)
+                    {
+                        if (quiet >= 1000) onsets.push_back(i);
+                        quiet = 0;
+                    }
+                    else
+                    {
+                        ++quiet;
+                    }
+                }
+            }
+            p.flushPendingAsyncUpdates();
+            return onsets;
+        };
+        for (const bool midi : { false, true })
+        {
+            const juce::String mode = midi ? "MIDI" : "Sample";
+            const auto ref = onsetsFor(midi, 32);
+            bool onSteps = (int) ref.size() == kSteps;
+            // The reference run must hit every step at its own frame (a sample's first non-zero frame may be one or two late).
+            for (size_t s = 0; s < ref.size(); ++s)
+            {
+                const juce::int64 step = (juce::int64) s * kStep;
+                onSteps = onSteps && ref[s] >= step && ref[s] <= step + (midi ? 0 : 2);
+            }
+            juce::String line = "slot " + mode + " 180 bpm, block 32: " + juce::String((int) ref.size()) + " onsets, first";
+            for (size_t i = 0; i < 4 && i < ref.size(); ++i) line << " " << ref[i];
+            logMessage(line);
+            expect(onSteps, mode + ": block 32 gives one onset per step, each at the step's frame");
+            for (const int blockSize : { 512, 4096 })
+            {
+                const auto got = onsetsFor(midi, blockSize);
+                if (got != ref)
+                    logMessage("slot " + mode + " block " + juce::String(blockSize) + ": " + juce::String((int) got.size()) + " onsets, "
+                               + (got.empty() ? juce::String() : "first " + juce::String(got[0])));
+                expectEquals((int) got.size(), (int) ref.size(), mode + " block " + juce::String(blockSize) + ": the same hit count as block 32");
+                expect(got == ref, mode + " block " + juce::String(blockSize) + ": the same onset frames as block 32");
+            }
         }
     }
 

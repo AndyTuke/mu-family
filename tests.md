@@ -250,6 +250,27 @@ Regression tests for the audit fixes in build 1499. Each case would fail on the 
 
 Not covered: the bus outputs' fade on a return solo (needs a build with buses: `mu-core-tests-16` or `-bus1`, not run); the send-effect slot's reset on an algorithm switch (`EffectSlot`); the NaN path's `resetActive` (only the active insert cleared).
 
+### Sample-accurate mu-Clid hits (row 1836, Andy's ruling 2026-12-01)
+
+mu-Clid hits land on the exact sample of their 1/16 step inside the host block, as mu-Clid MIDI does. The trigger-source pins that described the old rounding to the next block start were rewritten to the exact frames (a deliberate, signed change under the ruling), and the recorded Rhythm stream hash was re-recorded to `0xb2151df87c592385` after the processor and both mu-Tronic slot renders gave the same value. Run on a focused Debug build of the build-1499 sources plus the uncommitted row-1836 source changes, 2026-12-01: `mu-clid-tests` 288 results, 1 failure; `mu-clid-layer-tests` 3, 0; `mu-tronic-tests` 138, 6 (5 mu-On single-track hashes awaiting row 1837 and the Arp stream hash, none of them these tests); `mu-core-tests` 1001, 1.
+
+| Coverage | File | Status |
+|---|---|---|
+| A 16/16 MIDI rhythm at block sizes 512, 64, 1 and 480: each of the first six note-ons on its step's exact frame (`s * 6000`) | `mu-clid/Source/Tests/ExtractionPinTests.cpp` (`triggerSourcePins`) | **Pass** |
+| A sample voice on step 13 (frame 78000, inside a 512 block): the onset is at the step's frame (78001, the fixture sine starts at zero), not the block start | as above | **Pass** |
+| Three rhythms of 16, 12 and 10 steps under a 32-step master loop over two loops: every hit on its step's exact frame | as above | **Fail: product defect.** Hit counts are right, but from the second loop some hits are one sample late (rhythm 0 step 48 at 288001, rhythms 1 and 2 step 46 at 276001): the in-block offset's 1e-9-sample tolerance is smaller than the rounding in a host beat accumulated block by block |
+| Block size does not move a hit: a 16/16 rhythm at 180 bpm, blocks of 32, 512 and 4096 (the last chunked on a 512 prepare), Sample mode (onsets from the audio, short envelope) and MIDI mode (note-ons): 32 hits, each on its step, the same frames at every block size | as above | **Pass** |
+| Re-walk guard on the processor: block k walks step 2's boundary (frame 12000) on its last sample, block k+1 reports a beat 2 samples behind it, 16-step master loop: note-ons 0, 6000, 12000, 18003, 24003 (no repeat), `stepClock.currentEpoch()` and the master-loop step unchanged (no false wrap) | as above | **Pass** |
+| MIDI mode, 8192-frame blocks at 300 bpm (prepared 8192, and 512 so the block is chunked): every note-off exactly 960 frames (20 ms) after its note-on, 28 notes | as above | **Pass** |
+| Hot swap at a sounded boundary: new step 0 absorbed, the next hits on their exact frames from the boundary; at a rested boundary: step 0 at the first block start after the boundary (72192, the commit runs between blocks), the rest exact | as above | **Pass** (the rested-boundary step 0 is the one hit still on a block edge) |
+| P2 prepare flush: the "audibly" check before the prepare lowered from 0.05 to 0.01 peak. The Karplus tail is now excited by the step-0 and step-4 Kicks exactly 24000 frames apart (it was 24064), and their sum rings at 0.032 instead of above 0.05; the pin (the prepare takes it to exact silence) is unchanged | as above | **Pass** |
+| The recorded Rhythm stream through the processor and in a mu-Tronic slot (direct and from mu-Clid's file): all three hash `0xb2151df87c592385` | `mu-clid/Source/Tests/RhythmLayerRecordTests.cpp`, `RhythmLayerFixture.h`, `mu-tronic/Source/Tests/TronicRhythmTests.cpp` | **Pass** |
+| The same block-size test on a Rhythm in a mu-Tronic slot (`SlotRhythm`): 32, 512 and 4096-frame blocks, Sample (channel tap) and MIDI | `mu-tronic/Source/Tests/TronicRhythmTests.cpp` (`blockSizeDoesNotMoveHits`) | **Pass** |
+| `StepBoundaryWalk` unit: boundaries inside a block at their samples (one at sample n belongs to the next block); a block 2 samples behind a boundary the last block walked on its last sample starts from that beat with no further pass; a reset walks from the block's start; no tempo, a one-sample block and 2000 boundaries in a block stay bounded | `mu-core/Tests/StepBoundaryWalkTests.cpp` | **Pass, except one case** |
+| `StepBoundaryWalk`: a jump back of 1.5 steps is taken; a jump back of exactly one step is taken | as above | **Fail: product defect** for exactly one step: the walk holds it (`startBeat >= lastWalked - stepBeats`), while the header says a jump of a step or more walks from the block's start |
+
+Not covered: mu-Clid MIDI's `MidiRhythmCore` with the same walk (its own suite, not run here); the rested-boundary step 0 of a hot swap is pinned at the next block start, not its own frame.
+
 ---
 
 ## C++ unit tests — mu-control (device-independent controller layer)

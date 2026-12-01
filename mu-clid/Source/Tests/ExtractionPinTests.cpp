@@ -292,7 +292,9 @@ struct MuClidExtractionPinTests : juce::UnitTest
             }
             const auto before = rig.block(512);
             expectEquals(tailCount(p, 0), 1, "a tail is retired and ringing");
-            expect(peakOf(before, 0, 512) > 0.05f, "audibly");
+            // Its level here depends on how the Kicks of step 0 and step 4 superpose in the Karplus loop, so it only has
+            // to be clearly audible (above -40 dBFS); the pin is that the prepare takes it to exact silence.
+            expect(peakOf(before, 0, 512) > 0.01f, "audibly");
             p.prepareToPlay(kSr, 512);
             expectEquals(tailCount(p, 0), 0, "the prepare cut it");
             expect(p.retiredStateForTest(0, 0) == mu_core::RetireBin::Empty, "and freed it (nothing processes during a prepare)");
@@ -628,7 +630,7 @@ struct MuClidExtractionPinTests : juce::UnitTest
     // ── The trigger source and the step cursor ──────────────────────────────────────────────────────
     void triggerSourcePins()
     {
-        beginTest("A step fires in the first block that STARTS at or after it: the trigger and its MIDI note-on sit at that block's first sample, for any block size");
+        beginTest("A step fires at its own sample: the MIDI note-on sits at the step's exact frame inside the host block, for any block size");
         {
             for (const int blockSize : { 512, 64, 1, 480 })
             {
@@ -639,21 +641,21 @@ struct MuClidExtractionPinTests : juce::UnitTest
                 rig.render(6 * kStepFrames, blockSize);
                 const auto ons = rig.events(true, 60);
                 bool ok = ons.size() >= 6;
+                // Each of the first six steps must land on exactly its own frame, wherever the block edges fall.
                 for (size_t s = 0; s < ons.size() && s < 6; ++s)
                 {
-                    const juce::int64 stepFrame = (juce::int64) s * kStepFrames;
-                    const juce::int64 expected = ((stepFrame + blockSize - 1) / blockSize) * blockSize;
+                    const juce::int64 expected = (juce::int64) s * kStepFrames;
                     if (ons[s].frame != expected)
                     {
                         ok = false;
                         logMessage("block " + juce::String(blockSize) + " step " + juce::String((int) s) + ": note-on at " + juce::String(ons[s].frame) + ", expected " + juce::String(expected));
                     }
                 }
-                expect(ok, "block " + juce::String(blockSize) + ": each of the first six steps lands on the next block start at or after its frame");
+                expect(ok, "block " + juce::String(blockSize) + ": each of the first six steps lands on its own frame");
             }
         }
 
-        beginTest("A sample voice starts at the same place: its onset is the first sample of the triggering block");
+        beginTest("A sample voice starts at the same place: its onset is the step's own frame, not the start of the block it falls in");
         {
             Rig rig;
             useSample(rig.p, 0, "Kick 01.wav");
@@ -665,9 +667,11 @@ struct MuClidExtractionPinTests : juce::UnitTest
             int onset = -1;
             for (int i = 0; i < out.getNumSamples() && onset < 0; ++i)
                 if (std::abs(out.getSample(0, i)) > 1.0e-7f) onset = i;
-            const int blockStart = ((hitStep * kStepFrames + 511) / 512) * 512;
-            logMessage("trigger source: Kick on step " + juce::String(hitStep) + " (frame " + juce::String(hitStep * kStepFrames) + ") starts at " + juce::String(onset) + ", block start " + juce::String(blockStart));
-            expect(hitStep > 0 && onset >= blockStart && onset <= blockStart + 2, "audio starts at the first sample of the block the step fires in, not at the step's own frame");
+            const int stepFrame = hitStep * kStepFrames;
+            logMessage("trigger source: Kick on step " + juce::String(hitStep) + " (frame " + juce::String(stepFrame) + ") starts at " + juce::String(onset));
+            // The fixture sine starts at zero, so the first non-zero sample is the step's frame or one after it.
+            expect(hitStep > 0 && stepFrame % 512 != 0, "the step falls inside a 512-frame block, not on its edge");
+            expect(onset >= stepFrame && onset <= stepFrame + 2, "audio starts at the step's own frame");
         }
 
         beginTest("The cursor: three rhythms of 16, 12 and 10 steps under a 32-step master loop hit exactly the steps of their own patterns, restarting at every master wrap");
@@ -686,21 +690,164 @@ struct MuClidExtractionPinTests : juce::UnitTest
                 std::vector<juce::int64> expected;
                 for (int s = 0; s < 64; ++s)
                     if (pat[(size_t) ((s % 32) % (int) pat.size())])
-                        expected.push_back(((juce::int64) s * kStepFrames + 511) / 512 * 512);
+                        expected.push_back((juce::int64) s * kStepFrames);
                 std::vector<juce::int64> got;
                 for (const auto& e : rig.events(true, 60 + r)) got.push_back(e.frame);
                 if (got != expected)
                 {
                     ok = false;
                     logMessage("cursor: rhythm " + juce::String(r) + " fired " + juce::String((int) got.size()) + " times, expected " + juce::String((int) expected.size()));
+                    // The first hit that is off its frame, to show which step moved.
+                    for (size_t i = 0; i < got.size() && i < expected.size(); ++i)
+                        if (got[i] != expected[i])
+                        {
+                            logMessage("cursor: rhythm " + juce::String(r) + " hit " + juce::String((int) i) + " at " + juce::String(got[i]) + ", expected " + juce::String(expected[i]));
+                            break;
+                        }
                 }
             }
-            expect(ok, "every rhythm fires on the block of exactly the steps (step mod 32) mod its pattern length selects");
+            expect(ok, "every rhythm fires at the exact frame of the steps (step mod 32) mod its pattern length selects");
+        }
+
+        // A 16/16 rhythm at 180 bpm (a 16th is 4000 frames) rendered with host blocks of 32, 512 and 4096 frames on a
+        // 512-frame prepare, so the last one is also split into chunks: the onsets and the hit count must not depend on
+        // the block size. Sample mode is checked on the audio (a short envelope leaves silence between hits), MIDI mode
+        // on the note-ons.
+        beginTest("Block size does not move a hit: 32, 512 and 4096-frame blocks give the same onset frames and hit count, in Sample and MIDI mode");
+        {
+            static constexpr int kStep180 = 4000;
+            static constexpr int kSteps = 32;
+            auto onsetsFor = [](bool midi, int blockSize)
+            {
+                Rig rig(512);
+                rig.host.bpm = 180.0;
+                if (midi)
+                {
+                    midiMode(rig.p, 0, 60);
+                }
+                else
+                {
+                    useSample(rig.p, 0, "Kick 01.wav");
+                    setParam(rig.p.apvts, rp(0, "aEnvAtk"), 0.0f);
+                    setParam(rig.p.apvts, rp(0, "aEnvDec"), 0.02f);
+                    setParam(rig.p.apvts, rp(0, "aEnvSus"), 0.0f);
+                    setParam(rig.p.apvts, rp(0, "aEnvRel"), 0.01f);   // each hit is gone well inside its 4000-frame step
+                }
+                ringA(rig.p, 0, 16, 16);
+                const auto out = rig.render(kSteps * kStep180, blockSize);
+                std::vector<juce::int64> onsets;
+                if (midi)
+                {
+                    for (const auto& e : rig.events(true, 60)) onsets.push_back(e.frame);
+                    return onsets;
+                }
+                // An onset is the first sample above the threshold after at least 1000 quiet frames.
+                constexpr float kThreshold = 1.0e-4f;
+                int quiet = 1000;
+                for (int i = 0; i < out.getNumSamples(); ++i)
+                {
+                    const float v = juce::jmax(std::abs(out.getSample(0, i)), std::abs(out.getSample(1, i)));
+                    if (v > kThreshold)
+                    {
+                        if (quiet >= 1000) onsets.push_back(i);
+                        quiet = 0;
+                    }
+                    else
+                    {
+                        ++quiet;
+                    }
+                }
+                return onsets;
+            };
+            for (const bool midi : { false, true })
+            {
+                const juce::String mode = midi ? "MIDI" : "Sample";
+                const auto ref = onsetsFor(midi, 32);
+                bool onSteps = (int) ref.size() == kSteps;
+                // The reference run must hit every step at its own frame (a sine onset may be one sample late).
+                for (size_t s = 0; s < ref.size(); ++s)
+                {
+                    const juce::int64 step = (juce::int64) s * kStep180;
+                    onSteps = onSteps && ref[s] >= step && ref[s] <= step + (midi ? 0 : 2);
+                }
+                juce::String line = mode + " 180 bpm, block 32: " + juce::String((int) ref.size()) + " onsets, first";
+                for (size_t i = 0; i < 4 && i < ref.size(); ++i) line << " " << ref[i];
+                logMessage(line);
+                expect(onSteps, mode + ": block 32 gives one onset per step, each at the step's frame");
+                for (const int blockSize : { 512, 4096 })
+                {
+                    const auto got = onsetsFor(midi, blockSize);
+                    if (got != ref)
+                        logMessage(mode + " block " + juce::String(blockSize) + ": " + juce::String((int) got.size()) + " onsets, "
+                                   + (got.empty() ? juce::String() : "first " + juce::String(got[0])));
+                    expectEquals((int) got.size(), (int) ref.size(), mode + " block " + juce::String(blockSize) + ": the same hit count as block 32");
+                    expect(got == ref, mode + " block " + juce::String(blockSize) + ": the same onset frames as block 32");
+                }
+            }
+        }
+
+        // The host's beat jitters back: block k walks the step-2 boundary (frame 12000) on its last sample, and block k+1
+        // starts 2 samples' worth of beats before it. The walk must not take step 1 again: no repeated hit, no false
+        // master-loop wrap (which would bump the clock's epoch and could commit a staged swap early).
+        beginTest("A block that starts 2 samples behind a boundary the last block walked on its last sample: no extra hit, no master-loop wrap, the same epoch");
+        {
+            Rig rig;
+            auto& p = rig.p;
+            midiMode(p, 0, 60);
+            ringA(p, 0, 16, 16);
+            setParam(p.apvts, "mstrLoop", 1.0f);   // a 16-step master loop, so a false wrap would be counted
+            for (int b = 0; b < 22; ++b) rig.block(512);   // frames 0 to 11263
+            rig.block(12000 - 11264 + 1);                    // block k: its last sample is frame 12000, step 2's boundary
+            const auto epochBefore = p.stepClock.currentEpoch();
+            const int masterStepBefore = p.getMasterLoopCurrentStep();
+            const double samplesPerBeat = 60.0 * kSr / rig.host.bpm;
+            rig.host.ppq -= 3.0 / samplesPerBeat;            // block k+1 starts at frame 12001 but reports frame 11998's beat
+            rig.block(512);
+            expectEquals((int) p.stepClock.currentEpoch(), (int) epochBefore, "block k+1 did not restart the step count (no wrap, no realign)");
+            expectEquals(p.getMasterLoopCurrentStep(), masterStepBefore, "the master loop is still on step 2");
+            for (int b = 0; b < 30; ++b) rig.block(512);
+            std::vector<juce::int64> got;
+            for (const auto& e : rig.events(true, 60)) got.push_back(e.frame);
+            // Steps 0 to 2 on their frames, then steps 3 and 4 three frames late (the host's beat now trails the frame count).
+            const std::vector<juce::int64> expected { 0, 6000, 12000, 18003, 24003 };
+            juce::String line = "re-walk guard: note-ons";
+            for (const auto f : got) line << " " << f;
+            logMessage(line);
+            expect(got == expected, "one note-on per step, none repeated around the jitter");
+            expectEquals((int) p.stepClock.currentEpoch(), (int) epochBefore, "and no realign since");
+        }
+
+        // MIDI mode with host blocks far longer than a step: at 300 bpm a 16th is 2400 frames, so an 8192-frame block
+        // holds three or four hits, and every note-off must still go out at its own due sample, 20 ms (960 frames) after
+        // its note-on, not at the next hit or the next block.
+        beginTest("MIDI mode, 8192-frame blocks at 300 bpm: every note-off lands 960 frames (20 ms) after its note-on");
+        {
+            for (const int prepared : { 8192, 512 })
+            {
+                Rig rig(prepared);
+                rig.host.bpm = 300.0;
+                midiMode(rig.p, 0, 60);
+                ringA(rig.p, 0, 16, 16);
+                rig.render(8 * 8192, 8192);
+                const auto ons = rig.events(true, 60), offs = rig.events(false, 60);
+                // Pair each note-on with the note-off after it and measure the hold.
+                bool ok = ons.size() >= 20 && offs.size() + 1 >= ons.size();
+                for (size_t i = 0; i < ons.size() && i < offs.size(); ++i)
+                    if (offs[i].frame - ons[i].frame != 960)
+                    {
+                        if (ok) logMessage("prepared " + juce::String(prepared) + " note " + juce::String((int) i) + ": on " + juce::String(ons[i].frame)
+                                           + ", off " + juce::String(offs[i].frame));
+                        ok = false;
+                    }
+                logMessage("300 bpm, 8192-frame blocks (prepared " + juce::String(prepared) + "): " + juce::String((int) ons.size()) + " note-ons, "
+                           + juce::String((int) offs.size()) + " note-offs");
+                expect(ok, "prepared " + juce::String(prepared) + ": each note-off 960 frames after its note-on");
+            }
         }
 
         // A 12-step MIDI rhythm (note 60) is swapped, at its loop end (frame 72000), for an 8-step rhythm (note 72,
-        // hits on steps 0, 2 and 5 of its pattern). The old pattern is rotated so that its boundary step is a hit
-        // (the commit lands in a step the old pattern sounded) or a rest. Returns the new note-on frames.
+        // three hits, step 0 among them). The old pattern is rotated so that its boundary step is a hit (the commit
+        // lands in a step the old pattern sounded) or a rest. Returns the new note-on frames.
         auto swapRun = [](bool boundaryStepSounds, std::vector<bool>& newPattern)
         {
             Rig rig;
@@ -727,36 +874,40 @@ struct MuClidExtractionPinTests : juce::UnitTest
         auto blockAtOrAfter = [](juce::int64 frame) { return (frame + 511) / 512 * 512; };
         const juce::int64 boundary = 12 * kStepFrames;   // the old rhythm's loop end
 
-        beginTest("A hot swap committed in a step the old pattern sounded absorbs the new pattern's step 0; the rest run from the boundary");
+        beginTest("A hot swap committed in a step the old pattern sounded absorbs the new pattern's step 0; the rest land on their exact frames from the boundary");
         {
             std::vector<bool> pat;
             const auto got = swapRun(true, pat);
+            // The new pattern's hits after step 0, two loops of it, at their exact frames counted from the boundary.
             std::vector<juce::int64> expected;
             for (int s = 1; s < 24; ++s)
-                if (pat[(size_t) (s % (int) pat.size())]) expected.push_back(blockAtOrAfter(boundary + (juce::int64) s * kStepFrames));
+                if (pat[(size_t) (s % (int) pat.size())]) expected.push_back(boundary + (juce::int64) s * kStepFrames);
             juce::String line = "hot swap (boundary sounded): got";
             for (size_t i = 0; i < 6 && i < got.size(); ++i) line << " " << got[i];
             logMessage(line);
             expect(pat[0], "the new pattern has a hit on its step 0");
             expect(got.size() >= 5 && expected.size() >= 5 && std::equal(expected.begin(), expected.begin() + 5, got.begin()),
-                   "the first new hit is the pattern's step 2, counted from the boundary; step 0 was not sounded");
+                   "the first new hit is the pattern's next hit after step 0, at its exact frame; step 0 was not sounded");
         }
 
-        beginTest("A hot swap committed in a step the old pattern rested on fires the new pattern's step 0 at once, in the block after the boundary");
+        beginTest("A hot swap committed in a step the old pattern rested on fires the new pattern's step 0 at the next block start, the rest on their exact frames");
         {
             std::vector<bool> pat;
             const auto got = swapRun(false, pat);
             juce::String line = "hot swap (boundary rest): got";
             for (size_t i = 0; i < 6 && i < got.size(); ++i) line << " " << got[i];
             logMessage(line);
+            // The new pattern's hits after step 0, at their exact frames counted from the boundary.
             std::vector<juce::int64> expectedAfter;
             for (int s = 1; s < 24; ++s)
-                if (pat[(size_t) (s % (int) pat.size())]) expectedAfter.push_back(blockAtOrAfter(boundary + (juce::int64) s * kStepFrames));
+                if (pat[(size_t) (s % (int) pat.size())]) expectedAfter.push_back(boundary + (juce::int64) s * kStepFrames);
             expect(got.size() >= 6 && expectedAfter.size() >= 5, "the new pattern plays");
             if (got.size() >= 6 && expectedAfter.size() >= 5)
             {
-                expect(got[0] >= boundary && got[0] <= boundary + 2 * 512, "step 0 sounds within a block or two of the boundary");
-                expect(std::equal(expectedAfter.begin(), expectedAfter.begin() + 5, got.begin() + 1), "and the rest follow the pattern's steps counted from the boundary");
+                // The swap commits between blocks, after the block that crossed the boundary, so the new step 0 goes out
+                // at the first sample of the following block: the one hit of the swap that is not on its own frame.
+                expectEquals(got[0], blockAtOrAfter(boundary), "step 0 sounds at the first block start after the boundary");
+                expect(std::equal(expectedAfter.begin(), expectedAfter.begin() + 5, got.begin() + 1), "and the rest land on the pattern's steps counted from the boundary, at their exact frames");
             }
         }
     }
@@ -788,7 +939,7 @@ struct MuClidExtractionPinTests : juce::UnitTest
     // ── The order of the MIDI a block emits ─────────────────────────────────────────────────────────
     void midiOrderingPins()
     {
-        beginTest("Notes fired in one block come out in rhythm order, each as a note-on at the block's first sample");
+        beginTest("Notes fired on the same step come out in rhythm order, each as a note-on at that step's frame (here the block's first sample)");
         {
             Rig rig;
             auto& p = rig.p;

@@ -91,6 +91,7 @@ namespace mu_clid_fixture
         }
     };
 
-    // The stream's hash as recorded by mu-Clid's own processor (both targets must reproduce it).
-    constexpr std::uint64_t kRecordedHash = 0x5d279fcf16979021ull;
+    // The stream's hash as recorded by mu-Clid's own processor (both targets must reproduce it). Re-recorded when hits
+    // became sample-accurate (each on its step's own frame, not the next block start); the slot render agreed.
+    constexpr std::uint64_t kRecordedHash = 0xb2151df87c592385ull;
 }
