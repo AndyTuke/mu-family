@@ -203,6 +203,7 @@ struct MixerBlockValueTests : juce::UnitTest
         echoRepeatsReachReverb();
         reverbReturnStrip();
         muteSoloTruthTable();
+        returnFades();
         sidechainTap();
         sidechainOrder();
         sidechainEnvelope();
@@ -635,6 +636,69 @@ struct MixerBlockValueTests : juce::UnitTest
             }
             expect(refPeak > 1.0e-4f, "the reference reverb return is audible (peak " + juce::String(refPeak, 6) + ")");
             expect(compared >= 8, "at least 8 blocks carried signal and were compared (" + juce::String(compared) + ")");
+        }
+    }
+
+    // Largest sample-to-sample step on the left output across `blocks` blocks of n, starting from `last` (the sample
+    // before them); updates `last`. A gain that steps instead of ramping shows as one big jump.
+    float maxStep(Rig& r, int channels, int n, int blocks, float& last)
+    {
+        float worst = 0.0f;
+        for (int b = 0; b < blocks; ++b)
+        {
+            r.run(channels, n);
+            for (int i = 0; i < n; ++i)
+            {
+                const float x = r.out.getSample(0, i);
+                worst = std::max(worst, std::abs(x - last));
+                last = x;
+            }
+        }
+        return worst;
+    }
+
+    // Unmuting a return over a sounding signal, and starting or ending a return solo, fade over a block: the output
+    // never jumps by the full return or dry level. Constant sources, so any step at all is a gain step.
+    void returnFades()
+    {
+        constexpr int n = 64;
+        const float level = trimmed(0.5f);   // the dry level, and the delay return's level at send 1
+        // A 64-sample ramp moves at most level / 64 per sample; a hard switch would step by the whole level.
+        const float limit = level / 8.0f;
+
+        beginTest("a return unmuted while its signal sounds ramps up over a block instead of stepping to full gain");
+        {
+            Rig r(false, true);
+            r.src[0] = { 0.5f, true };
+            r.mixer.channels[0].sendDelay.store(1.0f);
+            r.mixer.returns[1].level.store(1.0f);
+            r.settle(1, n);
+            float last = r.out.getSample(0, n - 1);
+            r.mixer.returns[1].mute.store(true);
+            const float muteStep = maxStep(r, 1, n, 4, last);
+            expectEquals(last, level, "muted: only the dry signal is left");
+            r.mixer.returns[1].mute.store(false);
+            const float unmuteStep = maxStep(r, 1, n, 2, last);
+            expectEquals(last, level + level, "unmuted: the return is back at full level");
+            expectLessThan(muteStep, limit, "the mute stepped");
+            expectLessThan(unmuteStep, limit, "the unmute stepped to full gain");
+        }
+
+        beginTest("a return solo fades a master-routed strip's dry signal out over a block, and back in when it ends");
+        {
+            Rig r(true, false);
+            r.src[0] = { 0.5f, true };   // no send: the output is the dry path alone
+            r.mixer.returns[0].level.store(1.0f);
+            r.settle(1, n);
+            float last = r.out.getSample(0, n - 1);
+            r.mixer.returns[0].solo.store(true);
+            const float soloStep = maxStep(r, 1, n, 3, last);
+            expectEquals(last, 0.0f, "the solo holds the dry path at zero");
+            r.mixer.returns[0].solo.store(false);
+            const float unsoloStep = maxStep(r, 1, n, 3, last);
+            expectEquals(last, level, "the dry path is back");
+            expectLessThan(soloStep, limit, "the return solo cut the dry path in one step");
+            expectLessThan(unsoloStep, limit, "the end of the return solo stepped the dry path back");
         }
     }
 

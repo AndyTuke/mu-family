@@ -12,6 +12,7 @@
 #include "Sequencer/LayerTypeRegistry.h"
 
 #include <atomic>
+#include <cmath>
 #include <functional>
 #include <thread>
 #include "TestLimits.h"
@@ -446,6 +447,21 @@ struct LayerTypeSwapTests : juce::UnitTest
         expect(p.setLayerType(1, LayerTypeId::Arp, &node));
         expectWithinAbsoluteError(mu_seam_test::getParam(p.apvts, "v1_a"), 0.8f, 0.001f);
         expectWithinAbsoluteError(mu_seam_test::getParam(p.apvts, "ch1_lvl"), 0.4f, 0.001f);
+
+        // The old layer's modulated Pan and sends leave with it: a new type that publishes none must not keep the strip's
+        // own knobs overridden. Each modulated value is back to kNoMod (NaN) after the change; slot 2 is untouched.
+        beginTest("a type change clears the strip's modulated Pan and sends (back to the knobs); other strips keep theirs");
+        auto& s1 = p.mixerEngine.channels[(size_t) 1];
+        auto& s2 = p.mixerEngine.channels[(size_t) 2];
+        for (auto* m : { &s1.panMod, &s1.sendEffectMod, &s1.sendDelayMod, &s1.sendReverbMod,
+                         &s2.panMod, &s2.sendEffectMod, &s2.sendDelayMod, &s2.sendReverbMod })
+            m->store(0.5f);
+        expect(p.setLayerType(1, LayerTypeId::Empty));
+        for (auto* m : { &s1.panMod, &s1.sendEffectMod, &s1.sendDelayMod, &s1.sendReverbMod })
+            expect(std::isnan(m->load()), "slot 1 still carries a modulated value");
+        for (auto* m : { &s2.panMod, &s2.sendEffectMod, &s2.sendDelayMod, &s2.sendReverbMod })
+            expectEquals(m->load(), 0.5f, "slot 2 was not changed");
+        p.flushPendingAsyncUpdates();
     }
 
     void preparedForTheCurrentBlockSize()

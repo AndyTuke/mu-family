@@ -181,6 +181,34 @@ public:
 
             expectEquals (region.allocs(), 0, "the render path built its lookup key without a heap allocation");
         }
+
+        beginTest ("a sequence id longer than 120 characters still modulates its target, and process() allocates nothing for it");
+        {
+            // Renders one block for a sequence id, returning the destination's modulated value.
+            auto modulatedValue = [this](const std::string& seqId, bool checkAllocs)
+            {
+                ModulationMatrix m;
+                ControlSequence cs;
+                cs.id = seqId;
+                cs.stepValues = { 50.0f, -50.0f };
+                m.addAssignment(makeAssign("a1", seqId + "_output", "filter.cutoff"));
+                const std::vector<ControlSequence> sequences { cs };
+                std::unordered_map<std::string_view, float> values;
+                values["filter.cutoff"] = 0.5f;
+                m.process(sequences, 0.0, values);   // warm-up block
+                values["filter.cutoff"] = 0.5f;
+                mu_alloc::Armed region;
+                m.process(sequences, 0.0, values);
+                region.stop();
+                if (checkAllocs)
+                    expectEquals (region.allocs(), 0, "a long id grew the lookup scratch on the audio thread");
+                return values["filter.cutoff"];
+            };
+            const float shortId = modulatedValue("cs0", false);
+            const float longId  = modulatedValue(std::string(130, 'x'), true);
+            expect (std::abs(shortId - 0.5f) > 1.0e-3f, "the reference id modulates");
+            expectWithinAbsoluteError (longId, shortId, 1.0e-6f);
+        }
     }
 };
 

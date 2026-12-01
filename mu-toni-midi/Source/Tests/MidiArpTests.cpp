@@ -6,6 +6,7 @@
 #include "Sequencer/MidiArpCore.h"
 #include "Persistence/LayerParamIds.h"
 
+#include <cstring>
 #include <set>
 #include <vector>
 
@@ -209,6 +210,90 @@ struct MidiArpTests : juce::UnitTest
             const auto before = b.events.size();
             b.run(0.5, true);
             expect(b.events.size() == before, "no held key is left behind to arp from");
+        }
+
+        beginTest("a 1 KB SysEx and 300 CCs in one block pass through unchanged and in order; the notes in the same block are consumed");
+        {
+            Rig r;
+            juce::MidiBuffer in;
+            std::vector<juce::uint8> dump(1024);
+            for (size_t i = 0; i < dump.size(); ++i) dump[i] = (juce::uint8) (i % 128);   // 7-bit payload bytes
+            // The expected pass-through, built in the order the host delivers it: CCs spread over the block, the SysEx mid-block.
+            juce::MidiBuffer expected;
+            for (int i = 0; i < 300; ++i)
+            {
+                const auto cc = juce::MidiMessage::controllerEvent(1 + i % 16, 1 + i % 100, i % 128);
+                in.addEvent(cc, i % 256);
+                expected.addEvent(cc, i % 256);
+                if (i == 150)
+                {
+                    const auto sx = juce::MidiMessage::createSysExMessage(dump.data(), (int) dump.size());
+                    in.addEvent(sx, i % 256);
+                    expected.addEvent(sx, i % 256);
+                }
+            }
+            in.addEvent(juce::MidiMessage::noteOn(1, 60, (juce::uint8) 100), 10);
+            in.addEvent(juce::MidiMessage::noteOff(1, 60), 200);
+
+            r.core.processBlock(false, 0.0, 120.0, in, 256);
+
+            // Compare the raw bytes and sample positions, event by event.
+            bool same = in.getNumEvents() == expected.getNumEvents();
+            for (auto a = in.begin(), b = expected.begin(); same && a != in.end() && b != expected.end(); ++a, ++b)
+            {
+                const auto x = *a, y = *b;
+                same = x.samplePosition == y.samplePosition && x.numBytes == y.numBytes && std::memcmp(x.data, y.data, (size_t) x.numBytes) == 0;
+            }
+            expect(same, "pass-through differs: " + juce::String(in.getNumEvents()) + " events out, " + juce::String(expected.getNumEvents()) + " expected");
+            int notes = 0;
+            for (const auto meta : in) notes += meta.getMessage().isNoteOnOrOff() ? 1 : 0;
+            expectEquals(notes, 0, "the key's note-on and note-off are consumed");
+        }
+
+        beginTest("during a restore a block lets out only the owed note-off (no input note, no new step); after it the arp starts from reset");
+        {
+            Rig r;
+            r.set(arp("gate"), 100.0f);
+            r.set(arp("leg"), 1.0f);
+            r.set(arp("trig"), 1.0f);   // Keys: the arp plays only while a key is held
+            r.holdKey(48);
+            r.run(0.3, true);
+            expect(count(r.events, true) > count(r.events, false), "a note is sounding");
+
+            r.core.beginRestore();
+            const auto before = r.events.size();
+            r.holdKey(60);           // a key and a CC arriving mid-restore are not passed on raw
+            r.sendCC(74, 40);
+            r.passed.clear();
+            r.run(0.05, true);
+            expect(balanced(r.events), "the owed note-off went out");
+            for (size_t i = before; i < r.events.size(); ++i)
+                expect(! r.events[i].on, "no note-on while the restore runs");
+            expectEquals(r.passed.getNumEvents(), 0, "nothing else passes during the restore");
+            r.core.endRestore();
+
+            // Reset state: no held key survives (key 60 was never tracked, key 48's hold was forgotten), so Keys mode is silent.
+            const auto afterRestore = r.events.size();
+            r.run(0.5, true);
+            expectEquals((int) r.events.size(), (int) afterRestore, "no held key carried across the restore");
+
+            // The reset comes from endRestore, not only from the note-off flush: a key held with nothing sounding is forgotten too.
+            Rig k;
+            k.set(arp("trig"), 1.0f);
+            k.holdKey(48);
+            k.run(0.05, false);      // stopped: the key is held, nothing sounds
+            k.core.beginRestore();
+            k.run(0.02, false);
+            k.core.endRestore();
+            k.run(0.5, true);
+            expectEquals((int) k.events.size(), 0, "the held key did not survive the restore");
+
+            Rig c;                   // control: the same without a restore plays
+            c.set(arp("trig"), 1.0f);
+            c.holdKey(48);
+            c.run(0.07, false);
+            c.run(0.5, true);
+            expect(count(c.events, true) > 0, "control: the held key plays without a restore");
         }
 
         beginTest("the output channel is used, and a note-off still goes to the channel its note-on used when the setting moves");

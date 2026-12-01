@@ -114,6 +114,63 @@ public:
         beginTest ("Bp12Filter: high resonance (0.99) - no crash, no NaN");
         { Bp12Filter f; smokeFilter(f, "Bp12Filter-HiRes", 2000.0f, 0.99f); }
 
+        // A comb left ringing at full resonance must not ring again when it is selected after another type.
+        for (int comb : { 8, 15 })
+        {
+            beginTest ("MultiModeFilter: comb type " + juce::String(comb) + " at resonance 0.99 starts silent when selected again after one block on Lp12");
+            auto tailAfter = [comb](bool switchAway)
+            {
+                const double sr = 48000.0; const int ns = 512;
+                MultiModeFilter f; f.prepare(sr, ns, 2);
+                f.setType(comb); f.setCutoff(200.0f); f.setResonance(0.99f);
+                juce::Random rng(21);
+                // Phase 1: noise excites the comb for eight blocks.
+                for (int b = 0; b < 8; ++b)
+                {
+                    juce::AudioBuffer<float> buf(2, ns);
+                    for (int c = 0; c < 2; ++c)
+                        for (int i = 0; i < ns; ++i) buf.setSample(c, i, rng.nextFloat() * 0.5f - 0.25f);
+                    f.process(buf, ns, 2);
+                }
+                // Phase 2: one silent block on Lp12, then the comb again.
+                if (switchAway)
+                {
+                    juce::AudioBuffer<float> buf(2, ns); buf.clear();
+                    f.setType(0); f.process(buf, ns, 2); f.setType(comb);
+                }
+                // Phase 3: silence in; the comb should only output what it still held.
+                float peak = 0.0f;
+                for (int b = 0; b < 4; ++b)
+                {
+                    juce::AudioBuffer<float> buf(2, ns); buf.clear();
+                    f.process(buf, ns, 2);
+                    peak = juce::jmax(peak, buf.getMagnitude(0, ns));
+                }
+                return peak;
+            };
+            const float kept = tailAfter(false), switched = tailAfter(true);
+            expect (kept > 0.01f, "control: without a switch the comb rings on (peak " + juce::String(kept, 4) + ")");
+            expect (switched < 1.0e-5f, "after the switch the old ring came back (peak " + juce::String(switched, 7) + ")");
+        }
+
+        // The comb's resonance is clamped below 1 and its input normalised, so an out-of-range setting stays bounded.
+        for (int comb : { 8, 15 })
+        {
+            beginTest ("MultiModeFilter: comb type " + juce::String(comb) + " at resonance 1.5 on a 0.1 sine at its tuning stays bounded");
+            MultiModeFilter f; f.prepare(48000.0, 512, 1);
+            f.setType(comb); f.setCutoff(200.0f); f.setResonance(1.5f);
+            float peak = 0.0f; bool finite = true;
+            for (int b = 0; b < 200; ++b)   // about two seconds
+            {
+                juce::AudioBuffer<float> buf(1, 512);
+                for (int i = 0; i < 512; ++i) buf.setSample(0, i, 0.1f * std::sin(2.0f * juce::MathConstants<float>::pi * 200.0f * (float) (b * 512 + i) / 48000.0f));
+                f.process(buf, 512, 1);
+                for (int i = 0; i < 512; ++i) finite = finite && std::isfinite(buf.getSample(0, i));
+                peak = juce::jmax(peak, buf.getMagnitude(0, 512));
+            }
+            expect (finite && peak < 4.0f, "the comb ran away (peak " + juce::String(peak, 3) + ")");
+        }
+
         // ── Extreme cutoff frequencies ────────────────────────────────────────
         beginTest ("MultiModeFilter: resetSmoothers makes a reused filter render like a fresh one");
         {

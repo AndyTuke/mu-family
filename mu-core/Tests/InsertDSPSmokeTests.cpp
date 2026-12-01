@@ -186,6 +186,53 @@ public:
                     "tone switch-on stepped by " + juce::String(std::abs(b.getSample(0, 0) - last), 4));
         }
 
+        beginTest ("InsertProcessor: an algorithm left with feedback in it starts silent when selected again (Tape Delay, off and back)");
+        {
+            // Plays a tone into Tape Delay (Time 250 ms, Feedback 90 %), optionally switches to None for one block, then
+            // feeds silence on Tape Delay for a second; returns the largest output sample over that second.
+            auto tailAfter = [&](bool switchAway)
+            {
+                InsertProcessor ip;
+                ip.prepare(kSR, kNs);
+                VoiceParams p;
+                p.insertAlgo = 15;
+                setSlot(p, 0, 250.0f);
+                setSlot(p, 1, 90.0f);
+                setSlot(p, 2, 100.0f);
+                setSlot(p, 3, 0.0f);
+                long pos = 0;
+                // Phase 1: half a second of a 300 Hz tone fills the delay line and its feedback loop.
+                for (int b = 0; b < 48; ++b, pos += kNs)
+                {
+                    juce::AudioBuffer<float> buf(2, kNs);
+                    for (int i = 0; i < kNs; ++i)
+                        for (int c = 0; c < 2; ++c)
+                            buf.setSample(c, i, 0.5f * std::sin(2.0f * juce::MathConstants<float>::pi * 300.0f * (float) (pos + i) / (float) kSR));
+                    ip.process(buf, kNs, 2, p);
+                }
+                // Phase 2: one silent block on None, then back to Tape Delay.
+                if (switchAway)
+                {
+                    VoiceParams none;
+                    none.insertAlgo = 0;
+                    juce::AudioBuffer<float> buf(2, kNs); buf.clear();
+                    ip.process(buf, kNs, 2, none);
+                }
+                // Phase 3: a second of silence; any output is what the delay still held.
+                float peak = 0.0f;
+                for (int b = 0; b < 94; ++b)
+                {
+                    juce::AudioBuffer<float> buf(2, kNs); buf.clear();
+                    ip.process(buf, kNs, 2, p);
+                    peak = juce::jmax(peak, buf.getMagnitude(0, kNs));
+                }
+                return peak;
+            };
+            const float kept = tailAfter(false), switched = tailAfter(true);
+            expect (kept > 0.05f, "control: without a switch the echoes ring on (peak " + juce::String(kept, 4) + ")");
+            expect (switched < 1.0e-4f, "after the switch the old echoes came back (peak " + juce::String(switched, 6) + ")");
+        }
+
         // ── VocoderInsert (mono) ─────────────────────────────────────────────
         beginTest ("Vocoder mono: no crash, no NaN on impulse");
         {

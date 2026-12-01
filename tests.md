@@ -234,6 +234,22 @@ Not tested, and why:
 - **mu-Tant and mu-Clid Note-mode MIDI scans under the allocation probe**: need Note mode set up on the real processors with a SysEx in `processBlock`; not attempted without a compiler. The shared `MidiClockSync` scan and the raw-byte helpers they call are covered.
 - **Ladder (24 dB) Bp24 / Notch24 band-pass gain**: the product row leaves it unverified, so there is nothing to assert yet.
 
+### DSP audit 2026-12-01 (rows 1842 to 1845)
+
+Regression tests for the audit fixes in build 1499. Each case would fail on the code before the fix: the insert and filter cases carry a control run that shows the old state still ringing without the switch, the mixer cases bound the step a hard gain switch would make (the whole return or dry level). Not confirmed against a reverted build.
+
+| Coverage | File | Status |
+|---|---|---|
+| **1842, mu-Toni MIDI pass-through:** a 1024-byte SysEx and 300 CCs (all 16 channels, spread over a 256-sample block) come out byte for byte, same sample positions, same order; a note-on and note-off in the same block are consumed | `mu-toni-midi/Source/Tests/MidiArpTests.cpp` | **Pass (Debug, build 1499, 2026-12-01; mu-toni-midi-tests 15 results, 0 failures)** |
+| **1842, mu-Toni MIDI restore:** between `beginRestore` and `endRestore` a block lets out only the owed note-off of a sounding legato note (no note-on, an incoming key and CC are not passed on); after `endRestore` Keys mode plays nothing (no held key survives); a key held with nothing sounding is forgotten too (the reset comes from `endRestore`, not only the flush), with a control rig that plays without the restore | `mu-toni-midi/Source/Tests/MidiArpTests.cpp` | **Pass (as above)** |
+| **1843, strip modulation after a type change:** with Pan and the three sends modulated (0.5) on slots 1 and 2, `setLayerType(1, Empty)` on a Published host leaves slot 1's four values NaN (`kNoMod`) and slot 2's at 0.5 | `mu-core/Tests/LayerTypeSwapTests.cpp` | **Pass (Debug, build 1499, 2026-12-01; mu-core-tests 997 results, 0 failures)** |
+| **1843, long sequence id:** a 130-character sequence id modulates its target to the same value as a short id, and the second `process()` allocates nothing (AllocationProbe) | `mu-core/Tests/ModulationMatrixTests.cpp` | **Pass (as above)** |
+| **1844, insert switch:** Tape Delay (250 ms, Feedback 90 %, Mix 100 %) fed half a second of a 300 Hz tone, one silent block on None, back to Tape Delay: a second of silence peaks below 1e-4 (control without the switch: above 0.05) | `mu-core/Tests/InsertDSPSmokeTests.cpp` | **Pass (as above)** |
+| **1844, filter switch and comb bound:** `MultiModeFilter` comb types 8 and 15 at 200 Hz, resonance 0.99, excited by fixed-seed noise, one silent block on Lp12, back to the comb: silence peaks below 1e-5 (control without the switch: above 0.01); at resonance 1.5 a 0.1 sine at the comb's tuning stays finite and below 4 for two seconds | `mu-core/Tests/FilterDSPSmokeTests.cpp` | **Pass (as above)** |
+| **1845, return mute and return solo fades:** a Delay return over a constant send, muted for 4 blocks of 64 then unmuted: no sample-to-sample step above an eighth of the return level either way, and the levels settle exactly (dry only, then dry plus return); a return solo on a master-routed strip with no send fades the dry path out and back in with the same bound, holding at exactly 0 while soloed | `mu-core/Tests/MixerBlockValueTests.cpp` | **Pass (as above)** |
+
+Not covered: the bus outputs' fade on a return solo (needs a build with buses: `mu-core-tests-16` or `-bus1`, not run); the send-effect slot's reset on an algorithm switch (`EffectSlot`); the NaN path's `resetActive` (only the active insert cleared).
+
 ---
 
 ## C++ unit tests — mu-control (device-independent controller layer)
