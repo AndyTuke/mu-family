@@ -11,7 +11,10 @@ void MidiOutputEngine::trigger(juce::MidiBuffer& midiOut, int sampleOffset,
 {
     if (activeNote >= 0)
     {
-        midiOut.addEvent(juce::MidiMessage::noteOff(activeChannel, activeNote), sampleOffset);
+        // The owed note-off goes out when it was due (the countdown is relative to this block's start), at the latest
+        // with the new note-on, so a second hit later in the same block does not stretch the first note.
+        const int offAt = noteOffCountdown >= 0 ? juce::jlimit(0, sampleOffset, noteOffCountdown) : sampleOffset;
+        midiOut.addEvent(juce::MidiMessage::noteOff(activeChannel, activeNote), offAt);
         activeNote = -1;
     }
 

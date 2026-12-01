@@ -100,21 +100,8 @@ void MidiRhythmCore::advanceSequencer(bool playing, double beatPos, juce::MidiBu
         // Phase 1: the step at the block's start, then one pass of the sequencer for every further 1/16 boundary inside the
         // block, each fired at the sample the boundary falls on (sample-accurate, so a big buffer or a fast tempo neither shifts
         // nor drops notes).
-        fire(sequencer.processBlock(beatPos), 0);
-        double endBeat = beatPos;
-        if (beatsPerSample > 0.0 && numSamples > 1)
-        {
-            constexpr double step = RhythmSequencer::StepLengthBeats;
-            endBeat = beatPos + beatsPerSample * (double) numSamples;
-            double boundary = (std::floor(beatPos / step + 1e-9) + 1.0) * step;
-            for (int guard = 0; boundary < endBeat - 1e-9 && guard < 1024; ++guard, boundary += step)
-            {
-                // The first sample at or after the boundary; one that falls past this block's last sample belongs to the next block.
-                const int offset = juce::jmax(1, (int) std::ceil((boundary - beatPos) / beatsPerSample - 1e-9));
-                if (offset >= numSamples) break;
-                fire(sequencer.processBlock(boundary), offset);
-            }
-        }
+        const double endBeat = stepWalk.walk(beatPos, beatsPerSample, numSamples, RhythmSequencer::StepLengthBeats,
+                                             [&](double beat, int offset) { fire(sequencer.processBlock(beat), offset); });
 
         // Phase 2: publish the play position for the editor's circle (the last step reached, with how far into it the block ends).
         const float frac = RhythmSequencer::stepFraction(endBeat);
@@ -125,6 +112,8 @@ void MidiRhythmCore::advanceSequencer(bool playing, double beatPos, juce::MidiBu
         rhythmPlayState.patternLength.store(sequencer.getPatternLength(0));
         // The ring step counts are published by the message thread after each apply (publishStepCounts).
     }
+    else
+        stepWalk.reset();   // stopped: the next start walks from its own beat
     flushPendingNoteOff(midi, numSamples);
 }
 

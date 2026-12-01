@@ -277,24 +277,11 @@ void PluginProcessor::layersBlockStarting(const mu_core::LayerView& view, const 
         };
 
         // Phase 1: the step at the block's start, then one cursor pass for every further 1/16 boundary inside the
-        // block, each hit on the sample the boundary falls on (as mu-Clid MIDI: a big buffer or a fast tempo neither
-        // shifts nor merges hits).
-        takeHits(advanceCursors(numRhythms, t.startBeat, cursorSteps), 0);
-        double endBeat = t.startBeat;
+        // block, each hit on the sample the boundary falls on (a big buffer or a fast tempo neither shifts nor merges hits).
         const int numSamples = t.beatsPerSample > 0.0 ? (int) std::lround(t.blockBeats / t.beatsPerSample) : 0;
-        if (numSamples > 1)
-        {
-            constexpr double step = RhythmSequencer::StepLengthBeats;
-            endBeat = t.startBeat + t.beatsPerSample * (double) numSamples;
-            double boundary = (std::floor(t.startBeat / step + 1e-9) + 1.0) * step;
-            for (int guard = 0; boundary < endBeat - 1e-9 && guard < 1024; ++guard, boundary += step)
-            {
-                // The first sample at or after the boundary; one past the block's last sample belongs to the next block.
-                const int offset = juce::jmax(1, (int) std::ceil((boundary - t.startBeat) / t.beatsPerSample - 1e-9));
-                if (offset >= numSamples) break;
-                takeHits(advanceCursors(numRhythms, boundary, cursorSteps), offset);
-            }
-        }
+        const double endBeat = stepWalk.walk(t.startBeat, t.beatsPerSample, numSamples, RhythmSequencer::StepLengthBeats,
+                                             [&](double beat, int offset)
+                                             { takeHits(advanceCursors(numRhythms, beat, cursorSteps), offset); });
 
         // Hot-swap: check if any staged rhythm preset should be committed at a boundary this block crossed.
         if (hotSwapStager.checkBoundaries(numRhythms, masterWrapped, loopWrapMask))
@@ -435,6 +422,8 @@ PluginProcessor::deriveTransport(juce::AudioBuffer<float>& buffer, juce::MidiBuf
         beatPos = resolved.beat;
         if (resolved.resetWrap)
             stepClock.resetWrapDetector();
+        if (resolved.resetWrap || ! playing)
+            stepWalk.reset();   // a restart or a real jump back walks from the block's own start
     }
     sequencerPlaying.store(playing);
     lastBeatPos.store(beatPos);

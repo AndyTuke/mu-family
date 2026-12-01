@@ -2,6 +2,7 @@
 
 #include "Sequencer/SampleRhythm.h"
 #include "Sequencer/RhythmCursor.h"
+#include "Sequencer/StepBoundaryWalk.h"   // mu-core: the in-call step boundaries
 #include "Sequencer/LayerTypeInfo.h"       // mu-core: mu_core::LayerTypeInfo
 #include "Sequencer/LayerServices.h"       // mu-core: what the type shares between its layers
 #include "Persistence/RhythmParams.h"      // addLayerParams, kRhythmPresetTag
@@ -143,6 +144,7 @@ private:
     RhythmStepClock clock;
     double          lastBeat = 0.0;
     bool            wasPlaying = false;
+    mu_core::StepBoundaryWalk stepWalk;    // each call's step boundaries, each on its own sample
     juce::MidiBuffer midiScratch;          // the MIDI engine's events for one call, forwarded through the context
     juce::AudioBuffer<float> tailScratch;  // renderRetiring's aside buffer, sized in prepare
 
@@ -368,25 +370,17 @@ inline void SlotRhythm::walkSteps(const mu_core::RenderContext& ctx, int n)
 
         // The step at the call's start, then one pass for every further 1/16 boundary inside the call, each on the
         // sample the boundary falls on (as mu-Clid's processor and mu-Clid MIDI).
-        if (resolved.resetWrap) clock.resetWrapDetector();
-        stepAt(resolved.beat, 0);
-        double endBeat = resolved.beat;
-        if (ctx.beatsPerSample > 0.0 && n > 1)
+        if (resolved.resetWrap)
         {
-            constexpr double step = RhythmSequencer::StepLengthBeats;
-            endBeat = resolved.beat + ctx.beatsPerSample * (double) n;
-            double boundary = (std::floor(resolved.beat / step + 1e-9) + 1.0) * step;
-            for (int guard = 0; boundary < endBeat - 1e-9 && guard < 1024; ++guard, boundary += step)
-            {
-                // The first sample at or after the boundary; one past the call's last sample belongs to the next call.
-                const int offset = juce::jmax(1, (int) std::ceil((boundary - resolved.beat) / ctx.beatsPerSample - 1e-9));
-                if (offset >= n) break;
-                stepAt(boundary, offset);
-            }
+            clock.resetWrapDetector();
+            stepWalk.reset();
         }
+        const double endBeat = stepWalk.walk(resolved.beat, ctx.beatsPerSample, n, RhythmSequencer::StepLengthBeats, stepAt);
         const float frac = RhythmSequencer::stepFraction(endBeat);
         publishPlayState(cursor.lastStep(), cursor.lastAccentStep(), cursor.patternLength(), frac, fired);
     }
+    else
+        stepWalk.reset();   // stopped: the next start walks from its own beat
     if (ctx.frameOffset == 0)
         block.lastEffectiveStep = clock.lastEffective();
 }

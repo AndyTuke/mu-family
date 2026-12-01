@@ -21,6 +21,7 @@
 #include "Persistence/RhythmPresetTree.h"   // the Rhythm type's saved form (PreparedRhythm, RhythmPresetContext)
 #include "UI/RhythmHost.h"   // what the Rhythm layer's UI reads from its host
 #include "Sequencer/SampleRhythm.h"   // mu-Clid's layer type
+#include "Sequencer/StepBoundaryWalk.h"   // mu-core: the in-block step boundaries
 #include "HotSwapStager.h"
 
 #include <memory>
@@ -181,6 +182,7 @@ public:
     // The rhythms' own step clocks: the host half here (it holds the master-loop length), a RhythmCursor in each
     // SampleRhythm. They are handed every pattern, swap start, loop length and restart, and decide each block's hits.
     RhythmStepClock stepClock;
+    mu_core::StepBoundaryWalk stepWalk;   // audio thread: each block's step boundaries, each on its own sample
     static constexpr int kStepCap = HitGenerator::kMaxSteps;   // the Euclid step cap every pattern is built with
 
     // Rebuilds slot `index`'s pattern in the rhythm's cursor (message thread).

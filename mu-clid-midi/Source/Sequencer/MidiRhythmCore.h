@@ -5,6 +5,7 @@
 #include "Sequencer/RhythmSequencer.h"
 #include "Persistence/RhythmParamTable.h"   // kRhythmParamCount for the pending slots
 #include "Sequencer/RhythmPlayState.h"    // shared with RhythmCircle (mu-core)
+#include "Sequencer/StepBoundaryWalk.h"   // mu-core: the in-block step boundaries
 
 #include <array>
 #include <atomic>
@@ -80,6 +81,7 @@ private:
 
     juce::AudioProcessorValueTreeState& apvts;
     MidiOutputEngine midiEngine;
+    mu_core::StepBoundaryWalk stepWalk;   // audio thread: each block's step boundaries, each on its own sample
 
     // Serialises the message-thread writers of the Rhythm (the drain, a restore). The audio thread
     // never takes it: it reads no Rhythm field (the pattern comes through the sequencer's own
