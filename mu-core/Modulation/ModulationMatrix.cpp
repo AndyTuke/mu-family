@@ -104,6 +104,7 @@ void ModulationMatrix::rebuildCache()
     // not make a knob think its cached flag is current).
     static std::atomic<int> nextRevision { 0 };
     revision = ++nextRevision;
+    assignmentCount.value.store((int) assignments.size(), std::memory_order_relaxed);
 
     // Publish the assigned destinations for lock-free UI polling (assignedSnapshot).
     auto snap = std::make_shared<AssignedSnapshot>();

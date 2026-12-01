@@ -124,6 +124,10 @@ struct SampleRhythm : Rhythm
     bool            prevMatrixHadAssignments = false;
 
 private:
+    // The three generators as of the last block that got voiceParamsLock (audio thread): the message thread edits
+    // them under that lock, so the modulation pass and the play state read this copy, never the live fields.
+    std::array<HitGenerator, 3> genSnapshot {};
+
     // The modulation pass's phases (audio thread; seed, strip and snapshot run under modLock where noted).
     struct StripMod { float pan, effect, delay, reverb; };   // modulated mixer-strip values
     void     fillLaneBase(const VoiceParams& modParams, const MixerEngine::ChannelState& strip);

@@ -24,6 +24,7 @@
 #include "Sequencer/StepBoundaryWalk.h"   // mu-core: the in-block step boundaries
 #include "HotSwapStager.h"
 
+#include <bitset>
 #include <memory>
 #include <thread>
 #include <vector>
@@ -388,7 +389,8 @@ private:
 
     // Note mode state (audio thread writes, message thread reads getMidiNoteMode).
     std::atomic<int>    midiNoteMode    { 0 };   // 0=Free, 1=Note
-    std::atomic<int>    midiHeldNotes   { 0 };   // count of currently held MIDI notes (Note mode)
+    std::bitset<16 * 128> heldNotes;               // Note mode: one bit per channel and note held (audio thread only)
+    std::atomic<bool>   clearHeldNotes  { false }; // message thread asks the audio thread to drop the held notes
     std::atomic<bool>   noteModePlaying { false };
     std::atomic<double> noteModeBeatPos { 0.0 };
 
@@ -437,8 +439,13 @@ private:
     // orchestrators (insert-algo dropdown) can call it after their own
     // apvtsLoading-guarded multi-writes.
     void pushMixerChannelToApvts(int idx);
-    // Sets the live rhythm count; a dropped rhythm is reset so a later grow starts from a default one.
-    void setRhythmCount(int n);
+    // Default rhythms for the slots a later setRhythmCount(n) drops, built on the message thread before the
+    // layer lock; the swap leaves the dropped rhythms in it, so they are freed after the lock too.
+    using RhythmResets = std::array<std::unique_ptr<Rhythm>, mu_clid::kLimits.layers>;
+    static RhythmResets makeRhythmResets(int n);
+    // Sets the live rhythm count; a dropped rhythm is swapped for its default from `resets` so a later grow
+    // starts from a default one.
+    void setRhythmCount(int n, RhythmResets& resets);
     // The live rhythm count; a cursor whose slot becomes live or stops being live is cleared (message thread,
     // layer lock held or not yet processing).
     void setLiveRhythms(int n);

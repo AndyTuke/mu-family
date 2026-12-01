@@ -4,6 +4,7 @@
 #include "Sequencer/ControlSequence.h"
 #include "MuLimits.h"
 
+#include <atomic>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -49,6 +50,10 @@ public:
 
     const std::vector<ModulationAssignment>& getAssignments() const { return assignments; }
 
+    // "Is anything assigned?" for the audio thread: a count published by every structural change, so it can be
+    // read without the modulation lock while the message thread edits the list.
+    bool hasAssignments() const noexcept { return assignmentCount.value.load(std::memory_order_relaxed) > 0; }
+
     // Monotonic counter bumped on every structural change to the assignment list
     // (add / remove → rebuildCache). The set of assigned destinations only changes
     // when this does, so UI polling the "is this destination modulated?" flag can
@@ -74,6 +79,20 @@ public:
 private:
     std::vector<ModulationAssignment> assignments;
     int revision = 0;   // bumped by rebuildCache() on every add/remove (see assignmentsRevision)
+
+    // The assignment count for hasAssignments(); copyable so the matrix still copies and moves with its layer.
+    struct PublishedCount
+    {
+        std::atomic<int> value { 0 };
+        PublishedCount() = default;
+        PublishedCount(const PublishedCount& o) noexcept : value(o.value.load(std::memory_order_relaxed)) {}
+        PublishedCount& operator=(const PublishedCount& o) noexcept
+        {
+            value.store(o.value.load(std::memory_order_relaxed), std::memory_order_relaxed);
+            return *this;
+        }
+    };
+    PublishedCount assignmentCount;
     std::shared_ptr<const AssignedSnapshot> published;   // swapped by rebuildCache() with std::atomic_store
 
     // Pre-allocated work map reused each process() call to avoid heap allocation

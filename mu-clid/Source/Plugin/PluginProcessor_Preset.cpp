@@ -509,12 +509,13 @@ void PluginProcessor::commitStagedFullPreset(HotSwapStager::PreparedFullPreset& 
     // APVTS finalize below so that (post-resume) work doesn't bail the audio thread.
     // Engines that must not destruct under the lock (the shrunk slots') land here and free after it is released.
     std::array<std::unique_ptr<VoiceEngine>, mu_clid::kLimits.layers> shrunkEngines;
+    auto rhythmResets = makeRhythmResets(n);
     suspendProcessing(true);
     {
         const juce::ScopedLock lw(layoutWriteLock);   // first: the count stores below advance the layout serial
         const juce::ScopedLock sl(layersLock);
 
-    setRhythmCount(n);
+    setRhythmCount(n, rhythmResets);
 
     if (n < oldN)
     {

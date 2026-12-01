@@ -94,13 +94,28 @@ void PluginProcessor::resetPlayState(int idx)
     s.hitCount     .store(0);
 }
 
-// Sets the live rhythm count. A rhythm that stops being live is returned to a default one, so
-// a later grow starts from defaults (a restore then fills in what the state carries).
-void PluginProcessor::setRhythmCount(int n)
+PluginProcessor::RhythmResets PluginProcessor::makeRhythmResets(int n)
+{
+    RhythmResets resets;
+    for (int i = juce::jlimit(0, mu_clid::kLimits.layers, n); i < mu_clid::kLimits.layers; ++i)
+        resets[(size_t) i] = std::make_unique<Rhythm>();
+    return resets;
+}
+
+// Sets the live rhythm count. A rhythm that stops being live is swapped for a default one, so a later grow starts
+// from defaults (a restore then fills in what the state carries); nothing is built or freed here, under the lock.
+void PluginProcessor::setRhythmCount(int n, RhythmResets& resets)
 {
     n = juce::jlimit(0, mu_clid::kLimits.layers, n);
     for (int i = n; i < getNumRhythms(); ++i)
-        layerAs<Rhythm>(i) = Rhythm{};
+    {
+        auto& spare = resets[(size_t) i];
+        jassert(spare != nullptr);   // makeRhythmResets(n) or lower, before the lock
+        if (spare != nullptr)
+            std::swap(layerAs<Rhythm>(i), *spare);
+        else
+            layerAs<Rhythm>(i) = Rhythm{};
+    }
     setLiveRhythms(n);
 }
 

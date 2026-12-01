@@ -146,7 +146,7 @@ EuclidOverrides SampleRhythm::modulatedEuclidOverrides() const noexcept
 {
     // Before a modulation pass has written the overrides they are zeros, so with no assignment the
     // rhythm's own generator values stand in: getStepTypes(ov) then yields the unmodulated pattern.
-    if (modulationMatrix.getAssignments().empty())
+    if (! modulationMatrix.hasAssignments())
     {
         EuclidOverrides ov;
         auto fill = [](EuclidGenOverrides& g, const HitGenerator& src) {
@@ -191,7 +191,6 @@ static void setDynamicRange(juce::NormalisableRange<float>& r, float lo, float h
 // own fields (a staged preset applies there at its boundary, the parameters may lag them).
 void SampleRhythm::fillLaneBase(const VoiceParams& modParams, const MixerEngine::ChannelState& strip)
 {
-    const Rhythm& rhythm = *this;
     base(md::amp_attack)       = modParams.ampEnvAtk;
     base(md::amp_decay)        = modParams.ampEnvDec;
     base(md::amp_sustain)      = modParams.ampEnvSus;
@@ -217,9 +216,9 @@ void SampleRhythm::fillLaneBase(const VoiceParams& modParams, const MixerEngine:
     // pad maxima), so 100% modulation is a full knob turn whatever the layout.
     struct Gen { const HitGenerator& g; int hits, rot, pre, post, insSt, insLen; };
     const Gen gens[3] = {
-        { rhythm.genA, md::euclid_a_hits, md::euclid_a_rotate, md::euclid_a_prePad, md::euclid_a_postPad, md::euclid_a_insSt, md::euclid_a_insLen },
-        { rhythm.genB, md::euclid_b_hits, md::euclid_b_rotate, md::euclid_b_prePad, md::euclid_b_postPad, md::euclid_b_insSt, md::euclid_b_insLen },
-        { rhythm.genC, md::euclid_c_hits, md::euclid_c_rotate, md::euclid_c_prePad, md::euclid_c_postPad, md::euclid_c_insSt, md::euclid_c_insLen } };
+        { genSnapshot[0], md::euclid_a_hits, md::euclid_a_rotate, md::euclid_a_prePad, md::euclid_a_postPad, md::euclid_a_insSt, md::euclid_a_insLen },
+        { genSnapshot[1], md::euclid_b_hits, md::euclid_b_rotate, md::euclid_b_prePad, md::euclid_b_postPad, md::euclid_b_insSt, md::euclid_b_insLen },
+        { genSnapshot[2], md::euclid_c_hits, md::euclid_c_rotate, md::euclid_c_prePad, md::euclid_c_postPad, md::euclid_c_insSt, md::euclid_c_insLen } };
     for (const auto& e : gens)
     {
         const int steps = juce::jmax(1, e.g.steps);
@@ -338,7 +337,6 @@ void SampleRhythm::writeBackModulation(VoiceParams& modParams)
     modParams.accentDb       = out(md::accentDb);
 
     // Euclid values to whole steps, each held inside what the pattern allows.
-    const Rhythm& rhythm = *this;
     auto toOverrides = [this](EuclidGenOverrides& o, const HitGenerator& g, int hits, int rot, int pre, int post, int insSt, int insLen)
     {
         const int steps = juce::jmax(1, g.steps);
@@ -351,9 +349,9 @@ void SampleRhythm::writeBackModulation(VoiceParams& modParams)
                                       juce::roundToInt(out(insSt)));
         o.insertLength = juce::roundToInt(out(insLen));
     };
-    toOverrides(lastEuclidOverrides.a, rhythm.genA, md::euclid_a_hits, md::euclid_a_rotate, md::euclid_a_prePad, md::euclid_a_postPad, md::euclid_a_insSt, md::euclid_a_insLen);
-    toOverrides(lastEuclidOverrides.b, rhythm.genB, md::euclid_b_hits, md::euclid_b_rotate, md::euclid_b_prePad, md::euclid_b_postPad, md::euclid_b_insSt, md::euclid_b_insLen);
-    toOverrides(lastEuclidOverrides.c, rhythm.genC, md::euclid_c_hits, md::euclid_c_rotate, md::euclid_c_prePad, md::euclid_c_postPad, md::euclid_c_insSt, md::euclid_c_insLen);
+    toOverrides(lastEuclidOverrides.a, genSnapshot[0], md::euclid_a_hits, md::euclid_a_rotate, md::euclid_a_prePad, md::euclid_a_postPad, md::euclid_a_insSt, md::euclid_a_insLen);
+    toOverrides(lastEuclidOverrides.b, genSnapshot[1], md::euclid_b_hits, md::euclid_b_rotate, md::euclid_b_prePad, md::euclid_b_postPad, md::euclid_b_insSt, md::euclid_b_insLen);
+    toOverrides(lastEuclidOverrides.c, genSnapshot[2], md::euclid_c_hits, md::euclid_c_rotate, md::euclid_c_prePad, md::euclid_c_postPad, md::euclid_c_insSt, md::euclid_c_insLen);
 }
 
 void SampleRhythm::applyModulation(double beatPos, MixerEngine::ChannelState& strip, int lastEffectiveStep,
@@ -369,7 +367,7 @@ void SampleRhythm::applyModulation(double beatPos, MixerEngine::ChannelState& st
     // a never-modulated rhythm pays no per-block cost, but a rhythm whose last
     // assignment was just removed would leave lastEuclidOverrides stuck on the old
     // modulated values, freezing the pattern.
-    const bool matrixHasAssignments = !rhythm.modulationMatrix.getAssignments().empty();
+    const bool matrixHasAssignments = rhythm.modulationMatrix.hasAssignments();
     const bool runModulationPass    = matrixHasAssignments || prevMatrixHadAssignments;
 
     // Snapshot voiceParams under voiceParamsLock so a concurrent message-thread apply
@@ -378,13 +376,18 @@ void SampleRhythm::applyModulation(double beatPos, MixerEngine::ChannelState& st
     // so a busy lock means that apply is in flight. Then this block keeps last block's modulated
     // values (the engine's active params, the strip modulation) and the pass runs next block, instead
     // of the audio thread spinning behind a message thread that may have been descheduled.
+    // The generators are copied under the same lock every block (genSnapshot); a missed lock keeps last block's copy.
     VoiceParams modParams;
-    if (runModulationPass)
+    if (mu_core::trySpinLock(rhythm.voiceParamsLock))
     {
-        if (! mu_core::trySpinLock(rhythm.voiceParamsLock))
-            return;
-        modParams = rhythm.voiceParams;
+        genSnapshot = { rhythm.genA, rhythm.genB, rhythm.genC };
+        if (runModulationPass)
+            modParams = rhythm.voiceParams;
         mu_core::spinUnlock(rhythm.voiceParamsLock);
+    }
+    else if (runModulationPass)
+    {
+        return;
     }
     prevMatrixHadAssignments = matrixHasAssignments;
 

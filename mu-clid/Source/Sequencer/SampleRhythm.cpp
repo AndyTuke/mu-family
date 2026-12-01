@@ -100,9 +100,9 @@ void SampleRhythm::publishPlayState(int step, int accentStep, int patternLength,
     // Step and fraction go out as one snapshot so the ring never pairs a new fraction with an old step.
     state.publishPosition({ step, accentStep, frac });
     state.patternLength.store(patternLength);
-    state.stepsA.store(juce::jmax(1, genA.steps));
-    state.stepsB.store(juce::jmax(1, genB.steps));
-    state.stepsC.store(juce::jmax(1, genC.steps));
+    state.stepsA.store(juce::jmax(1, genSnapshot[0].steps));
+    state.stepsB.store(juce::jmax(1, genSnapshot[1].steps));
+    state.stepsC.store(juce::jmax(1, genSnapshot[2].steps));
     if (fired)
         state.hitCount.store(state.hitCount.load() + 1);   // monotonic counter for race-free UI hit detection
 }

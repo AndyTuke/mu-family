@@ -356,25 +356,32 @@ PluginProcessor::deriveTransport(juce::AudioBuffer<float>& buffer, juce::MidiBuf
         // Note mode: scan Note On/Off to gate play state. First Note On resets
         // sequences to beat 0 (like pressing Play in standalone). All notes released
         // stops the sequencer; envelopes and FX tails play out naturally.
+        // One bit per channel and note, so a repeated Note On for a held note needs only its one Note Off.
+        if (clearHeldNotes.exchange(false, std::memory_order_relaxed))
+            heldNotes.reset();
+
         for (const auto& meta : midiMessages)
         {
-            if (mu_midi::isNoteOn (meta))
+            const bool on = mu_midi::isNoteOn (meta);
+            if (! on && ! mu_midi::isNoteOff (meta))
+                continue;
+
+            const size_t bit = (size_t) (meta.data[0] & 0x0f) * 128 + (size_t) mu_midi::noteNumber (meta);
+            if (on)
             {
                 // First held note starts playback from beat 0.
-                if (midiHeldNotes.fetch_add(1, std::memory_order_relaxed) == 0)
+                if (heldNotes.none())
                 {
                     noteModeBeatPos.store(0.0, std::memory_order_relaxed);
                     noteModePlaying.store(true, std::memory_order_relaxed);
                 }
+                heldNotes.set(bit);
             }
-            else if (mu_midi::isNoteOff (meta))
+            else if (heldNotes.test(bit))
             {
-                const int prev = midiHeldNotes.fetch_sub(1, std::memory_order_relaxed);
-                if (prev <= 1)
-                {
-                    midiHeldNotes  .store(0,     std::memory_order_relaxed);
-                    noteModePlaying.store(false,  std::memory_order_relaxed);
-                }
+                heldNotes.reset(bit);
+                if (heldNotes.none())
+                    noteModePlaying.store(false, std::memory_order_relaxed);
             }
         }
 
@@ -475,7 +482,7 @@ void PluginProcessor::setMidiNoteMode(int mode)
     {
         // Switching back to Free: clear any held-note state so the next Free-mode
         // block doesn't see stale noteModePlaying = true from a prior Note session.
-        midiHeldNotes  .store(0,     std::memory_order_relaxed);
+        clearHeldNotes .store(true,  std::memory_order_relaxed);
         noteModePlaying.store(false, std::memory_order_relaxed);
         noteModeBeatPos.store(0.0,   std::memory_order_relaxed);
     }
