@@ -174,6 +174,7 @@ public:
         // pluck or a slide moves in small steps whatever the host block size (as mu-Tant's SynthVoice does).
         float* m = mono.getWritePointer(0);
         const float maxHz = (float) (0.45 * sr);   // keep both oscillators below ~0.45 sr so a high note plus pitch envelope cannot alias or run away
+        auto accentCtl = accentLevel;   // the cutoff's copy of the accent glide, stepped per chunk; the amp loop below advances the real one
         for (int off = 0; off < numSamples; off += kRampChunk)
         {
             const int n = juce::jmin(kRampChunk, numSamples - off);
@@ -194,7 +195,8 @@ public:
             oscs.osc2.setFrequency(juce::jmin(midiToFreq(m2), maxHz));
 
             // Filter cutoff with envelope (depth in octaves), clamped to a safe range.
-            const float accentNow = accentLevel.getCurrentValue();
+            const float accentNow = accentCtl.getCurrentValue();
+            accentCtl.skip(n);
             const float cut = juce::jlimit(20.0f, maxHz,
                                            params.cutoff * std::pow(2.0f, params.filterEnvDepth * envF * kFilterEnvOctaves
                                                                           + accentNow * kAccentOctaves));

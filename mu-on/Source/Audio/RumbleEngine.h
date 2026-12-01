@@ -3,6 +3,7 @@
 #include <juce_audio_basics/juce_audio_basics.h>
 #include "Audio/MultiModeFilter.h"          // mu-core: drive valve + final filter
 #include "Audio/FX/Slots/ReverbSlot.h"      // mu-core: Signalsmith dark reverb
+#include <algorithm>
 #include <cmath>
 
 // RumbleEngine — a classic techno "rumble": takes the Kick's audio as input and runs it,
@@ -41,6 +42,8 @@ public:
         fbRing.setSize(2, juce::jmax(1, maxDelay));
         fbRing.clear();
         writePos = 0;
+        validSpan = 0;
+        ringAhead = 0;
         dirty = false;
         tailLeft = 0;
 
@@ -75,7 +78,7 @@ public:
         const float newFb = juce::jlimit(0.0f, 1.0f, feedback) * kMaxFeedback;
         if (fbAmt <= 0.0f && newFb > 0.0f)
         {
-            fbRing.clear();
+            clearRingAhead();
             for (auto& z : fbFilterState) z[0] = z[1] = 0.0f;
         }
         fbAmt = newFb;
@@ -177,9 +180,12 @@ public:
         const float fbGain = fbAmt / juce::jmax(1.0f, lvl1 + lvl2 + lvl3);
         const int blockStart = writePos;
 
+        // validSpan: samples written since the last clear; a tap reaching further back reads silence (clearState never wipes the line).
         int wp = writePos;
+        int valid = validSpan;
         for (int i = 0; i < ns; ++i)
         {
+            if (valid < cap) ++valid;
             for (int c = 0; c < ch; ++c)
             {
                 float* dl = delayBuf.getWritePointer(c);
@@ -191,13 +197,17 @@ public:
                     due = 0.0f;   // consumed: the slot is free for a later write
                 }
                 else
+                {
                     dl[wp] = s[i];
-                auto tap = [&](int d) { int r = wp - d; if (r < 0) r += cap; return dl[r]; };
+                    fbRing.getWritePointer(c)[wp] = 0.0f;   // passed: keeps every pending entry inside the ring's ahead window
+                }
+                auto tap = [&](int d) { if (d >= valid) return 0.0f; int r = wp - d; if (r < 0) r += cap; return dl[r]; };
                 s[i] += tap(t1) * lvl1 + tap(t2) * lvl2 + tap(t3) * lvl3;
             }
             if (++wp >= cap) wp = 0;
         }
         writePos = wp;
+        validSpan = valid;
 
         // n-sample views so the heavy stages process exactly this block.
         juce::AudioBuffer<float> work(scratch.getArrayOfWritePointers(), ch, 0, ns);
@@ -241,6 +251,7 @@ public:
                 int pos = blockStart + fbLag; if (pos >= cap) pos -= cap;
                 for (int i = 0; i < ns; ++i) { ring[pos] += shapeFeedback(c, w[i]) * fbGain; if (++pos >= cap) pos = 0; }
             }
+            ringAhead = juce::jmax(ringAhead, fbLag);   // this block's entries end fbLag samples past the write head
         }
     }
 
@@ -266,12 +277,13 @@ private:
         return fbFilterMode < 0 ? z[1] : x - z[1];   // high-pass = what the two poles let go of (the low part taken away)
     }
 
+    // Silence the delay line without wiping it (a few MB at high rates, too much for the audio thread): the taps stop
+    // reading behind the write head (validSpan), and only the fed-back entries still pending ahead of it are zeroed.
     void clearState() noexcept
     {
-        delayBuf.clear();
-        fbRing.clear();
+        clearRingAhead();
+        validSpan = 0;
         for (auto& z : fbFilterState) z[0] = z[1] = 0.0f;
-        writePos = 0;
         inLp.reset();
         filter.reset();
         revLp.reset();
@@ -287,10 +299,27 @@ private:
 
     MultiModeFilter inLp, filter, revLp;
     ReverbSlot      reverb;
+    // Zero the feedback ring's pending window [writePos, writePos + ringAhead): every other slot was zeroed as the head passed it.
+    void clearRingAhead() noexcept
+    {
+        const int cap = fbRing.getNumSamples();
+        const int len = juce::jmin(cap, ringAhead);
+        const int first = juce::jmin(len, cap - writePos);
+        for (int c = 0; c < fbRing.getNumChannels(); ++c)
+        {
+            float* ring = fbRing.getWritePointer(c);
+            std::fill(ring + writePos, ring + writePos + first, 0.0f);
+            std::fill(ring, ring + (len - first), 0.0f);
+        }
+        ringAhead = 0;
+    }
+
     juce::AudioBuffer<float> delayBuf, scratch, revWet, fbRing;   // fbRing: fed-back output waiting to re-enter delayBuf, indexed in delay-line time
 
     double sampleRate = 44100.0, bpm = 120.0;
     int    maxBlockSize = 512, writePos = 0, tailLeft = 0;
+    int    validSpan = 0;   // delay-line samples written since the last clear, capped at its length (older ones read as silence)
+    int    ringAhead = 0;   // how far past the write head the feedback ring may hold pending entries
     bool   dirty = false;   // rendered since the last reset
     float  inLpCut = kInLpOpen;
     float  fbAmt = 0.0f, fbFilterCoef = 0.0f, fbFilterState[2][2] = {};
