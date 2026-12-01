@@ -140,6 +140,7 @@ footer { border-top: 1px solid var(--border); padding: 44px 0 36px; margin-top: 
         <div class="rn-group fixed">
           <h3>Fixed</h3>
           <ul>
+            <li>In MIDI Note mode, the sequencer now stops when every key is released, even if the host sent the same note twice. <span class="ref">(1854)</span></li>
             <li>Hits now land on their exact sample instead of the start of the audio buffer, so timing stays tight at large buffer sizes and fast tempos, and steps that fall in the same buffer no longer merge into one hit. <span class="ref">(1836)</span></li>
           </ul>
         </div>
