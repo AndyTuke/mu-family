@@ -74,6 +74,10 @@ private:
     float  resonance     = 0.1f;
 
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> smoothedDrive;
+    // The drive stage's previous pre-gained input per channel (its anti-aliasing averages over the step from it), and whether
+    // the stage ran last block (a stage switching on starts its average from the block's first sample).
+    double driveYPrev[MaxChannels] = {};
+    bool   driveWasOn = false;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> smoothedLowCutHz;
     Hp24Filter lowCutFilter;
 

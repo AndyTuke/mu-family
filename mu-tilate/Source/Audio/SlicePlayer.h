@@ -150,6 +150,9 @@ private:
     // the slice so a neighbouring slice never leaks in.
     static float read(const Voice& v, int channel) noexcept { return readAt(v, v.pos, channel); }
     static float readAt(const Voice& v, double pos, int channel) noexcept;
+    // A voice reading faster than the source rate (|step| > 1) is read through a windowed sinc whose cutoff falls with the
+    // speed, so the source's top octave does not fold back; at or below the source rate the Catmull-Rom read is used.
+    static float readBandLimited(const Voice& v, double pos, int channel, double speed) noexcept;
     // True while the voice's read position is inside its slice.
     static bool inRange(const Voice& v) noexcept;
 

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <array>
 #include <limits>
 
 namespace mu_tilate
@@ -35,6 +36,34 @@ namespace
 }
 
 using Stretch = signalsmith::stretch::SignalsmithStretch<float>;
+
+namespace
+{
+    // The anti-aliasing kernel for reads above the source rate: a Blackman-windowed sinc, kSincZeros zero crossings each side,
+    // tabulated at kSincRes points per crossing (read with linear interpolation). Built once, before any audio runs.
+    constexpr int kSincZeros = 4, kSincRes = 512, kSincSize = kSincZeros * kSincRes + 2;
+    constexpr double kMaxSincSpeed = 8.0;   // faster reads are filtered as if at 8x (bounds the taps per sample)
+
+    const std::array<float, kSincSize>& sincTable() noexcept
+    {
+        static const std::array<float, kSincSize> table = []
+        {
+            std::array<float, kSincSize> t {};
+            for (int k = 0; k < kSincSize; ++k)
+            {
+                const double u = (double) k / (double) kSincRes;   // 0 .. kSincZeros (+ a guard point)
+                const double sinc = u < 1.0e-9 ? 1.0 : std::sin(juce::MathConstants<double>::pi * u) / (juce::MathConstants<double>::pi * u);
+                const double w = u >= (double) kSincZeros ? 0.0
+                               : 0.42 + 0.5 * std::cos(juce::MathConstants<double>::pi * u / kSincZeros)
+                                      + 0.08 * std::cos(2.0 * juce::MathConstants<double>::pi * u / kSincZeros);
+                t[(size_t) k] = (float) (sinc * w);
+            }
+            return t;
+        }();
+        return table;
+    }
+}
+
 
 // The two stretchers (the sounding slice and one being cut off), built once in prepare. Seeded constructors only:
 // the default one calls std::random_device. Never setFreqMap or a pitch map here: that path can allocate.
@@ -69,6 +98,7 @@ void SlicePlayer::prepare(double sampleRate, int maxBlockSize, bool shortWindow)
 {
     sr = sampleRate > 0.0 ? sampleRate : 48000.0;
     maxBlock = std::max(16, maxBlockSize);
+    sincTable();   // built here, on the message thread, never first on the audio thread
     const double cutSamples = std::max(1.0, (double) kCutFadeMs * 0.001 * sr);
     cutStep = (float) (1.0 / cutSamples);
 
@@ -393,8 +423,36 @@ bool SlicePlayer::inRange(const Voice& v) noexcept
     return v.pos >= (double) v.range.start && v.pos < (double) v.range.end;
 }
 
+float SlicePlayer::readBandLimited(const Voice& v, double pos, int channel, double speed) noexcept
+{
+    const int nch = v.src->getNumChannels();
+    const float* d = v.src->getReadPointer(juce::jmin(channel, nch - 1));
+    const auto& table = sincTable();
+
+    // A low-pass at the source Nyquist / speed: the sinc stretched by the speed, over the source samples it covers. The
+    // weights are normalised by their sum, so a constant reads as itself. Neighbours outside the slice repeat the edge sample.
+    const double s     = std::min(speed, kMaxSincSpeed);
+    const double reach = (double) kSincZeros * s;
+    const int    lo    = (int) std::ceil(pos - reach), hi = (int) std::floor(pos + reach);
+    double acc = 0.0, wsum = 0.0;
+    for (int i = lo; i <= hi; ++i)
+    {
+        const double u = std::abs((double) i - pos) / s * (double) kSincRes;
+        const int    k = (int) u;
+        if (k >= kSincSize - 1) continue;
+        const double f = u - (double) k;
+        const double w = (double) table[(size_t) k] + f * (double) (table[(size_t) k + 1] - table[(size_t) k]);
+        acc  += w * (double) d[juce::jlimit(v.range.start, v.range.end - 1, i)];
+        wsum += w;
+    }
+    return wsum > 1.0e-9 ? (float) (acc / wsum) : 0.0f;
+}
+
 float SlicePlayer::readAt(const Voice& v, double pos, int channel) noexcept
 {
+    const double speed = std::fabs(v.step);
+    if (speed > 1.0 + 1.0e-6) return readBandLimited(v, pos, channel, speed);
+
     const int nch = v.src->getNumChannels();
     const float* d = v.src->getReadPointer(juce::jmin(channel, nch - 1));
 

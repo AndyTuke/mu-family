@@ -62,6 +62,21 @@ void MultiModeFilter::reset()
     for (auto& a : algorithms)
         if (a) a->reset();
     lowCutFilter.reset();
+    driveWasOn = false;
+}
+
+namespace
+{
+    // The valve curve: tanh above zero, x / (1 - x) below (slightly harder, so even harmonics).
+    inline float valve(float y) noexcept { return y >= 0.0f ? std::tanh(y) : y / (1.0f - y); }
+
+    // Antiderivative of the curve's nonlinear part, valve(y) - y: log cosh y - y^2/2 above zero (in the form that cannot
+    // overflow), -y - ln(1 - y) - y^2/2 below. Double, so the y^2/2 terms do not swamp the difference.
+    inline double valveResidualIntegral(double y) noexcept
+    {
+        const double f = y >= 0.0 ? (y > 12.0 ? y - 0.69314718055994531 : std::log(std::cosh(y))) : -y - std::log(1.0 - y);
+        return f - 0.5 * y * y;
+    }
 }
 
 void MultiModeFilter::resetSmoothers() noexcept
@@ -86,6 +101,11 @@ void MultiModeFilter::process(juce::AudioBuffer<float>& buffer,
         for (int ch = 0; ch < nCh; ++ch)
             chData[ch] = buffer.getWritePointer(ch);
 
+        // First-order ADAA (Parker et al. 2016) on the curve's nonlinear part only: the output is the pre-gained input plus that
+        // part averaged over the step from the previous sample. The linear part needs none (it cannot alias), so a light drive
+        // stays the input itself, with no half-sample shift and nothing to hear when the stage switches in or out.
+        const bool fresh = ! driveWasOn;
+        driveWasOn = true;
         for (int i = 0; i < ns; ++i)
         {
             const float drv     = smoothedDrive.getNextValue();
@@ -100,11 +120,24 @@ void MultiModeFilter::process(juce::AudioBuffer<float>& buffer,
             for (int ch = 0; ch < nCh; ++ch)
             {
                 const float y = chData[ch][i] * preGain;
-                // Positive: tanh.  Negative: x/(1−x) (slightly harder → even harmonics).
-                chData[ch][i] = (y >= 0.0f ? std::tanh(y) : y / (1.0f - y)) * invGain;
+                if (! std::isfinite(y)) { chData[ch][i] = valve(y) * invGain; driveYPrev[ch] = 0.0; continue; }
+                if (fresh && i == 0) driveYPrev[ch] = (double) y;
+                const double dy = (double) y - driveYPrev[ch];
+                float residual;
+                if (std::abs(dy) < 1.0e-4)
+                {
+                    const float mid = (float) (0.5 * ((double) y + driveYPrev[ch]));
+                    residual = valve(mid) - mid;
+                }
+                else
+                    residual = (float) ((valveResidualIntegral((double) y) - valveResidualIntegral(driveYPrev[ch])) / dy);
+                driveYPrev[ch] = (double) y;
+                chData[ch][i] = (y + residual) * invGain;
             }
         }
     }
+    else
+        driveWasOn = false;
 
     // Clamp cutoff against the real Nyquist before any algorithm sees it. The
     // APVTS ceiling is 20 kHz, which exceeds Nyquist at sample rates ≤ 40 kHz —
