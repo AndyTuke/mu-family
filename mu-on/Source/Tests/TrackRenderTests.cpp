@@ -650,6 +650,78 @@ public:
             logMessage("Rumble impulse: largest difference between blocks 128 and 2048 " + juce::String(diff, 8));
             expect(diff < 1.0e-5f, "the whole response is the same at both block sizes (difference " + juce::String(diff, 6) + ")");
         }
+
+        // reset() silences the delay line without wiping it (too large for the audio thread): the taps stop reading behind
+        // the write head and only the pending feedback is cleared. After a feed longer than the whole line, a reset engine
+        // must answer an impulse with no echo of the old feed.
+        beginTest("RumbleEngine: after a feed longer than the delay line, reset leaves no stale echo (48 kHz and 192 kHz)");
+        {
+            constexpr int kBlk = 512;
+            for (const double rate : { 48000.0, 192000.0 })
+            {
+                const juce::String at = juce::String((int) rate) + " Hz";
+                // Drive, three taps and Feedback 0.5; `revMix` the reverb's share.
+                auto params = [](RumbleEngine& r, float revMix) { r.setParams(120.0, 0.3f, 1.0f, 0.7f, 0.5f, 0.5f, revMix, 8000.0f, 18000.0f, 0.2f, 20000.0f, 0.5f); };
+                // Prepare, feed a 60 Hz tone at `level` for 3.5 s (the line holds 3 s), then optionally reset.
+                auto fed = [&](RumbleEngine& r, float revMix, float level, bool doReset)
+                {
+                    r.prepare(rate, kBlk);
+                    juce::AudioBuffer<float> in(2, kBlk), out(2, kBlk);
+                    juce::int64 t = 0;
+                    for (int b = 0; b < (int) (3.5 * rate / kBlk); ++b)
+                    {
+                        params(r, revMix);
+                        for (int i = 0; i < kBlk; ++i, ++t)
+                            for (int c = 0; c < 2; ++c) in.setSample(c, i, level * std::sin(juce::MathConstants<float>::twoPi * 60.0f * (float) t / (float) rate));
+                        out.clear();
+                        r.render(in, out, kBlk);
+                    }
+                    if (doReset) r.reset();
+                };
+                // Four silent blocks, an impulse, then 1.5 s: past the taps and several feedback round trips.
+                const int total = 4 * kBlk + (int) (1.5 * rate) / kBlk * kBlk;
+                auto answer = [&](RumbleEngine& r, float revMix)
+                {
+                    juce::AudioBuffer<float> all(2, total), in(2, kBlk), out(2, kBlk);
+                    for (int pos = 0; pos < total; pos += kBlk)
+                    {
+                        params(r, revMix);
+                        in.clear();
+                        if (pos == 4 * kBlk) { in.setSample(0, 0, 1.0f); in.setSample(1, 0, 1.0f); }
+                        out.clear();
+                        r.render(in, out, kBlk);
+                        for (int c = 0; c < 2; ++c) all.copyFrom(c, pos, out, c, 0, kBlk);
+                    }
+                    return all;
+                };
+
+                // Without reverb: the reset engine answers exactly as a freshly prepared one; without the reset the feed is heard.
+                {
+                    RumbleEngine fresh, reset, kept;
+                    fresh.prepare(rate, kBlk);
+                    fed(reset, 0.0f, 0.8f, true);
+                    fed(kept, 0.0f, 0.8f, false);
+                    const auto ref = answer(fresh, 0.0f);
+                    const float diff = largestDifference(answer(reset, 0.0f), ref, total), control = largestDifference(answer(kept, 0.0f), ref, total);
+                    logMessage("Rumble reset, no reverb, " + at + ": difference from a fresh engine " + juce::String(diff, 8) + " (without the reset " + juce::String(control, 4) + ")");
+                    expect(ref.getMagnitude(0, total) > 0.05f, "the impulse sounds, " + at);
+                    expect(control > 0.01f, "control: without the reset the old feed is still heard, " + at);
+                    expect(diff < 1.0e-6f, "after reset the engine answers as a fresh one, " + at + " (difference " + juce::String(diff, 8) + ")");
+                }
+
+                // With reverb: an engine reset after a loud feed answers exactly as one reset after the same time on silence, so
+                // nothing of the feed's audio is left. (The reverb's reset is not bit-identical to a fresh prepare at 192 kHz:
+                // a reset after silence differs from a fresh engine too, so that difference holds no audio.)
+                {
+                    RumbleEngine loud, quiet;
+                    fed(loud, 0.3f, 0.8f, true);
+                    fed(quiet, 0.3f, 0.0f, true);
+                    const float diff = largestDifference(answer(loud, 0.3f), answer(quiet, 0.3f), total);
+                    logMessage("Rumble reset, reverb 0.3, " + at + ": loud feed against silent feed " + juce::String(diff, 8));
+                    expect(diff < 1.0e-6f, "with reverb, a reset after a loud feed equals one after silence, " + at + " (difference " + juce::String(diff, 8) + ")");
+                }
+            }
+        }
     }
 };
 

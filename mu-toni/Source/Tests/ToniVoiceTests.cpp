@@ -364,13 +364,12 @@ public:
 
         // The envelopes, glide and cutoff step at a fixed control rate, so the same notes sound the same whatever the host
         // block size. A voice that stepped them once per block would sweep a pluck or a slide in 2048-sample stairs.
-        beginTest("Block size: a filter-envelope pluck and a glide render the same at blocks of 64, 512 and 2048");
+        beginTest("Block size: a filter-envelope pluck, a glide and a gliding accent render the same at blocks of 64, 512 and 2048");
         {
             constexpr int kMaxBlk = 2048, kTotal = kMaxBlk * 12;   // 0.5 s: every event lands on a block edge of each size
             constexpr int kLegatoAt = kMaxBlk * 4, kOffAt = kMaxBlk * 8;
             // One fixed performance in blocks of `blk`: a resonant pluck (filter env, pitch env on osc 2) on C3, a tied slide
-            // to C4 over 120 ms, then a note-off; the whole stereo output is returned. The accent is held: a gliding accent
-            // still moves the cutoff once per process call, so it would differ by block size.
+            // to C4 over 120 ms with the accent gliding up, then a note-off; the whole stereo output is returned.
             auto perform = [&](int blk)
             {
                 ToniVoice v;
@@ -389,7 +388,7 @@ public:
                 for (int pos = 0; pos < kTotal; pos += blk)
                 {
                     if (pos == 0)         v.noteOn(48);
-                    if (pos == kLegatoAt) v.noteOnLegato(60);
+                    if (pos == kLegatoAt) { v.setAccent(1.0f, true); v.noteOnLegato(60); }
                     if (pos == kOffAt)    v.noteOff();
                     b.clear();
                     v.process(b, blk);
