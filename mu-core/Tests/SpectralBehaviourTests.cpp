@@ -22,6 +22,7 @@
 #include "Audio/FX/Algorithms/SoftClipInsert.h"
 #include "Audio/FX/Algorithms/HardClipInsert.h"
 #include "Audio/FX/Algorithms/FoldInsert.h"
+#include "Audio/FX/Algorithms/ClipperInsert.h"
 #include "Audio/FX/Algorithms/KarplusStrongInsert.h"
 #include "Audio/FX/Algorithms/CompressorLimiterInsert.h"
 #include "Audio/FX/Algorithms/VocoderInsert.h"
@@ -36,6 +37,9 @@
 namespace
 {
     constexpr double kTwoPi = 6.283185307179586476925286766559;
+    // How far below the plain shape the anti-aliased Fold and Clipper must put their strongest alias: measured 13.5 and
+    // 6.9 dB (Debug, build 1500), set with headroom.
+    constexpr double kFoldAliasMarginDb = 6.0, kClipAliasMarginDb = 3.0;
 
     // Sets insert slot `slot` of `p` from an actual (not normalised) value for the algorithm in p.insertAlgo.
     void setSlotActual(VoiceParams& p, int slot, float actual)
@@ -129,9 +133,11 @@ public:
 
     void runTest() override
     {
-        beginTest("Fold: the closed form equals the period-4 triangle fold");
+        beginTest("Fold: the steady value for a constant input equals the period-4 triangle fold");
         {
             // Drive 0 is a pre-gain of exactly 1 and the Output knob at 0 dB is a gain of 1, so the output is the fold itself.
+            // The fold is anti-aliased (each output averages the fold over the step from the previous input), so a fresh
+            // instance's first sample averages from 0; the second sample of a constant input has no step and is fold(x).
             struct Point { float in, expected; };
             const Point points[] = { { 0.5f, 0.5f }, { 1.0f, 1.0f }, { 1.5f, 0.5f }, { 3.0f, -1.0f },
                                      { -1.0f, -1.0f }, { -1.5f, -0.5f }, { -3.0f, 1.0f }, { 5.0f, 1.0f }, { -5.0f, -1.0f } };
@@ -143,14 +149,13 @@ public:
                 p.insertAlgo = 3;
                 setSlotActual(p, 0, 0.0f);
                 setSlotActual(p, 1, 0.0f);
-                juce::AudioBuffer<float> buf(2, 1);
-                buf.setSample(0, 0, pt.in);
-                buf.setSample(1, 0, pt.in);
+                juce::AudioBuffer<float> buf(2, 2);
+                for (int ch = 0; ch < 2; ++ch) { buf.setSample(ch, 0, pt.in); buf.setSample(ch, 1, pt.in); }
                 float gr = 0.0f;
-                fold.process(buf, 1, 2, p, gr);
-                expectWithinAbsoluteError(buf.getSample(0, 0), pt.expected, 1.0e-5f,
+                fold.process(buf, 2, 2, p, gr);
+                expectWithinAbsoluteError(buf.getSample(0, 1), pt.expected, 1.0e-5f,
                                           "fold(" + juce::String(pt.in) + ")");
-                expectWithinAbsoluteError(buf.getSample(1, 0), pt.expected, 1.0e-5f,
+                expectWithinAbsoluteError(buf.getSample(1, 1), pt.expected, 1.0e-5f,
                                           "fold(" + juce::String(pt.in) + ") right channel");
             }
         }
@@ -174,6 +179,87 @@ public:
                 hi = std::max(hi, db);
             }
             expect(hi - lo <= 12.0, "Fold RMS spread across Drive 25..100 is " + juce::String(hi - lo, 2) + " dB (limit 12)");
+        }
+
+        beginTest("Fold at Drive 75 and Clipper at threshold 10, 9 kHz: each aliases less than its plain closed form");
+        {
+            // The same measure as the Tape Sat and Waveshaper alias checks: a 9 kHz sine at 44.1 kHz, the strongest of
+            // harmonics 3 to 9 folded back below Nyquist (skipping any that land on 9 or 18 kHz), relative to the
+            // fundamental. The reference is the plain per-sample shape computed here, at the same settled gain.
+            constexpr double sr = 44100.0;
+            constexpr int kSettle = 4096, n = 44100;   // past the 15 ms gain ramps; one second measured
+            auto strongestAlias = [&](const std::vector<float>& y)
+            {
+                const double fund = tonePower(y, kSettle, n, 9000.0, sr);
+                double worst = 0.0;
+                for (int k = 3; k <= 9; ++k)   // each odd and even harmonic's alias frequency
+                {
+                    const double fk = 9000.0 * (double) k;
+                    const double folded = std::abs(fk - std::round(fk / sr) * sr);
+                    if (std::abs(folded - 9000.0) < 1.0 || std::abs(folded - 18000.0) < 1.0) continue;
+                    worst = std::max(worst, tonePower(y, kSettle, n, folded, sr));
+                }
+                return 10.0 * std::log10(juce::jmax(1.0e-30, worst / fund));
+            };
+            auto plainSine = [&](float amp)
+            {
+                std::vector<float> x((size_t) (n + kSettle));
+                for (size_t i = 0; i < x.size(); ++i) x[i] = amp * (float) std::sin(kTwoPi * 9000.0 * (double) i / sr);
+                return x;
+            };
+
+            // Fold: the plain fold is the period-4 triangle, closed form, after the pre-gain 10^(Drive / 50).
+            auto foldAliases = [&](float drive, float amp, double& aNew, double& aRef)
+            {
+                FoldInsert fx;
+                fx.prepare(sr, 512);
+                VoiceParams p;
+                p.insertAlgo = 3;
+                setSlotActual(p, 0, drive);
+                setSlotActual(p, 1, 0.0f);
+                const auto y = renderSine(fx, p, sr, 9000.0, amp, n + kSettle, 512);
+                const float g = std::pow(10.0f, drive / 50.0f);
+                auto ref = plainSine(amp);
+                for (auto& v : ref)   // the plain fold of each sample
+                {
+                    float t = std::fmod(g * v + 1.0f, 4.0f);
+                    if (t < 0.0f) t += 4.0f;
+                    v = t < 2.0f ? t - 1.0f : 3.0f - t;
+                }
+                aNew = strongestAlias(y);
+                aRef = strongestAlias(ref);
+            };
+            {
+                // Drive 75 on a 0.05 sine folds the peak about 1.6 times over: measured 13.5 dB better than the plain fold.
+                double aNew = 0.0, aRef = 0.0;
+                foldAliases(75.0f, 0.05f, aNew, aRef);
+                logMessage("Fold (Drive 75, 0.05) strongest alias " + juce::String(aNew, 1) + " dB, plain fold " + juce::String(aRef, 1) + " dB");
+                expect(aNew <= aRef - kFoldAliasMarginDb, "Fold: the strongest alias is not at least "
+                                                          + juce::String(kFoldAliasMarginDb) + " dB below the plain fold");
+
+                // Drive 100 on a 0.25 sine moves about eight fold periods per sample: first-order ADAA averages the fold
+                // over each step, so the fundamental falls about 28 dB and the alias-to-fundamental ratio is no better
+                // than the plain fold. Logged only, as the measurement behind that finding; nothing is asserted here.
+                foldAliases(100.0f, 0.25f, aNew, aRef);
+                logMessage("Fold (Drive 100, 0.25) strongest alias " + juce::String(aNew, 1) + " dB, plain fold " + juce::String(aRef, 1) + " dB (logged only)");
+            }
+
+            // Clipper: threshold 10 (0.1) under a 0.5 sine, five times over; the plain clip is a clamp at +-0.1.
+            {
+                ClipperInsert fx;
+                fx.prepare(sr, 512);
+                VoiceParams p;
+                p.insertAlgo = 5;
+                setSlotActual(p, 0, 10.0f);
+                setSlotActual(p, 1, 0.0f);
+                const auto y = renderSine(fx, p, sr, 9000.0, 0.5f, n + kSettle, 512);
+                auto ref = plainSine(0.5f);
+                for (auto& v : ref) v = juce::jlimit(-0.1f, 0.1f, v);
+                const double aNew = strongestAlias(y), aRef = strongestAlias(ref);
+                logMessage("Clipper strongest alias " + juce::String(aNew, 1) + " dB, plain clip " + juce::String(aRef, 1) + " dB");
+                expect(aNew <= aRef - kClipAliasMarginDb, "Clipper: the strongest alias is not at least "
+                                                          + juce::String(kClipAliasMarginDb) + " dB below the plain clip");
+            }
         }
 
         beginTest("SoftClip and HardClip: the level changes by well under 40 dB across Drive 0 / 50 / 100");
