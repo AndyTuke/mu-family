@@ -32,43 +32,66 @@ void SampleRhythm::prepare(double sampleRate, int blockSize)
     midi.prepare(sampleRate, blockSize);
 }
 
-void SampleRhythm::takeHit(bool accented, bool tied, juce::MidiBuffer& midiOut)
+void SampleRhythm::takeHit(bool accented, bool tied, juce::MidiBuffer& midiOut, int midiOffset, int hostFrame)
 {
     // A hit in MIDI output mode becomes one MIDI note-on now and never reaches the voice; a sample hit waits for
     // render. The output mode is read once, here; the settings are relaxed atomics on the Rhythm.
     if (outputMode.load() == (int) mu_core::OutputMode::Midi)
     {
-        midi.trigger(midiOut, 0, midiNote.load(), midiChannel.load(),
+        midi.trigger(midiOut, juce::jmax(0, midiOffset), midiNote.load(), midiChannel.load(),
                      mu_core::midiOutVelocity(midiVelocity.load(), (float) midiAccent.load(), accented));
         return;
     }
-    block.voiceHit = true;
-    block.accented = accented;
-    block.tied     = tied;
+    if (block.numHits < kMaxVoiceHits)
+        block.hits[(size_t) block.numHits++] = { juce::jmax(0, hostFrame), accented, tied };
 }
 
 void SampleRhythm::render(const mu_core::RenderContext& ctx, juce::AudioBuffer<float>& out, int n)
 {
-    // Phase 1, the block's first call: the hit retriggers the voice, then the modulation pass sets the block's
-    // voice and strip values (both at the block start, as the processor chain did).
+    // Pattern-legato gating: the cursor always marks tied hits; the rhythm's patternLegato flag decides whether
+    // to act on it. Untied / legato-off hits go through the standard retrigger.
+    const auto retrigger = [this](const VoiceHit& h)
+    {
+        if (voice != nullptr)
+            voice->trigger(h.accented, patternLegato && h.tied);
+    };
+
+    // Phase 1, the block's first call: a hit on frame 0 retriggers the voice, then the modulation pass sets the
+    // block's voice and strip values (both at the block start, as the processor chain did).
     if (ctx.frameOffset == 0)
     {
-        // Pattern-legato gating: the cursor always marks tied hits; the rhythm's patternLegato flag decides whether
-        // to act on it. Untied / legato-off hits go through the standard retrigger.
-        if (block.voiceHit && voice != nullptr)
-            voice->trigger(block.accented, patternLegato && block.tied);
-        block.voiceHit = false;
+        while (block.nextHit < block.numHits && block.hits[(size_t) block.nextHit].frame <= 0)
+            retrigger(block.hits[(size_t) block.nextHit++]);
         if (block.strip != nullptr)
             applyModulation(ctx.startBeat, *block.strip, block.lastEffectiveStep, voice.get());
         block.strip = nullptr;
     }
 
-    // Phase 2, every call: the voice into this call's frames.
-    if (voice != nullptr)
+    // Phase 2, every call: the voice into this call's frames, split at each later hit so it retriggers on its sample.
+    const int callEnd = ctx.frameOffset + n;
+    if (voice == nullptr)
     {
-        voice->setTempo(ctx.bpm);   // for a tempo-synced insert
-        voice->process(out, n);
+        while (block.nextHit < block.numHits && block.hits[(size_t) block.nextHit].frame < callEnd)
+            ++block.nextHit;
+        return;
     }
+    voice->setTempo(ctx.bpm);   // for a tempo-synced insert
+    int done = 0;
+    const auto renderTo = [&](int end)
+    {
+        if (end <= done) return;
+        // A view into `out` from `done`: refers to the channels, allocates nothing.
+        juce::AudioBuffer<float> view(out.getArrayOfWritePointers(), out.getNumChannels(), done, end - done);
+        voice->process(view, end - done);
+        done = end;
+    };
+    while (block.nextHit < block.numHits && block.hits[(size_t) block.nextHit].frame < callEnd)
+    {
+        const auto& h = block.hits[(size_t) block.nextHit++];
+        renderTo(juce::jlimit(0, n, h.frame - ctx.frameOffset));
+        retrigger(h);
+    }
+    renderTo(n);
 }
 
 void SampleRhythm::publishPlayState(int step, int accentStep, int patternLength, float frac, bool fired) noexcept

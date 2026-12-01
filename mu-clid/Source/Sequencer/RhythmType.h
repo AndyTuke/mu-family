@@ -121,9 +121,12 @@ public:
     void applyParameter(int defIndex, float actualValue, bool refresh);
 
 private:
-    // Audio thread, a rendered host block's first call: the step clock and cursor, the hit, the play state, and the
-    // inputs of the modulation pass that SampleRhythm::render runs next.
+    // Audio thread, a rendered host block's first call: the inputs of the modulation pass that SampleRhythm::render
+    // runs next.
     void startBlock(const mu_core::RenderContext& ctx);
+    // Audio thread, every call: the step clock and cursor over the call's frames, each hit on its own sample, and the
+    // play state.
+    void walkSteps(const mu_core::RenderContext& ctx, int n);
     // Audio thread, after the call's voice render: the MIDI the call produced goes out through the context.
     void flushMidi(const mu_core::RenderContext& ctx, int n);
 
@@ -329,6 +332,17 @@ inline void SlotRhythm::completeSetup(juce::AudioProcessorValueTreeState& apvts,
 inline void SlotRhythm::startBlock(const mu_core::RenderContext& ctx)
 {
     block = {};   // each block starts with no hit and no modulation inputs
+
+    // The modulation pass's inputs: the slot's mixer strip and the clock's step.
+    if (services != nullptr)
+    {
+        services->transportPlaying.store(ctx.playing != 0, std::memory_order_relaxed);
+        block.strip = services->stripFor(slot);
+    }
+}
+
+inline void SlotRhythm::walkSteps(const mu_core::RenderContext& ctx, int n)
+{
     const bool playing = ctx.playing != 0;
 
     // The transport rule mu-Clid's processor applies to every block: a transport that just started, or a real
@@ -337,30 +351,44 @@ inline void SlotRhythm::startBlock(const mu_core::RenderContext& ctx)
     wasPlaying = playing;
     lastBeat   = resolved.beat;
 
-    bool fired = false;
     if (playing)
     {
-        if (resolved.resetWrap) clock.resetWrapDetector();
-        const StepFrame frame = clock.advance(resolved.beat);
-        const auto hit = cursor.advance(frame);
-        clock.endBlock(frame);
-        fired = hit.fired;
-        if (hit.fired)
+        bool fired = false;
+        // One clock and cursor pass at `beat`; a hit lands on `offset` of this call (MIDI mode: a note-on now;
+        // otherwise the hit waits for render).
+        const auto stepAt = [&](double beat, int offset)
         {
-            midiScratch.clear();
-            takeHit(hit.accented, hit.tied, midiScratch);   // MIDI mode: a note-on now; otherwise the hit waits for render
+            const StepFrame frame = clock.advance(beat);
+            const auto hit = cursor.advance(frame);
+            clock.endBlock(frame);
+            if (! hit.fired) return;
+            fired = true;
+            takeHit(hit.accented, hit.tied, midiScratch, offset, ctx.frameOffset + offset);
+        };
+
+        // The step at the call's start, then one pass for every further 1/16 boundary inside the call, each on the
+        // sample the boundary falls on (as mu-Clid's processor and mu-Clid MIDI).
+        if (resolved.resetWrap) clock.resetWrapDetector();
+        stepAt(resolved.beat, 0);
+        double endBeat = resolved.beat;
+        if (ctx.beatsPerSample > 0.0 && n > 1)
+        {
+            constexpr double step = RhythmSequencer::StepLengthBeats;
+            endBeat = resolved.beat + ctx.beatsPerSample * (double) n;
+            double boundary = (std::floor(resolved.beat / step + 1e-9) + 1.0) * step;
+            for (int guard = 0; boundary < endBeat - 1e-9 && guard < 1024; ++guard, boundary += step)
+            {
+                // The first sample at or after the boundary; one past the call's last sample belongs to the next call.
+                const int offset = juce::jmax(1, (int) std::ceil((boundary - resolved.beat) / ctx.beatsPerSample - 1e-9));
+                if (offset >= n) break;
+                stepAt(boundary, offset);
+            }
         }
-        const float frac = RhythmSequencer::stepFraction(resolved.beat);
+        const float frac = RhythmSequencer::stepFraction(endBeat);
         publishPlayState(cursor.lastStep(), cursor.lastAccentStep(), cursor.patternLength(), frac, fired);
     }
-
-    // The modulation pass's inputs: the slot's mixer strip and the clock's step.
-    if (services != nullptr)
-    {
-        services->transportPlaying.store(playing, std::memory_order_relaxed);
-        block.strip = services->stripFor(slot);
-    }
-    block.lastEffectiveStep = clock.lastEffective();
+    if (ctx.frameOffset == 0)
+        block.lastEffectiveStep = clock.lastEffective();
 }
 
 inline void SlotRhythm::flushMidi(const mu_core::RenderContext& ctx, int n)
@@ -378,7 +406,8 @@ inline void SlotRhythm::render(const mu_core::RenderContext& ctx, juce::AudioBuf
 {
     if (ctx.frameOffset == 0)
         startBlock(ctx);
-    SampleRhythm::render(ctx, out, n);   // the voice retrigger, the modulation pass, then the voice
+    walkSteps(ctx, n);
+    SampleRhythm::render(ctx, out, n);   // the voice retriggers, the modulation pass, then the voice
     flushMidi(ctx, n);
 }
 

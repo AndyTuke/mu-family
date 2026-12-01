@@ -54,19 +54,26 @@ struct SampleRhythm : Rhythm
     // engine); render plays the block on the voice.
     int  typeId() const override { return (int) mu_core::LayerTypeId::Rhythm; }
     void prepare(double sampleRate, int blockSize) override;
-    // Audio thread, under the host's layer lock. The block's first call (frameOffset 0) retriggers the voice
-    // when `block` holds a hit, then runs the modulation pass; every call then renders the voice into `out` (the
-    // slot's retired engines follow it from the RetireBin).
+    // Audio thread, under the host's layer lock. The block's first call (frameOffset 0) retriggers the voice for a
+    // hit on frame 0, then runs the modulation pass; every call then renders the voice into `out`, retriggering it
+    // at each later hit's own sample (the slot's retired engines follow it from the RetireBin).
     void render(const mu_core::RenderContext& ctx, juce::AudioBuffer<float>& out, int n) override;
 
     // What the host hands the rhythm for one rendered block, before any layer renders (audio thread, the
     // host's layer lock held). Plain values; render consumes them in the block's first call.
-    struct BlockInputs
+    struct VoiceHit
     {
-        bool voiceHit = false;                       // the cursor found a hit this block and it plays on the voice
+        int  frame    = 0;      // the sample the hit lands on, relative to the host block
         bool accented = false;
         bool tied     = false;
-        int  lastEffectiveStep = -1;                 // the host clock's step (a modulated pattern length re-derives from it)
+    };
+    static constexpr int kMaxVoiceHits = 64;   // more steps than fit in any block the host prepares; extras are dropped
+    struct BlockInputs
+    {
+        std::array<VoiceHit, kMaxVoiceHits> hits {};  // the block's voice hits, in frame order
+        int  numHits = 0;
+        int  nextHit = 0;                            // the first hit render has not played yet
+        int  lastEffectiveStep = -1;              // the host clock's step (a modulated pattern length re-derives from it)
         MixerEngine::ChannelState* strip = nullptr;  // the rhythm's mixer channel this block (null: no modulation pass)
     };
     BlockInputs block;
@@ -77,11 +84,11 @@ struct SampleRhythm : Rhythm
     // `lastEffectiveStep`), and `engine` (null: none) takes the block's modulated voice parameters.
     void applyModulation(double beatPos, MixerEngine::ChannelState& strip, int lastEffectiveStep, VoiceEngine* engine);
 
-    // Audio thread, from the host's block start: the hit the rhythm's cursor found this block. In MIDI output
-    // mode it becomes one note-on in `midiOut` through the rhythm's own `midi` engine (never the voice), now;
-    // otherwise it waits in `block` for render, which retriggers the voice (tied when the hit is tied and the
-    // rhythm has pattern legato on) before the modulation pass. Allocates nothing itself.
-    void takeHit(bool accented, bool tied, juce::MidiBuffer& midiOut);
+    // Audio thread, from the host's block start: a hit the rhythm's cursor found, landing on `hostFrame` of the host
+    // block. In MIDI output mode it becomes one note-on at `midiOffset` in `midiOut` through the rhythm's own `midi`
+    // engine (never the voice), now; otherwise it waits in `block` for render, which retriggers the voice at its
+    // frame (tied when the hit is tied and the rhythm has pattern legato on). Allocates nothing itself.
+    void takeHit(bool accented, bool tied, juce::MidiBuffer& midiOut, int midiOffset, int hostFrame);
 
     // Audio thread, once per playing block: the play state the UI draws (step and fraction as one snapshot, the
     // pattern and ring lengths, and the monotonic hit counter when `fired`), into playState.

@@ -261,25 +261,51 @@ void PluginProcessor::layersBlockStarting(const mu_core::LayerView& view, const 
     if (t.playing)
     {
         std::array<CursorSteps, mu_clid::kLimits.layers> cursorSteps;
-        const auto blockResult = advanceCursors(numRhythms, t.startBeat, cursorSteps);
+        bool masterWrapped = false;
+        int  loopWrapMask = 0, firedAny = 0;
 
-        // Phase 1: each rhythm that has a hit takes it (a MIDI note-on now, a sample hit at its render).
-        for (int r = 0; r < numRhythms; ++r)
-            if (blockResult.firedMask & (1 << r))
-                sampleRhythm(r).takeHit((blockResult.accentMask & (1 << r)) != 0, (blockResult.tiedMask & (1 << r)) != 0,
-                                        midiMessages);
+        // Each rhythm that has a hit in `result` takes it at `offset` (a MIDI note-on now, a sample hit at its render).
+        const auto takeHits = [&](const BlockResult& result, int offset)
+        {
+            masterWrapped |= result.masterLoopWrapped;
+            loopWrapMask  |= result.rhythmLoopWrapMask;
+            firedAny      |= result.firedMask;
+            for (int r = 0; r < numRhythms; ++r)
+                if (result.firedMask & (1 << r))
+                    sampleRhythm(r).takeHit((result.accentMask & (1 << r)) != 0, (result.tiedMask & (1 << r)) != 0,
+                                            midiMessages, offset, offset);
+        };
 
-        // Hot-swap: check if any staged rhythm preset should be committed at this boundary.
-        if (hotSwapStager.checkBoundaries(numRhythms, blockResult.masterLoopWrapped, blockResult.rhythmLoopWrapMask))
+        // Phase 1: the step at the block's start, then one cursor pass for every further 1/16 boundary inside the
+        // block, each hit on the sample the boundary falls on (as mu-Clid MIDI: a big buffer or a fast tempo neither
+        // shifts nor merges hits).
+        takeHits(advanceCursors(numRhythms, t.startBeat, cursorSteps), 0);
+        double endBeat = t.startBeat;
+        const int numSamples = t.beatsPerSample > 0.0 ? (int) std::lround(t.blockBeats / t.beatsPerSample) : 0;
+        if (numSamples > 1)
+        {
+            constexpr double step = RhythmSequencer::StepLengthBeats;
+            endBeat = t.startBeat + t.beatsPerSample * (double) numSamples;
+            double boundary = (std::floor(t.startBeat / step + 1e-9) + 1.0) * step;
+            for (int guard = 0; boundary < endBeat - 1e-9 && guard < 1024; ++guard, boundary += step)
+            {
+                // The first sample at or after the boundary; one past the block's last sample belongs to the next block.
+                const int offset = juce::jmax(1, (int) std::ceil((boundary - t.startBeat) / t.beatsPerSample - 1e-9));
+                if (offset >= numSamples) break;
+                takeHits(advanceCursors(numRhythms, boundary, cursorSteps), offset);
+            }
+        }
+
+        // Hot-swap: check if any staged rhythm preset should be committed at a boundary this block crossed.
+        if (hotSwapStager.checkBoundaries(numRhythms, masterWrapped, loopWrapMask))
             requestDeferredWork();
 
-        // Update UI play-state atomics.
-        const float frac = RhythmSequencer::stepFraction(t.startBeat);
+        // Update UI play-state atomics (the last step reached, with how far into it the block ends).
+        const float frac = RhythmSequencer::stepFraction(endBeat);
         for (int r = 0; r < numRhythms; ++r)
         {
             const auto& cs = cursorSteps[(size_t) r];
-            sampleRhythm(r).publishPlayState(cs.step, cs.accentStep, cs.length, frac,
-                                             (blockResult.firedMask & (1 << r)) != 0);
+            sampleRhythm(r).publishPlayState(cs.step, cs.accentStep, cs.length, frac, (firedAny & (1 << r)) != 0);
         }
     }
 

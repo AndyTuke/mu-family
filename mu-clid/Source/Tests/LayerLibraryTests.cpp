@@ -69,7 +69,7 @@ struct MuClidLayerLibraryTests : juce::UnitTest
             expectEquals(out.getMagnitude(0, kBlock), 0.0f, "no hit: silent");
 
             juce::MidiBuffer midiOut;
-            layer.takeHit(true, false, midiOut);
+            layer.takeHit(true, false, midiOut, 0, 0);
             expect(midiOut.isEmpty(), "a sample hit writes no MIDI");
             out.clear();
             layer.render(blockContext(kBlock), out, kBlock);
@@ -86,7 +86,7 @@ struct MuClidLayerLibraryTests : juce::UnitTest
             layer.midiNote.store(40);
 
             juce::MidiBuffer midiOut;
-            layer.takeHit(false, false, midiOut);
+            layer.takeHit(false, false, midiOut, 0, 0);
             int noteOns = 0;
             for (const auto m : midiOut)
                 if (m.getMessage().isNoteOn() && m.getMessage().getNoteNumber() == 40) ++noteOns;
