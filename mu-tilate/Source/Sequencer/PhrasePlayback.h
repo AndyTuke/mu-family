@@ -85,6 +85,9 @@ private:
     // The slice player's parameters for block `b` and the slice's range in the (possibly rescaled) audio.
     SliceParams paramsFor(const PhraseLoop& loop, const PhraseSettings& s, const PhraseClock& c, const TimelineBlock& b, SliceRange& range) const noexcept;
     void trigger(const PhraseLoop& loop, const PhraseSettings& s, const PhraseClock& c, const TimelineBlock& b) noexcept;
+    // Hands the next hit within kPrimeLeadBeats of the end of this call to the player, which primes its stretcher ahead.
+    void primeNext(const PhraseLoop& loop, const PhraseSettings& s, const PhraseClock& c, int n) noexcept;
+    static constexpr double kPrimeLeadBeats = 0.25;   // one sixteenth: the lead the stretch prime is spread over
 
     // A block's pre-fade: its source range, its length in output samples and its parameters. False when the slice has none.
     struct Pre { SliceRange range; int duration = 0; SliceParams params; };

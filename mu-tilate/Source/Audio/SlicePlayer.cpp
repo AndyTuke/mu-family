@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace mu_tilate
 {
@@ -39,9 +40,26 @@ using Stretch = signalsmith::stretch::SignalsmithStretch<float>;
 // the default one calls std::random_device. Never setFreqMap or a pitch map here: that path can allocate.
 struct SlicePlayer::StretchState
 {
-    std::array<Stretch, 2> st { Stretch(1L), Stretch(2L) };
+    std::array<Stretch, kStretchers> st { Stretch(1L), Stretch(2L), Stretch(3L) };
     std::array<std::vector<float>, 2> in;    // per channel: seek pre-roll or one block's input
     std::array<std::vector<float>, 2> out;   // per channel: one block's stretched output
+
+    // Each stretcher's prime (beginPrime / advancePrime): what it is for (the key a trigger matches), the seek's input start
+    // and length, the surplus input that renders the pre-roll, the pre-roll's length (outputLatency) and how far it has got.
+    struct Prime
+    {
+        const juce::AudioBuffer<float>* src = nullptr;
+        SliceRange range;
+        double ratio = 1.0, pitch = 1.0;
+        int    startAge = 0;
+        int    from = 0, seekLen = 0, surplus = 0, len = 0, outDone = 0, inDone = 0;
+        bool   pending = false;   // made ahead for a hit not yet triggered (no voice owns it)
+        bool   ready   = false;   // complete: the pre-roll has become the overlay
+    };
+    std::array<Prime, kStretchers> prime {};
+    // [stretcher][channel]: the pre-roll output, then (once complete) its reversed negation, the overlay that
+    // outputSeek would add into the stretcher's next output (it is added to renderStretched's output instead).
+    std::array<std::array<std::vector<float>, 2>, kStretchers> preRoll;
 };
 
 SlicePlayer::SlicePlayer() = default;
@@ -54,16 +72,20 @@ void SlicePlayer::prepare(double sampleRate, int maxBlockSize, bool shortWindow)
     const double cutSamples = std::max(1.0, (double) kCutFadeMs * 0.001 * sr);
     cutStep = (float) (1.0 / cutSamples);
 
-    // Both stretchers are stereo and configured once; the analysis window is the per-layer choice.
+    // Every stretcher is stereo and configured once; the analysis window is the per-layer choice.
     stretch = std::make_unique<StretchState>();
     for (auto& s : stretch->st)
     {
-        // At 88.2 kHz and above one hop's analysis and synthesis would be several large FFTs inside a single callback: the
-        // library can spread that over the hop instead (at the price of one hop more latency).
-        const bool split = sr >= 88200.0;
-        if (shortWindow) s.configure(2, (int) (0.03 * sr), (int) (0.0075 * sr), split);
-        else             s.presetDefault(2, (float) sr, split);
+        // Split computation at every rate: one hop's FFTs would otherwise run inside a single callback, and layers started on
+        // the same step would line their hops up in the same block. The library spreads the hop's work over the hop
+        // instead, at the price of one interval more latency (hidden in the prime). Above 96 kHz the short window is used
+        // whatever the layer asks: the default one's prime costs about four times as much and does not fit the blocks.
+        const bool split = true;
+        if (shortWindow || sr > 96000.0) s.configure(2, (int) (0.03 * sr), (int) (0.0075 * sr), split);
+        else                             s.presetDefault(2, (float) sr, split);
     }
+    for (auto& pr : stretch->preRoll)
+        for (auto& ch : pr) ch.assign((size_t) std::max(1, stretch->st[0].outputLatency()), 0.0f);
 
     // Scratch: the largest seek (at the largest ratio) and the largest block's input at the smallest ratio.
     const auto& s0 = stretch->st[0];
@@ -81,6 +103,14 @@ void SlicePlayer::reset() noexcept
 {
     for (auto& v : voices) v = Voice {};
     for (auto& v : preVoices) v = Voice {};
+    dropPendingPrimes();
+}
+
+void SlicePlayer::dropPendingPrimes() noexcept
+{
+    if (stretch != nullptr)
+        for (auto& pr : stretch->prime) pr.pending = false;
+    lastAhead = {};
 }
 
 bool SlicePlayer::isActive() const noexcept
@@ -93,6 +123,7 @@ bool SlicePlayer::isActive() const noexcept
 void SlicePlayer::cut() noexcept
 {
     cutSlices();
+    dropPendingPrimes();
     for (auto& pv : preVoices)
         if (pv.active && ! pv.fading) { pv.fading = true; pv.cutStep = cutStep; }
 }
@@ -255,32 +286,105 @@ void SlicePlayer::trigger(const juce::AudioBuffer<float>* src, SliceRange range,
     v.envOutExp  = envCurveExponent(p.own.envOutCurve);
     v.active     = true;
 
-    // A stretched slice: rate 1, forwards, a ratio that is not 1, and a stretcher free to take (one is always free
-    // unless two voices are already fading; then the slice plays unstretched rather than steal one mid-fade).
-    const float ratio = juce::jlimit(kMinTimeRatio, kMaxTimeRatio, p.timeRatio);
-    if (stretch != nullptr && ! p.reverse && std::fabs(rate - 1.0f) < 1.0e-3f && std::fabs(ratio - 1.0f) > 1.0e-3f)
+    // A stretched slice: rate 1, forwards, a ratio that is not 1, and a stretcher free to take (one is always free unless
+    // every one is held by a fading voice; then the slice plays unstretched rather than steal one mid-fade).
+    const auto hit = stretchHitFor(src, range, p);
+    if (hit.stretched)
     {
-        bool used[2] = { false, false };
+        bool used[kStretchers] = {};
         for (const auto& o : voices)
             if (o.active && &o != slot && o.stretcher >= 0) used[o.stretcher] = true;
-        const int idx = ! used[0] ? 0 : (! used[1] ? 1 : -1);
+        // A prime made ahead for exactly this hit is taken over; else a free stretcher with no prime pending, else any free one.
+        int idx = -1;
+        bool primedAhead = false;
+        for (int i = 0; i < kStretchers && idx < 0; ++i)
+            if (! used[i] && primeMatches(i, src, range, hit.ratio, hit.pitch, hit.holdSamples)) { idx = i; primedAhead = true; }
+        for (int i = 0; i < kStretchers && idx < 0; ++i)
+            if (! used[i] && ! stretch->prime[(size_t) i].pending) idx = i;
+        for (int i = 0; i < kStretchers && idx < 0; ++i)
+            if (! used[i]) idx = i;
         if (idx >= 0)
         {
-            stretch->st[(size_t) idx].setTransposeFactor((float) pitch);
             v.stretcher   = idx;
-            v.ratio       = (double) ratio;
+            v.ratio       = hit.ratio;
             v.total       = std::max(1, (int) std::lround((double) range.length() * v.ratio));
             v.hitLen      = v.total;
-            v.holdSamples = (int) std::lround((double) std::max(0.0f, p.holdMs) * juce::jlimit(0.0f, 1.0f, p.strength) * 0.001 * sr);
+            v.holdSamples = hit.holdSamples;
             v.xfSamples   = v.holdSamples > 0 ? std::max(1, (int) std::lround((double) kStretchFadeMs * 0.001 * sr)) : 0;
+            v.startAge    = hit.holdSamples;
             *slot = v;
-            // No dry head: the stretch must sound from the first sample, so it is primed here (a Strength of 0 pays
-            // this cost at the trigger; with a head the priming is deferred to the end of the first block).
-            if (v.holdSamples == 0) primeStretch(*slot, 0);
+            // The prime targets the end of the hold. No dry head: the stretch must sound from the first sample, so what is
+            // left of it is done here (all of it when nothing was primed ahead); with a head it is spread over the hold.
+            if (! primedAhead) beginPrime(idx, src, range, hit.ratio, hit.pitch, hit.holdSamples);
+            stretch->prime[(size_t) idx].pending = false;   // the voice owns it now
+            if (slot->holdSamples == 0) advancePrime(idx, std::numeric_limits<int>::max());
+            adoptPrime(*slot);
             return;
         }
     }
     *slot = v;
+}
+
+SlicePlayer::StretchHit SlicePlayer::stretchHitFor(const juce::AudioBuffer<float>* src, SliceRange range, const SliceParams& p) const noexcept
+{
+    StretchHit h;
+    const float rate  = std::max(0.01f, p.rate);
+    const float ratio = juce::jlimit(kMinTimeRatio, kMaxTimeRatio, p.timeRatio);
+    if (stretch == nullptr || src == nullptr || range.length() <= 0 || p.reverse
+        || std::fabs(rate - 1.0f) >= 1.0e-3f || std::fabs(ratio - 1.0f) <= 1.0e-3f)
+        return h;
+    h.stretched   = true;
+    h.ratio       = (double) ratio;
+    h.pitch       = pitchRatio(p.own);
+    h.holdSamples = (int) std::lround((double) std::max(0.0f, p.holdMs) * juce::jlimit(0.0f, 1.0f, p.strength) * 0.001 * sr);
+    return h;
+}
+
+void SlicePlayer::primeAhead(const juce::AudioBuffer<float>* src, SliceRange range, const SliceParams& p, int samplesAhead, int blockLen) noexcept
+{
+    if (src == nullptr || stretch == nullptr) return;
+    range.start = juce::jlimit(0, src->getNumSamples(), range.start);
+    range.end   = juce::jlimit(range.start, src->getNumSamples(), range.end);
+    const auto hit = stretchHitFor(src, range, p);
+    if (! hit.stretched || src->getNumChannels() <= 0) return;
+
+    const AheadKey key { src, range.start, range.end, hit.holdSamples, hit.ratio, hit.pitch };
+    const bool steady = key.src == lastAhead.src && key.start == lastAhead.start && key.end == lastAhead.end
+                     && key.startAge == lastAhead.startAge && key.ratio == lastAhead.ratio && key.pitch == lastAhead.pitch;
+    lastAhead = key;
+    const int callsLeft = std::max(1, (samplesAhead + std::max(1, blockLen) - 1) / std::max(1, blockLen));
+
+    // The stretcher already priming this hit, else (only for settings that held still, and not on the last call, which would
+    // just move the trigger's work a block earlier) a fresh one: a stale pending prime's stretcher first, then any no voice holds.
+    bool used[kStretchers] = {};
+    for (const auto& o : voices)
+        if (o.active && o.stretcher >= 0) used[o.stretcher] = true;
+    int idx = -1;
+    for (int i = 0; i < kStretchers && idx < 0; ++i)
+        if (! used[i] && primeMatches(i, src, range, hit.ratio, hit.pitch, hit.holdSamples)) idx = i;
+    if (idx < 0)
+    {
+        if (! steady || callsLeft <= 1) return;
+        for (int i = 0; i < kStretchers && idx < 0; ++i)
+            if (! used[i] && stretch->prime[(size_t) i].pending) idx = i;
+        for (int i = 0; i < kStretchers && idx < 0; ++i)
+            if (! used[i]) idx = i;
+        if (idx < 0) return;
+        beginPrime(idx, src, range, hit.ratio, hit.pitch, hit.holdSamples);
+        stretch->prime[(size_t) idx].pending = true;
+    }
+
+    // An even share of what is left per call until the hit, so the work never bunches into one block.
+    const auto& pr = stretch->prime[(size_t) idx];
+    const int chunksLeft = (pr.len - pr.outDone + kPrimeChunk - 1) / kPrimeChunk;
+    advancePrime(idx, (chunksLeft + callsLeft - 1) / callsLeft);
+}
+
+bool SlicePlayer::primeMatches(int idx, const juce::AudioBuffer<float>* src, SliceRange range, double ratio, double pitch, int startAge) const noexcept
+{
+    const auto& pr = stretch->prime[(size_t) idx];
+    return pr.pending && pr.src == src && pr.range.start == range.start && pr.range.end == range.end
+        && pr.ratio == ratio && pr.pitch == pitch && pr.startAge == startAge;
 }
 
 bool SlicePlayer::inRange(const Voice& v) noexcept
@@ -301,34 +405,82 @@ float SlicePlayer::readAt(const Voice& v, double pos, int channel) noexcept
     return y1 + 0.5f * f * (y2 - y0 + f * (2.0f * y0 - 5.0f * y1 + 4.0f * y2 - y3 + f * (3.0f * (y1 - y2) + y3 - y0)));
 }
 
-void SlicePlayer::fetch(const Voice& v, int ch, int from, int count, float* dest) noexcept
+void SlicePlayer::fetch(const juce::AudioBuffer<float>* src, SliceRange range, int ch, int from, int count, float* dest) noexcept
 {
     // Zeros outside the slice: the stretcher reads past the slice end by about its latency, and the next slice's
     // audio there would be heard as pre-echo in the tail.
-    const float* d = v.src->getReadPointer(juce::jmin(ch, v.src->getNumChannels() - 1));
+    const float* d = src->getReadPointer(juce::jmin(ch, src->getNumChannels() - 1));
     for (int i = 0; i < count; ++i)
     {
         const int s = from + i;
-        dest[i] = (s >= v.range.start && s < v.range.end) ? d[s] : 0.0f;
+        dest[i] = (s >= range.start && s < range.end) ? d[s] : 0.0f;
     }
 }
 
-void SlicePlayer::primeStretch(Voice& v, int startAge) noexcept
+void SlicePlayer::beginPrime(int idx, const juce::AudioBuffer<float>* src, SliceRange range, double ratio, double pitch, int startAge) noexcept
 {
-    auto& st = stretch->st[(size_t) v.stretcher];
-    v.startAge = startAge;
+    auto& st = stretch->st[(size_t) idx];
+    auto& pr = stretch->prime[(size_t) idx];
+    pr.src = src;  pr.range = range;  pr.ratio = ratio;  pr.pitch = pitch;  pr.startAge = startAge;
+    pr.pending = false;
+    pr.ready   = false;
 
-    // The stretch at output time t is the source at t / ratio, so at startAge it is at startAge / ratio. The seek takes
-    // the source from there, long enough for the stretcher's own latency at this rate.
-    const int from = v.range.start + (int) std::floor((double) startAge / v.ratio);
-    const int n    = std::min(st.outputSeekLength((float) (1.0 / v.ratio)), (int) stretch->in[0].size());
-    for (int c = 0; c < 2; ++c) fetch(v, c, from, n, stretch->in[(size_t) c].data());
+    // The stretch at output time t is the source at t / ratio, so at startAge it is at startAge / ratio. As outputSeek does:
+    // reset, seek over the input latency (a copy), and keep the surplus input that renders outputLatency of pre-roll.
+    st.setTransposeFactor((float) pitch);
+    const int total = std::min(st.outputSeekLength((float) (1.0 / ratio)), (int) stretch->in[0].size());
+    pr.from    = range.start + (int) std::floor((double) startAge / ratio);
+    pr.seekLen = std::min(st.inputLatency(), total);
+    pr.surplus = total - pr.seekLen;
+    pr.len     = std::min(st.outputLatency(), (int) stretch->preRoll[0][0].size());
+    pr.outDone = pr.inDone = 0;
+    st.reset();
+    for (int c = 0; c < 2; ++c) fetch(src, range, c, pr.from, pr.seekLen, stretch->in[(size_t) c].data());
     const float* inCh[2] = { stretch->in[0].data(), stretch->in[1].data() };
-    st.outputSeek(inCh, n);
+    st.seek(inCh, pr.seekLen, pr.len > 0 ? (double) pr.surplus / (double) pr.len : 1.0);
+}
 
-    v.inPos  = from + n;
-    v.inAcc  = (double) v.inPos;
-    v.primed = true;
+void SlicePlayer::adoptPrime(Voice& v) noexcept
+{
+    if (v.primed || v.stretcher < 0) return;
+    const auto& pr = stretch->prime[(size_t) v.stretcher];
+    if (! pr.ready) return;
+    v.inPos      = pr.from + pr.seekLen + pr.surplus;
+    v.inAcc      = (double) v.inPos;
+    v.overlayPos = 0;
+    v.primed     = true;
+}
+
+void SlicePlayer::advancePrime(int idx, int maxChunks) noexcept
+{
+    auto& st = stretch->st[(size_t) idx];
+    auto& pr = stretch->prime[(size_t) idx];
+    auto& roll = stretch->preRoll[(size_t) idx];
+    if (pr.ready || pr.src == nullptr) return;
+
+    // Render the pre-roll in fixed chunks; each chunk's input is its share of the surplus, error-diffused from the fixed partition.
+    for (int k = 0; k < maxChunks && pr.outDone < pr.len; ++k)
+    {
+        const int nOut = std::min(kPrimeChunk, pr.len - pr.outDone);
+        const int inTo = (int) std::lround((double) pr.surplus * (double) (pr.outDone + nOut) / (double) pr.len);
+        const int nIn  = std::max(0, std::min(inTo - pr.inDone, (int) stretch->in[0].size()));
+        for (int c = 0; c < 2; ++c) fetch(pr.src, pr.range, c, pr.from + pr.seekLen + pr.inDone, nIn, stretch->in[(size_t) c].data());
+        const float* inCh[2] = { stretch->in[0].data(), stretch->in[1].data() };
+        float* outCh[2]      = { roll[0].data() + pr.outDone, roll[1].data() + pr.outDone };
+        st.process(inCh, nIn, outCh, nOut);
+        pr.inDone  += nIn;
+        pr.outDone += nOut;
+    }
+    if (pr.outDone < pr.len) return;
+
+    // Done: the overlay is the pre-roll reversed and negated ("put the thing down, flip it and reverse it" in outputSeek),
+    // added to the first outputLatency samples the stretcher renders from here.
+    for (auto& ch : roll)
+    {
+        std::reverse(ch.begin(), ch.begin() + pr.len);
+        for (int i = 0; i < pr.len; ++i) ch[(size_t) i] = -ch[(size_t) i];
+    }
+    pr.ready = true;
 }
 
 void SlicePlayer::render(juce::AudioBuffer<float>& out, int n) noexcept
@@ -341,9 +493,22 @@ void SlicePlayer::render(juce::AudioBuffer<float>& out, int n) noexcept
         for (int done = 0, len = 0; done < n && v.active; done += len)
         {
             len = std::min(maxBlock, n - done);
-            // The stretcher is primed at the end of the first chunk, which must be where the hold ends: otherwise the dry
-            // head would last as long as the host block happens to be.
-            if (v.stretcher >= 0 && ! v.primed && v.holdSamples > v.age) len = std::min(len, v.holdSamples - v.age);
+            // A dry head: the prime runs a share of its chunks in each block of the hold, enough to finish by its end, and
+            // whatever is left is done when the hold ends (a chunk never runs past the end of the hold unprimed).
+            if (v.stretcher >= 0 && ! v.primed)
+            {
+                if (v.age >= v.holdSamples)
+                    advancePrime(v.stretcher, std::numeric_limits<int>::max());
+                else
+                {
+                    const auto& pr = stretch->prime[(size_t) v.stretcher];
+                    const int chunksLeft = (pr.len - pr.outDone + kPrimeChunk - 1) / kPrimeChunk;
+                    const int blocksLeft = std::max(1, (v.holdSamples - v.age + n - 1) / std::max(1, n));
+                    advancePrime(v.stretcher, (chunksLeft + blocksLeft - 1) / blocksLeft);
+                    len = std::min(len, v.holdSamples - v.age);
+                }
+                adoptPrime(v);
+            }
             if (v.stretcher >= 0) renderStretched(v, out, done, len);
             else                  renderNative(v, out, done, len);
         }
@@ -409,6 +574,13 @@ void SlicePlayer::renderStretched(Voice& v, juce::AudioBuffer<float>& out, int o
         float* outCh[2]      = { stretch->out[0].data(), stretch->out[1].data() };
         st.process(inCh, nIn, outCh, nStr);
         v.inPos += nIn;
+
+        // The prime's overlay over the first outputLatency samples (what outputSeek's addOutput would have put there).
+        const auto& pr   = stretch->prime[(size_t) v.stretcher];
+        const auto& roll = stretch->preRoll[(size_t) v.stretcher];
+        for (int i = 0; i < nStr && v.overlayPos < pr.len; ++i, ++v.overlayPos)
+            for (int c = 0; c < 2; ++c)
+                stretch->out[(size_t) c][(size_t) i] += roll[(size_t) c][(size_t) v.overlayPos];
     }
 
     // Phase 2: mix the dry head and the stretch, then the slice envelope and the cut fade.
@@ -451,12 +623,6 @@ void SlicePlayer::renderStretched(Voice& v, juce::AudioBuffer<float>& out, int o
     v.age = chunkStartAge;
     v.age += nn;
     if (v.age >= v.total) v.active = false;
-
-    // Phase 3: with a dry head, the stretcher is primed at the end of the first chunk, when the head is already
-    // sounding, so the seek's cost is hidden behind it. The stretch is heard from the end of the hold, or from the
-    // start of the next chunk if that is later.
-    if (v.active && ! v.primed)
-        primeStretch(v, std::max(v.holdSamples, v.age));
 }
 
 } // namespace mu_tilate

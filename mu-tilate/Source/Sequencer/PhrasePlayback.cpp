@@ -282,6 +282,29 @@ void PhrasePlayback::render(const PhraseLoop& loop, const PhraseSettings& s, con
         if (cutPending && segEndPos >= L - 1.0e-9) cutBeat -= L;
         done = segEnd;
     }
+
+    // Phase 2: the next hit after this call, if it is within the lead, has its stretcher primed a share at a time.
+    primeNext(loop, s, c, n);
+}
+
+void PhrasePlayback::primeNext(const PhraseLoop& loop, const PhraseSettings& s, const PhraseClock& c, int n) noexcept
+{
+    const auto& blocks = loop.timeline->blocks();
+    if (blocks.empty()) return;
+    const double L   = loop.timeline->lengthBeats();
+    const double bps = c.beatsPerSample;
+    double pos = std::fmod(c.startBeat + (double) n * bps, L);
+    if (pos < 0.0) pos += L;
+
+    // The first block at or after the next call's start, wrapping to the timeline's first block.
+    auto it = std::lower_bound(blocks.begin(), blocks.end(), pos - 1.0e-9, [](const TimelineBlock& b, double v) { return b.start < v; });
+    const double ahead = it != blocks.end() ? it->start - pos : blocks.front().start + L - pos;
+    const auto& b = it != blocks.end() ? *it : blocks.front();
+    if (ahead > kPrimeLeadBeats || b.slice < 0 || b.slice >= loop.slices->size()) return;
+
+    SliceRange range;
+    const auto p = paramsFor(loop, s, c, b, range);
+    player.primeAhead(loop.audio, range, p, std::max(0, (int) std::ceil(std::max(0.0, ahead) / bps - 1.0e-9)), std::max(1, n));
 }
 
 } // namespace mu_tilate

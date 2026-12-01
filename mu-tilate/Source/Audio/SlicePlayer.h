@@ -79,6 +79,13 @@ public:
     // p.gain over its whole length, so it ends at the slice's first sample. It is a voice of its own: it mixes over whatever
     // is sounding and a slice trigger or a cutSlices does not touch it. p.rate and p.own.pan / preTone shape it.
     void triggerPre(const juce::AudioBuffer<float>* src, SliceRange range, const SliceParams& p) noexcept;
+    // Audio thread: the next hit is `range` of `src` with `p`, `samplesAhead` from now, and this call is one of the calls of
+    // `blockLen` samples before it. A hit that will be stretched gets its stretcher primed early, a share per call, on a
+    // stretcher no sounding voice uses; trigger() takes the prime over when the hit is the same (same source, slice, ratio,
+    // pitch and hold), otherwise it primes as it would have. The early prime only moves when the work is done, not the result
+    // (above a 2x stretch Signalsmith randomises phases from each stretcher's own generator, so there it is only alike).
+    void primeAhead(const juce::AudioBuffer<float>* src, SliceRange range, const SliceParams& p, int samplesAhead, int blockLen) noexcept;
+
     // Audio thread: fades the slice that is sounding out through the cut fade (a gap in the timeline). A pre-fade runs on.
     void cutSlices() noexcept;
     // Audio thread: fades everything out, the pre-fade too (a stop, a locate).
@@ -97,7 +104,8 @@ public:
     bool sendOffsets(float (&out)[3], unsigned& absMask) const noexcept;
 
 private:
-    struct StretchState;   // the two Signalsmith Stretch instances and their scratch (SlicePlayer.cpp)
+    struct StretchState;   // the Signalsmith Stretch instances, their primes and their scratch (SlicePlayer.cpp)
+    static constexpr int kStretchers = 3;   // the sounding slice, one being cut off, and a spare primed ahead for the next hit
 
     struct Voice
     {
@@ -126,7 +134,7 @@ private:
         mu_core::TptSvf svf;           // the slice's filter; its coefficients are refreshed every few samples
 
         // Stretch (stretcher < 0 means a native or re-pitched voice).
-        int    stretcher  = -1;    // which of the two stretchers this voice owns
+        int    stretcher  = -1;    // which stretcher this voice owns
         double ratio      = 1.0;
         int    total      = 0;     // output length of the stretched slice
         int    holdSamples = 0;
@@ -135,6 +143,7 @@ private:
         int    startAge   = 0;     // output age at which the stretch becomes audible (the cross-fade starts)
         double inAcc      = 0.0;   // next source position to feed the stretcher, fractional (absolute source index)
         int    inPos      = 0;     // the same, as the count of source samples fed so far (absolute source index)
+        int    overlayPos = 0;     // how much of the prime's overlay has been added to the stretch output so far
     };
 
     // One output sample of the voice at its position (4-point Catmull-Rom, exact at integer positions), clamped to
@@ -151,10 +160,29 @@ private:
 
     void renderNative(Voice& v, juce::AudioBuffer<float>& out, int offset, int n) noexcept;
     void renderStretched(Voice& v, juce::AudioBuffer<float>& out, int offset, int n) noexcept;
-    // Seeks the voice's stretcher so its output at age `startAge` is the source at startAge / ratio.
-    void primeStretch(Voice& v, int startAge) noexcept;
+    // What a stretched hit needs from the slice player, worked out the same way at the trigger and ahead of it.
+    struct StretchHit { bool stretched = false; double ratio = 1.0, pitch = 1.0; int holdSamples = 0; };
+    StretchHit stretchHitFor(const juce::AudioBuffer<float>* src, SliceRange range, const SliceParams& p) const noexcept;
+
+    // A stretcher's prime, so its output at age `startAge` is the source at startAge / ratio: Signalsmith's outputSeek done
+    // through its public calls and split into fixed chunks of pre-roll, so the cost can be spread over several blocks
+    // (beginPrime seeks, advancePrime renders up to `maxChunks` chunks, adoptPrime hands a finished one to its voice).
+    // The chunks are fixed in output samples, never host blocks, so the result does not depend on how it is spread.
+    void beginPrime(int idx, const juce::AudioBuffer<float>* src, SliceRange range, double ratio, double pitch, int startAge) noexcept;
+    void advancePrime(int idx, int maxChunks) noexcept;
+    void adoptPrime(Voice& v) noexcept;
+    bool primeMatches(int idx, const juce::AudioBuffer<float>* src, SliceRange range, double ratio, double pitch, int startAge) const noexcept;
+    // Drops every prime made ahead (its source may be about to go: a stop, a locate, a loop swap).
+    void dropPendingPrimes() noexcept;
+
+    // The hit primeAhead was last told about: a prime is only started for a hit whose settings held still since the last call,
+    // so a modulated pitch, hold or tempo does not restart one every block (the trigger then primes as it always did).
+    struct AheadKey { const juce::AudioBuffer<float>* src = nullptr; int start = 0, end = 0, startAge = 0; double ratio = 0.0, pitch = 0.0; };
+    AheadKey lastAhead;
+    static constexpr int kPrimeChunk = 64;   // pre-roll output samples per prime chunk
     // Copies source samples [from, from + count) of channel `ch` (mono sources repeat channel 0) into dest, zero outside the slice.
-    static void fetch(const Voice& v, int ch, int from, int count, float* dest) noexcept;
+    static void fetch(const Voice& v, int ch, int from, int count, float* dest) noexcept { fetch(v.src, v.range, ch, from, count, dest); }
+    static void fetch(const juce::AudioBuffer<float>* src, SliceRange range, int ch, int from, int count, float* dest) noexcept;
 
     static constexpr int kVoices = 4;   // one playing plus the ones still fading out
     std::array<Voice, kVoices> voices {};
