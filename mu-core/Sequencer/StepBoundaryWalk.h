@@ -30,7 +30,7 @@ public:
     template <typename Pass>
     double walk(double startBeat, double beatsPerSample, int numSamples, double stepBeats, Pass&& pass)
     {
-        const double from = (startBeat < lastWalked && startBeat >= lastWalked - stepBeats) ? lastWalked : startBeat;
+        const double from = (startBeat < lastWalked && startBeat > lastWalked - stepBeats) ? lastWalked : startBeat;
         pass(from, 0);
         double walked = from, endBeat = startBeat;
         if (beatsPerSample > 0.0 && numSamples > 1 && stepBeats > 0.0)
@@ -39,7 +39,10 @@ public:
             double boundary = (std::floor(from / stepBeats + 1e-9) + 1.0) * stepBeats;
             for (int guard = 0; boundary < endBeat - 1e-9 && guard < 1024; ++guard, boundary += stepBeats)
             {
-                const int offset = juce::jmax(1, (int) std::ceil((boundary - startBeat) / beatsPerSample - 1e-9));
+                // The first sample the step clock reads as in the new step: its tolerance is 1e-9 of a step
+                // (RhythmSequencer::beatToStep), so a host beat with a little rounding still lands on the boundary sample.
+                const double due = boundary - 1e-9 * stepBeats;
+                const int offset = juce::jmax(1, (int) std::ceil((due - startBeat) / beatsPerSample));
                 if (offset >= numSamples) break;
                 pass(boundary, offset);
                 walked = boundary;
