@@ -53,6 +53,10 @@
     <priority>0.5</priority>
   </url>
   <url>
+    <loc>https://transwarp.me/mu-host-releases</loc>
+    <priority>0.5</priority>
+  </url>
+  <url>
     <loc>https://transwarp.me/mu-clid-releases</loc>
     <priority>0.5</priority>
   </url>
