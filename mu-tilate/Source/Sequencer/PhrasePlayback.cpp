@@ -202,7 +202,9 @@ void PhrasePlayback::render(const PhraseLoop& loop, const PhraseSettings& s, con
         const auto& blocks = loop.timeline->blocks();
         const auto startsAt = [&blocks](double beat) { return (int) (std::lower_bound(blocks.begin(), blocks.end(), beat, [](const TimelineBlock& b, double v) { return b.start < v; }) - blocks.begin()); };
         // A segment that begins at a start, a jump or a wrap (its first frame a fraction of a sample past the beat) still fires a block on that beat.
-        const double startTol = (fresh || done > 0) ? bps : 1.0e-9;
+        // A call that carries on from the last one looks back just under one sample: a block whose beat fell inside the last call's final
+        // sample lands on this call's first (the last call only fires what lies a whole sample or more before its end), so it is not skipped.
+        const double startTol = (fresh || done > 0) ? bps : bps * (1.0 - 1.0e-6);
         int bi = startsAt(pos - startTol);   // the blocks are sorted by start
 
         // The blocks whose pre-fade can start inside this segment: the longest pre-fade is a second, so only blocks starting
