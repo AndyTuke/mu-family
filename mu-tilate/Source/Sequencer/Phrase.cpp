@@ -72,6 +72,8 @@ void Phrase::installLoop(std::shared_ptr<const juce::AudioBuffer<float>> audio, 
     attachResampled(*d);
     d->audioId = nextPhraseId();
     setData(std::move(d));
+    // A prepare at a new rate that ran while this copy was built left it resampled for the old rate: bring it in line.
+    refreshResampled(hostRate.load(std::memory_order_acquire));
 }
 
 Phrase::~Phrase() { ++previewGen; if (previewWorker.joinable()) previewWorker.join(); }
@@ -294,12 +296,10 @@ void Phrase::applyExtras(const juce::ValueTree& node)
     }
 }
 
-void Phrase::prepare(double sampleRate, int blockSize)
+// Brings the loop's host-rate copy in line with `sampleRate`. prepare may run on a host thread while a loop load completes
+// on the message thread, so the copy replaces the data only if it is still the data it was made from, and retries if not.
+void Phrase::refreshResampled(double sampleRate)
 {
-    // A host rate that differs from the one the loop was resampled for needs a new copy (Stretch plays only a loop at the host rate).
-    // prepare may run on a host thread while a loop load completes on the message thread: the copy replaces the data only if
-    // it is still the data it was made from (else the new loop, built for this rate, would be overwritten), and retries if not.
-    hostRate.store(sampleRate, std::memory_order_release);
     for (int attempt = 0; attempt < 4; ++attempt)
     {
         const auto cur = getData();
@@ -318,6 +318,13 @@ void Phrase::prepare(double sampleRate, int blockSize)
         }
         if (replaced) break;   // the copy keeps the timeline, so the loop length is unchanged; `next` (the old data) is freed here, outside the lock
     }
+}
+
+void Phrase::prepare(double sampleRate, int blockSize)
+{
+    // A host rate that differs from the one the loop was resampled for needs a new copy (Stretch plays only a loop at the host rate).
+    hostRate.store(sampleRate, std::memory_order_release);
+    refreshResampled(sampleRate);
 
     // The stretch window is a per-layer choice made here (Short for drums, Default for tonal loops).
     playback->prepare(sampleRate, juce::jmax(16, blockSize), pp[ppi::window].load(1.0f) < 0.5f);

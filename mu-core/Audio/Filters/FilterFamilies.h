@@ -169,6 +169,7 @@ public:
         smoothedDelay.setCurrentAndTargetValue(static_cast<float>(sampleRate / 1000.0));
         delayRamp.assign(static_cast<size_t>(juce::jmax(1, blockSize)), smoothedDelay.getCurrentValue());
         resRamp  .assign(static_cast<size_t>(juce::jmax(1, blockSize)), 0.0f);
+        normRamp .assign(static_cast<size_t>(juce::jmax(1, blockSize)), 1.0f);
     }
     void reset() override
     {
@@ -199,6 +200,8 @@ public:
             {
                 delayRamp[static_cast<size_t>(i)] = smoothedDelay.getNextValue();
                 resRamp  [static_cast<size_t>(i)] = smoothedRes  .getNextValue();
+                const float r = resRamp[static_cast<size_t>(i)];
+                normRamp [static_cast<size_t>(i)] = std::sqrt(1.0f - r * r);   // input scale, once per sample for every channel
             }
 
             for (int ch = 0; ch < nCh; ++ch)
@@ -217,7 +220,7 @@ public:
                     const float frac  = readF - std::floor(readF);
                     const float delayed = b[r0] + frac * (b[r1] - b[r0]);
                     // Input scaled by sqrt(1 - g^2) as CombInsert does, so the resonant peak stays bounded near full resonance.
-                    const float out   = data[i] * std::sqrt(1.0f - g * g) + g * delayed;
+                    const float out   = data[i] * normRamp[static_cast<size_t>(i)] + g * delayed;
                     b[w] = out;
                     data[i] = out;
                     w = (w + 1) % bufSize;
@@ -232,6 +235,7 @@ private:
     int                wPos[2] = { 0, 0 };
     std::vector<float> delayRamp;   // per-sample smoothed delay length, shared across channels
     std::vector<float> resRamp;     // per-sample smoothed resonance (feedback gain), shared across channels
+    std::vector<float> normRamp;    // per-sample input scale sqrt(1 - g^2) that bounds the resonant peak
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> smoothedRes;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> smoothedDelay;
 };

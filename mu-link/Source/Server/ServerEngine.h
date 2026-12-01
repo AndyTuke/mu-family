@@ -443,6 +443,7 @@ public:
                     clientPeakLevelR[slot].store(0.0f, std::memory_order_relaxed);
                     lastHeartbeat[slot] = 0;
                     staleFrames[slot]   = 0;
+                    clientEqWasOn[slot] = false;   // the next tenant's first armed block resets the EQ state
                     // Drop what the previous tenant left unread: a client claims a slot only once its ring
                     // is empty, so the next tenant never plays the last one's audio. We are the consumer,
                     // so moving readPos is ours to do. The cursor is taken BEFORE re-checking the slot is
@@ -574,7 +575,7 @@ public:
         for (int w = 0; w < kMasterInserts; ++w)
         {
             const int algo = masterInsAlgo[w].load(std::memory_order_relaxed);
-            if (algo <= 0) continue;
+            if (algo <= 0 || maxBlockFrames <= 0) continue;   // not prepared yet: nothing to chunk by
             masterVp.insertAlgo = algo;
             for (int s = 0; s < VoiceParams::kInsertSlotCount; ++s)
                 masterVp.insertParam[s] = masterInsParam[w][s].load(std::memory_order_relaxed);
