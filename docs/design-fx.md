@@ -336,11 +336,11 @@ Status-bar names are the knob labels (the shell already reports label and value 
 
 DSP: `pan = clamp(centre + depth * w, -1, 1)` with `w` in -1..1 and `centre = Centre/100`. Angle `a = (pan + 1) * pi/4`; `gL = sqrt(2) * cos(a)`, `gR = sqrt(2) * sin(a)`. At pan 0 both gains are exactly 1 (so Depth 0 with Centre 0 leaves the signal bit-exact untouched; a test requires it); full left gives `gL = sqrt(2)`, `gR = 0`. The gains apply to the left and right channels of the stereo input (a balance, not a mono-to-stereo spread); a mono layer (`nCh = 1`) passes through unchanged. One LFO phase for both channels (no Phase knob); the rounded-square smoother is per insert. The LFO phase, sync maths (`insertSyncStepFromNorm`, `insertSixteenthSeconds`, `tempoBpm`) and square rounding follow `TremoloInsert` (a shared `LfoWave.h` helper is welcome the next time either is touched, not required now). Gains are computed per sample from the wave, so the sweep is continuous; the 2 ms square rounding is the only smoothing needed.
 
-**23 Gate** (downward gate, internal stereo-linked detector, no look-ahead; zero latency)
+**23 Gate** (downward gate, internal stereo-linked detector, fixed 2 ms look-ahead, not compensated; see Latency)
 | Slot | Label | Range | Skew | Unit | Role | Default |
 |---|---|---|---|---|---|---|
 | 0 | Threshold | -80..0 | Linear | dB | level above which the gate opens | -40 |
-| 1 | Range | -80..0 | Linear | dB | how far the closed gate cuts; 0 = no cut (bit-exact untouched), -80 = fully shut (gain exactly 0) | -60 |
+| 1 | Range | -80..0 | Linear | dB | how far the closed gate cuts; 0 = no cut (untouched apart from the 2 ms delay), -80 = fully shut (gain exactly 0) | -60 |
 | 2 | Attack | 0.1..50 | Log | ms | gain rise time on opening | 1 |
 | 3 | Release | 5..2000 | Log, dynamic unit | ms | gain fall time after hold | 150 |
 
@@ -366,7 +366,7 @@ Slope 1 at `v = 0` on both sides (small signals pass at unity) while the second 
 
 **Aliasing (2x oversampled).** Same ruling as TapeSat (amended 2026-11-16): `juce::dsp::Oversampling<float>`, 1 stage, `filterHalfBandPolyphaseIIR`, owned by the insert and created in `prepare` with the block size it is given (never the FIR `OversampledProcessor`, whose latency the insert chain cannot compensate); `reset()` resets it; long blocks run in chunks; channels beyond two pass through; nothing allocated on the audio thread. Target: 9 kHz sine at Drive 100, 44.1 kHz, strongest folded component at least 6 dB below plain `tanh` at the same gain. The rational curve is less smooth than tanh, so if 2x alone misses the target, add first-order ADAA with the antiderivative above (guards as `Adaa1Tanh.h`) before considering 4x; record the margin in `tests.md`.
 
-**Latency.** Waveshaper adds the halfband group delay (about 4 samples), not reported and not compensated, exactly as TapeSat. Auto Pan and Gate add none and keep the zero-latency assertion; Gate has no look-ahead for that reason.
+**Latency.** Waveshaper adds the halfband group delay (about 4 samples), not reported and not compensated, exactly as TapeSat. Auto Pan adds none and keeps the zero-latency assertion. The Gate is the one insert allowed a fixed look-ahead (Andy, 2026-12-01): its output is delayed 2 ms so the detector opens the gain before a drum transient arrives and the attack is not clipped. The delay is not reported and not compensated (buses and layers are not delay-compensated), so a gated layer or bus plays 2 ms behind the others and shifts by 2 ms when the Gate is switched in or out. That is inaudible as lateness; it matters only when the same signal also reaches the output on another path (comb filtering). No other insert may add look-ahead.
 
 ### 5. Real-time rules for all three
 - No allocation outside `prepare`; no locks; no virtual calls beyond the base-class `process`. State for two channels, fixed-size arrays, as the other inserts.
@@ -381,7 +381,7 @@ Slope 1 at `v = 0` on both sides (small signals pass at unity) while the second 
 - **Gate:** a tone 20 dB above Threshold passes within 0.1 dB once the attack has settled; a tone 20 dB below is cut by Range (+-0.5 dB); Range 0 untouched; Range -80 gives exact zeros after release; a signal between Threshold and Threshold - 4 dB does not chatter (state changes bounded); Hold keeps the gate open 20 ms after the level drops; attack and release times within 20 % of the knob on a step; a hard-panned input gets the same gain on both channels (stereo-linked).
 - **Waveshaper:** H2 above the Overdrive reference at the same Drive with Bias 0 (1 kHz sine, Drive 60) and H2 grows with Bias; odd harmonics still present; the curve alone has slope 1 at 0, is continuous across 0 and reaches the stated limits; Sag 100 pulls a loud burst's gain down and it recovers, Sag 0 is level-independent; DC after silence below 1e-4; alias margin as above; latency bound as above; level matching within 4.5 dB across Drive 0 to 100 for a 0.25-peak 1 kHz sine (family standard, as TapeSat); reset equals fresh.
 
-**Do not:** add a Pan mode or a fifth slot to Tremolo; put the new files in `Insert/`; give any of the three a Mix knob (Depth, Range and Drive are their own dry/wet); reuse Overdrive's tanh or its Tone knob in the Waveshaper; add look-ahead to the Gate (latency); rename `"AutoPan"`, `"Gate"` or `"Waveshaper"` once released (they are preset keys); add a mod-target row by hand; change a range or skew after release.
+**Do not:** add a Pan mode or a fifth slot to Tremolo; put the new files in `Insert/`; give any of the three a Mix knob (Depth, Range and Drive are their own dry/wet); reuse Overdrive's tanh or its Tone knob in the Waveshaper; add look-ahead to any insert but the Gate, or lengthen the Gate's beyond 2 ms; rename `"AutoPan"`, `"Gate"` or `"Waveshaper"` once released (they are preset keys); add a mod-target row by hand; change a range or skew after release.
 
 **Andy decides:** the preset key "Waveshaper" for the valve stage (the menu text could say "Valve" with no other change, but the key must be chosen before release); Sag as the fourth knob (ruled) versus Tone.
 
