@@ -241,12 +241,24 @@ void VoiceEngine::process(juce::AudioBuffer<float>& output, int numSamples)
 
     smoothedPitchMod.setTargetValue(activeParams.pitchMod);
 
-    for (int s = 0; s < ns; ++s)
+    // The pitch ratio per sample. While neither the pitch envelope nor the pitch modulation moves, it is one value for the
+    // whole block: computed once (the same expression, so the same bits) instead of a pow per sample.
+    if (! pitchEnv.isActive() && ! smoothedPitchMod.isSmoothing())
     {
-        const float envVal   = pitchEnv.getNextSample();
-        const float modVal   = smoothedPitchMod.getNextValue();
-        const float semitone = baseSemitones + modVal + envVal * pitchDepth;
-        pitchRatioBuffer[static_cast<size_t>(s)] = playbackRatio * std::pow(2.0, semitone / 12.0);
+        const float semitone = baseSemitones + smoothedPitchMod.getNextValue() + pitchEnv.getNextSample() * pitchDepth;
+        const double ratio   = playbackRatio * std::pow(2.0, semitone / 12.0);
+        for (int s = 0; s < ns; ++s)
+            pitchRatioBuffer[static_cast<size_t>(s)] = ratio;
+    }
+    else
+    {
+        for (int s = 0; s < ns; ++s)
+        {
+            const float envVal   = pitchEnv.getNextSample();
+            const float modVal   = smoothedPitchMod.getNextValue();
+            const float semitone = baseSemitones + modVal + envVal * pitchDepth;
+            pitchRatioBuffer[static_cast<size_t>(s)] = playbackRatio * std::pow(2.0, semitone / 12.0);
+        }
     }
 
     const int nCh = juce::jmin(output.getNumChannels(), tempBuffer.getNumChannels());

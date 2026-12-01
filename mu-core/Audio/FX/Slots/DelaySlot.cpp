@@ -16,10 +16,12 @@ static float hermiteDelay(const std::vector<float>& buf, int writePos, float del
     const int   di      = static_cast<int>(d);
     const float frac    = d - static_cast<float>(di);
 
-    const int r0  = (writePos - di     + bufSize) % bufSize;  // x[0]
-    const int rm1 = (writePos - di + 1 + bufSize) % bufSize;  // x[-1] (one newer)
-    const int r1  = (writePos - di - 1 + bufSize) % bufSize;  // x[1]  (one older)
-    const int r2  = (writePos - di - 2 + bufSize) % bufSize;  // x[2]  (two older)
+    // The four taps around the read point, wrapped by compare rather than four integer divisions per read.
+    auto wrap = [bufSize](int i) noexcept { return i < 0 ? i + bufSize : (i >= bufSize ? i - bufSize : i); };
+    const int r0  = wrap(writePos - di);       // x[0]
+    const int rm1 = wrap(writePos - di + 1);   // x[-1] (one newer)
+    const int r1  = wrap(writePos - di - 1);   // x[1]  (one older)
+    const int r2  = wrap(writePos - di - 2);   // x[2]  (two older)
 
     const float xm1 = buf[rm1];
     const float x0  = buf[r0];
@@ -104,8 +106,8 @@ void DelaySlot::processReturn(juce::AudioBuffer<float>& buffer)
         bufL[writePosL] = inL + feedL;
         bufR[writePosR] = inR + feedR;
 
-        writePosL = (writePosL + 1) % maxDelaySamples;
-        writePosR = (writePosR + 1) % maxDelaySamples;
+        if (++writePosL >= maxDelaySamples) writePosL = 0;
+        if (++writePosR >= maxDelaySamples) writePosR = 0;
 
         if (outL != nullptr) outL[i] = delayedL;
         if (outR != nullptr) outR[i] = delayedR;
