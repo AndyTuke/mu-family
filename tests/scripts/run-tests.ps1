@@ -69,7 +69,7 @@ foreach ($s in $Suites) {
         $listLog = Join-Path $logDir "$s.list.log"
         $lp = Start-Suite "$s-list" $exe.FullName @('--list') $listLog
         $lp.WaitForExit()
-        $cats = Get-Content $listLog | Where-Object { $_ -match '^[A-Za-z0-9_-]+$' -and $_ -notmatch '-golden$' }   # category names only (the app also prints its slowest-tests footer)
+        $cats = Get-Content $listLog | Where-Object { $_ -match '^[A-Za-z0-9_-]+$' -and $_ -notmatch '-golden$' -and $_ -notmatch '-perf$' }   # category names only (the app also prints its slowest-tests footer)
         foreach ($c in $cats) { Add-Run $s $c $exe.FullName @($c) "$s.$c" }
     } else {
         Add-Run $s '' $exe.FullName @() $s

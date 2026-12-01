@@ -10,6 +10,8 @@
 #include <juce_core/juce_core.h>
 
 #include <cmath>
+#include <memory>
+#include <vector>
 
 using namespace mu_tilate;
 
@@ -176,3 +178,88 @@ struct StretchSliceTests : public juce::UnitTest
 };
 
 static StretchSliceTests stretchSliceTests;
+
+// Perf probe, not a check: times the trigger of a stretched slice with Strength 0 (the trigger primes the stretcher with
+// one outputSeek inside the callback) against the 64-sample callback deadline, at 48 kHz and 192 kHz. mu-Tronic can
+// trigger up to 16 Phrase layers on one step, so it also times 16 triggers back to back, one player each. It only logs:
+// timings depend on the machine and its load, so nothing here can fail. Run it by name: mu-tilate-tests mu-tilate-perf.
+struct StretchPrimePerfProbe : public juce::UnitTest
+{
+    StretchPrimePerfProbe() : juce::UnitTest("Stretched slice prime (perf probe)", "mu-tilate-perf") {}
+
+    static double nowMs() { return juce::Time::getMillisecondCounterHiRes(); }
+
+    void runTest() override
+    {
+        beginTest("perf probe: stretched-slice trigger and render cost against the 64-sample deadline (logs only)");
+        constexpr int kLayers = 16, kBlock = 64, kRounds = 4;
+
+        // Each rate, both analysis windows, and three ratios: 0.25 has the longest seek (input latency plus output
+        // latency times the playback rate 4), 1.5 is a typical stretch, 4 the shortest seek.
+        for (double sr : { 48000.0, 192000.0 })
+            for (bool shortWindow : { false, true })
+            {
+                // A two-second stereo noise loop with a fixed seed, so the seek has real content to analyse.
+                juce::AudioBuffer<float> src(2, (int) (2.0 * sr));
+                juce::Random rng(1234);
+                for (int c = 0; c < 2; ++c)
+                    for (int i = 0; i < src.getNumSamples(); ++i) src.setSample(c, i, rng.nextFloat() - 0.5f);
+
+                std::vector<std::unique_ptr<SlicePlayer>> players;
+                for (int l = 0; l < kLayers; ++l)
+                {
+                    players.push_back(std::make_unique<SlicePlayer>());
+                    players.back()->prepare(sr, kBlock, shortWindow);
+                }
+                const double deadlineMs = 1000.0 * kBlock / sr;
+                juce::AudioBuffer<float> out(2, kBlock);
+
+                for (float ratio : { 0.25f, 1.5f, 4.0f })
+                {
+                    SliceParams p = stretched(ratio);
+                    p.strength = 0.0f;   // no dry head: the trigger primes at once
+                    const SliceRange range { (int) (0.25 * sr), (int) (1.25 * sr) };
+
+                    // Rounds of 16 back-to-back triggers (one per layer, as on one mu-Tronic step); the first round warms caches.
+                    double single = 1.0e9, singleMax = 0.0, burstMin = 1.0e9, burstMax = 0.0;
+                    for (int r = 0; r < kRounds; ++r)
+                    {
+                        const double b0 = nowMs();
+                        for (auto& pl : players)
+                        {
+                            const double t0 = nowMs();
+                            pl->trigger(&src, range, p);
+                            const double dt = nowMs() - t0;
+                            if (r > 0) { single = std::min(single, dt); singleMax = std::max(singleMax, dt); }
+                        }
+                        const double burst = nowMs() - b0;
+                        if (r > 0) { burstMin = std::min(burstMin, burst); burstMax = std::max(burstMax, burst); }
+                        for (auto& pl : players) pl->reset();
+                    }
+
+                    // A stretched voice rendering steadily: the mean and worst 64-sample block of one layer over 0.5 s.
+                    auto& pl = *players[0];
+                    pl.trigger(&src, range, p);
+                    double sum = 0.0, worst = 0.0; int blocks = 0;
+                    for (int pos = 0; pos < (int) (0.5 * sr); pos += kBlock)
+                    {
+                        const double t0 = nowMs();
+                        pl.render(out, kBlock);
+                        const double dt = nowMs() - t0;
+                        sum += dt; worst = std::max(worst, dt); ++blocks;
+                    }
+                    pl.reset();
+
+                    logMessage(juce::String::formatted("PERF sr=%.0f ratio=%.2f deadline64=%.3fms", sr, (double) ratio, deadlineMs)
+                               + " window=" + (shortWindow ? "short" : "default")
+                               + juce::String::formatted(" | trigger min %.3f max %.3f ms | 16 triggers min %.3f max %.3f ms (%.1fx deadline)",
+                                                         single, singleMax, burstMin, burstMax, burstMin / deadlineMs)
+                               + juce::String::formatted(" | render64 mean %.4f max %.3f ms, 16 layers mean %.3f ms",
+                                                         sum / blocks, worst, 16.0 * sum / blocks));
+                }
+            }
+        expect(true);   // a probe: it records numbers and never fails on load
+    }
+};
+
+static StretchPrimePerfProbe stretchPrimePerfProbe;

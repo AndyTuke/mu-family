@@ -12,7 +12,7 @@
 // Which tests a product's test app runs, from its command line:
 //   (none)        every test except the golden renders (categories ending "-golden"): the quick check after a change
 //   --goldens     only the golden renders (they render audio offline twice each and are slow: end of day, before a release)
-//   --all         everything
+//   --all         everything (including the perf probes, categories ending "-perf", which otherwise run only by name)
 //   --list        print the categories, one per line, and run nothing (run-tests.ps1 uses it to split a slow suite across processes)
 //   <category>    that one category, as before
 // The golden renders are the bulk of a Debug sweep (mu-Tant: ~60 of its 320 results, most of its 20 minutes).
@@ -82,7 +82,7 @@ namespace mu_test
 
         juce::Array<juce::UnitTest*> picked;
         for (auto* t : juce::UnitTest::getAllTests())
-            if (t->getCategory().endsWith("-golden") == onlyGoldens)
+            if (t->getCategory().endsWith("-golden") == onlyGoldens && ! t->getCategory().endsWith("-perf"))   // perf probes run only by name
                 picked.add(t);
         runner.runTests(picked);
     }
