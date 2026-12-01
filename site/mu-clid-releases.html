@@ -142,6 +142,8 @@ footer { border-top: 1px solid var(--border); padding: 44px 0 36px; margin-top: 
           <ul>
             <li>In MIDI Note mode, the sequencer now stops when every key is released, even if the host sent the same note twice. <span class="ref">(1854)</span></li>
             <li>Hits now land on their exact sample instead of the start of the audio buffer, so timing stays tight at large buffer sizes and fast tempos, and steps that fall in the same buffer no longer merge into one hit. <span class="ref">(1836)</span></li>
+            <li>Switching an insert, a filter type or a send effect to a different kind now starts it fresh, instead of briefly playing leftover sound from the last time it was used. <span class="ref">(1844)</span></li>
+            <li>Muting, unmuting or soloing an effect return in the mixer now fades smoothly instead of clicking. <span class="ref">(1845)</span></li>
           </ul>
         </div>
       </section>
@@ -556,7 +558,7 @@ footer { border-top: 1px solid var(--border); padding: 44px 0 36px; margin-top: 
     <div class="container">
       <div class="footer-bottom">
         <span class="copy">© 2026 Transwarp Development Project · transwarp.me · Bath, UK</span>
-        <div class="footer-social"><a href="download.html">Download</a><a href="mu-tant-releases.html"><span class="mu-d">μ</span>-tant notes</a><a href="mu-toni-releases.html"><span class="mu-d">μ</span>-toni notes</a><a href="mu-on-releases.html"><span class="mu-d">μ</span>-on notes</a><a href="mu-tilate-releases.html"><span class="mu-d">μ</span>-tilate notes</a><a href="mu-clid-midi-releases.html"><span class="mu-d">μ</span>-clid MIDI notes</a><a href="mu-toni-midi-releases.html"><span class="mu-d">μ</span>-toni MIDI notes</a><a href="mu-link-releases.html"><span class="mu-d">μ</span>-link notes</a><a href="mu-tronic-releases.html"><span class="mu-d">μ</span>-tronic notes</a><a href="contact.html">Contact</a><a href="https://github.com/AndyTuke/mu-family">GitHub</a></div>
+        <div class="footer-social"><a href="download.html">Download</a><a href="mu-tant-releases.html"><span class="mu-d">μ</span>-tant notes</a><a href="mu-toni-releases.html"><span class="mu-d">μ</span>-toni notes</a><a href="mu-on-releases.html"><span class="mu-d">μ</span>-on notes</a><a href="mu-tilate-releases.html"><span class="mu-d">μ</span>-tilate notes</a><a href="mu-clid-midi-releases.html"><span class="mu-d">μ</span>-clid MIDI notes</a><a href="mu-toni-midi-releases.html"><span class="mu-d">μ</span>-toni MIDI notes</a><a href="mu-link-releases.html"><span class="mu-d">μ</span>-link notes</a><a href="mu-host-releases.html"><span class="mu-d">μ</span>-host notes</a><a href="mu-tronic-releases.html"><span class="mu-d">μ</span>-tronic notes</a><a href="contact.html">Contact</a><a href="https://github.com/AndyTuke/mu-family">GitHub</a></div>
       </div>
     </div>
   </footer>
