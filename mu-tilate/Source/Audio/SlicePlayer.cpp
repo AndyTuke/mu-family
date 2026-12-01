@@ -372,6 +372,7 @@ void SlicePlayer::primeAhead(const juce::AudioBuffer<float>* src, SliceRange ran
         if (idx < 0) return;
         beginPrime(idx, src, range, hit.ratio, hit.pitch, hit.holdSamples);
         stretch->prime[(size_t) idx].pending = true;
+        return;   // the reset and seek are this call's work; the chunks start next call
     }
 
     // An even share of what is left per call until the hit, so the work never bunches into one block.

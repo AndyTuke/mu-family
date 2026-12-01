@@ -302,7 +302,8 @@ void PhrasePlayback::primeNext(const PhraseLoop& loop, const PhraseSettings& s, 
     auto it = std::lower_bound(blocks.begin(), blocks.end(), pos - 1.0e-9, [](const TimelineBlock& b, double v) { return b.start < v; });
     const double ahead = it != blocks.end() ? it->start - pos : blocks.front().start + L - pos;
     const auto& b = it != blocks.end() ? *it : blocks.front();
-    if (ahead > kPrimeLeadBeats || b.slice < 0 || b.slice >= loop.slices->size()) return;
+    const double lead = kPrimeLeadBeats * (1.0 - (double) (primeStagger % 8) / 16.0);
+    if (ahead > lead || b.slice < 0 || b.slice >= loop.slices->size()) return;
 
     SliceRange range;
     const auto p = paramsFor(loop, s, c, b, range);

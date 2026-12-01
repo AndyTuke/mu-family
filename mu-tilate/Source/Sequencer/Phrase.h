@@ -118,7 +118,7 @@ struct Phrase : Layer
 
     bool stripMods(float (&out)[4]) const noexcept override { return stripMod.read(out); }
     bool isValidDest(const std::string& id) const override { return isValidModDest(id); }
-    void onMoved(int newIndex) override { insert->setSlotIndex(newIndex); }
+    void onMoved(int newIndex) override { insert->setSlotIndex(newIndex); playback->setPrimeStagger(newIndex); }
     const std::atomic<float>* insertGainReduction() const override { return &insert->grReduction; }
 
     // ── The render contract ──────────────────────────────────────────────────

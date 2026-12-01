@@ -74,6 +74,10 @@ public:
                 juce::AudioBuffer<float>& out, int n) noexcept;
 
     bool isActive() const noexcept { return player.isActive(); }
+
+    // The layer's slot, which staggers where in the lead its stretch prime starts (eight offsets over the first half), so
+    // layers hit on the same step do not all reset and seek their stretchers in one block. Timing only: the sound is the same.
+    void setPrimeStagger(int slot) noexcept { primeStagger = slot < 0 ? 0 : slot; }
     // How far the newest sounding hit moves the layer's four insert knobs (fractions of their travel). False, with zeros, when none sounds.
     bool insertOffsets(float (&out)[4], unsigned& absMask) const noexcept { return player.insertOffsets(out, absMask); }
     // How far the newest sounding hit moves the layer's Effect, Delay and Reverb sends. False, with zeros, when none sounds.
@@ -88,6 +92,7 @@ private:
     // Hands the next hit within kPrimeLeadBeats of the end of this call to the player, which primes its stretcher ahead.
     void primeNext(const PhraseLoop& loop, const PhraseSettings& s, const PhraseClock& c, int n) noexcept;
     static constexpr double kPrimeLeadBeats = 0.25;   // one sixteenth: the lead the stretch prime is spread over
+    int primeStagger = 0;   // the slot: layers hit on the same step start their primes at different points of the lead
 
     // A block's pre-fade: its source range, its length in output samples and its parameters. False when the slice has none.
     struct Pre { SliceRange range; int duration = 0; SliceParams params; };

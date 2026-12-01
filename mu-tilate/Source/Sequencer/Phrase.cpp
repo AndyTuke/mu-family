@@ -342,6 +342,7 @@ void Phrase::prepare(double sampleRate, int blockSize)
 void Phrase::bindParams(juce::AudioProcessorValueTreeState& apvts, int slot)
 {
     const auto prefix = layerParamPrefix(slot);
+    playback->setPrimeStagger(slot);
     for (int k = 0; k < kNumPhraseParams; ++k)
         pp[(size_t) k] = mu_core::ParamBinding(apvts.getRawParameterValue(prefix + ppi::suffix[k]), this);
 
