@@ -20,7 +20,9 @@ class TapeSpringInsert : public InsertAlgorithmBase
 public:
     static constexpr mu_audio::FxUse kUse = mu_audio::FxUse::Insert;
 
-    void prepare(double sampleRate, int) override { engine.prepare(sampleRate); started = false; }
+    void prepare(double sampleRate, int) override { engine.prepare(sampleRate, lent); started = false; }
+    size_t sharedMemoryNeeded(double sampleRate) const override { return mu_core::TapeSpringEcho::floatsNeeded(sampleRate); }
+    void useSharedMemory(juce::Span<float> memory) override { lent = memory; }
     void reset() override { engine.reset(); started = false; }
 
     void process(juce::AudioBuffer<float>& buf, int ns, int nCh, const VoiceParams& p, float& /*grOut*/) override
@@ -53,6 +55,7 @@ public:
     }
 
 private:
+    juce::Span<float>       lent;   // the InsertProcessor's shared delay memory, when it lends some
     mu_core::TapeSpringEcho engine;
     bool started = false;
 };

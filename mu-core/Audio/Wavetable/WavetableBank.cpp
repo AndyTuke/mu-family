@@ -373,6 +373,7 @@ void WavetableBank::loadFactoryBank()
 // ── Runtime sampling ──────────────────────────────────────────────────────────
 int WavetableBank::mipForInc(const Wavetable& wt, double inc) const noexcept
 {
+    inc = std::abs(inc);   // a negative step (through-zero FM) plays backwards at the same pitch, so it needs the same mip
     if (inc <= 0.0) return 0;
     const int allowed = (int) std::floor(0.5 / inc);   // harmonics below Nyquist
     for (int L = 0; L < wt.numMips(); ++L)

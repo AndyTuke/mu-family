@@ -69,6 +69,10 @@ private:
     // `dispatch[]` below stay valid for the InsertProcessor's lifetime.
     std::vector<std::unique_ptr<InsertAlgorithmBase>> owned;
 
+    // The long delay memory the heavy algorithms share (sized and lent in prepare). Invariant: two algorithms of one
+    // processor never run in the same block and an idle one never touches its memory (docs/design-fx.md "Insert memory").
+    std::vector<float> sharedMemory;
+
     // Dispatch: insertAlgo value (0..10) → pointer into `owned`. Indices 7 and
     // 8 alias the same CompressorLimiterInsert instance.
     std::array<InsertAlgorithmBase*, kNumInsertAlgos> dispatch { };

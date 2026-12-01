@@ -18,6 +18,17 @@ inline bool trySpinLock(Flag& flag) noexcept
     return flag.compare_exchange_strong(expected, true, std::memory_order_acquire);
 }
 
+// Audio thread: retry up to `maxSpins` times without yielding. Only for a lock whose holders just copy or swap a
+// pointer (nanoseconds), so a block is not lost to a UI read landing on the same instant; bounded, so a holder that
+// was descheduled mid-hold still costs at most the spins.
+template <typename Flag>
+inline bool trySpinLockBounded(Flag& flag, int maxSpins) noexcept
+{
+    for (int i = 0; i < maxSpins; ++i)
+        if (trySpinLock(flag)) return true;
+    return false;
+}
+
 // Spin until the lock is taken. Message thread only.
 template <typename Flag>
 inline void spinLock(Flag& flag) noexcept

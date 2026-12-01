@@ -437,8 +437,9 @@ void Phrase::render(const mu_core::RenderContext& ctx, juce::AudioBuffer<float>&
 
     readParams(ctx.startBeat);
 
-    // The loop data for this block, or nothing: a miss keeps time without sound, the next block carries on.
-    if (! mu_core::trySpinLock(dataLock)) return;
+    // The loop data for this block, or nothing: a miss keeps time without sound, the next block carries on. The holders only
+    // copy or swap the pointer, so a few retries ride out a UI read landing on the same instant.
+    if (! mu_core::trySpinLockBounded(dataLock, kDataLockSpins)) return;
     const PhraseData* d = data.get();
     const uint64_t audioId = d != nullptr ? d->audioId : 0;
     if (audioId != lastAudioId) { playback->hardReset(); lastAudioId = audioId; }   // the voices point into the old audio: drop them
@@ -474,7 +475,7 @@ bool Phrase::renderRetiring(const mu_core::RenderContext& ctx, juce::AudioBuffer
     // started (they point into the old audio) drops them, and a missed lock renders the voices with no loop in hand.
     PhraseClock idle;
     idle.sampleRate = ctx.sampleRate;
-    const bool locked = mu_core::trySpinLock(dataLock);
+    const bool locked = mu_core::trySpinLockBounded(dataLock, kDataLockSpins);
     const PhraseData* d = locked ? data.get() : nullptr;
     if (locked)
     {

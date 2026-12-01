@@ -2,6 +2,7 @@
 
 #include "InsertAlgorithmBase.h"
 #include "FxUse.h"
+#include "DelayMemory.h"
 #include <cmath>
 #include <vector>
 
@@ -24,16 +25,24 @@ public:
     void prepare(double sampleRate, int) override
     {
         sr = sampleRate > 0.0 ? sampleRate : 44100.0;
-        size = (int) (sr * 4.25) + 8;   // 4 s (16 sixteenths at 60 bpm) plus the wobble and the interpolator's taps
-        for (auto& l : line) l.assign((size_t) size, 0.0f);
+        size = lineSize(sr);
+        mem.allocate(2 * (size_t) size);   // both channels, in the lent block when there is one
+        line[0] = mem.data();
+        line[1] = mem.data() + size;
         fb.reset(sr, 0.02);
         mix.reset(sr, 0.02);
         reset();
     }
 
+    size_t sharedMemoryNeeded(double sampleRate) const override
+    {
+        return 2 * (size_t) lineSize(sampleRate > 0.0 ? sampleRate : 44100.0);
+    }
+    void useSharedMemory(juce::Span<float> memory) override { mem.borrow(memory); }
+
     void reset() override
     {
-        for (auto& l : line) std::fill(l.begin(), l.end(), 0.0f);
+        mem.clear();
         write = 0;
         for (int c = 0; c < 2; ++c) { hpState[c] = lp1[c] = lp2[c] = 0.0f; drift[c] = 0.0f; }
         wowPhase = 0.0f; flutterPhase = 0.0f;
@@ -46,7 +55,7 @@ public:
     void process(juce::AudioBuffer<float>& buf, int ns, int nCh,
                  const VoiceParams& p, float& /*grOut*/) override
     {
-        if (line[0].empty()) return;
+        if (mem.empty()) return;
         const int nChState = juce::jmin(nCh, 2);   // state for two channels; extra channels pass through
         // Slot 0 = Time 20..1000 ms (log), 1 = Feedback 0..110 %, 2 = Mix 0..100 %, 3 = Wear 0..100 %.
         const float timeMs = juce::jlimit(20.0f, 1000.0f, insertSlot(p, 0));
@@ -109,7 +118,7 @@ public:
                 const float rp = (float) write - d;
                 const int   i1 = (int) std::floor(rp);
                 const float fr = rp - (float) i1;
-                const auto& l = line[ch];
+                const float* l = line[ch];
                 const float y0 = l[(size_t) wrap(i1 - 1)], y1 = l[(size_t) wrap(i1)],
                             y2 = l[(size_t) wrap(i1 + 1)], y3 = l[(size_t) wrap(i1 + 2)];
                 const float c1 = 0.5f * (y2 - y0), c2 = y0 - 2.5f * y1 + 2.0f * y2 - 0.5f * y3,
@@ -144,7 +153,11 @@ private:
 
     double sr = 44100.0;
     int    size = 0, write = 0;
-    std::vector<float> line[2];
+    // 4 s (16 sixteenths at 60 bpm) plus the wobble and the interpolator's taps.
+    static int lineSize(double rate) noexcept { return (int) (rate * 4.25) + 8; }
+
+    mu_audio::DelayMemory mem;                     // both channels' lines, back to back
+    float* line[2] = { nullptr, nullptr };
     float  hpState[2] = {}, lp1[2] = {}, lp2[2] = {}, drift[2] = {};
     float  wowPhase = 0.0f, flutterPhase = 0.0f, timeSmoothed = 0.0f;
     unsigned int rng[2] = { 0x9e3779b9u, 0x7f4a7c15u };

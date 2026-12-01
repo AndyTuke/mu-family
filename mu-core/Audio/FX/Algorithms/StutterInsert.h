@@ -2,6 +2,7 @@
 
 #include "Audio/FX/Algorithms/InsertAlgorithmBase.h"
 #include "Audio/FX/Algorithms/FxUse.h"
+#include "Audio/FX/Algorithms/DelayMemory.h"
 #include "Audio/FX/Algorithms/InsertSupport.h"
 #include <cmath>
 #include <cstdint>
@@ -28,8 +29,10 @@ public:
     {
         sr = sampleRate > 0.0 ? sampleRate : 44100.0;
         // Two seconds of history; the slice cap and the pass count below keep a frozen window inside it.
-        ringSize = (int) std::ceil(2.0 * sr) + 8;
-        for (auto& r : ring) r.assign((size_t) ringSize, 0.0f);
+        ringSize = ringSizeAt(sr);
+        mem.allocate(2 * (size_t) ringSize);   // both channels, in the lent block when there is one
+        ring[0] = mem.data();
+        ring[1] = mem.data() + ringSize;
         mixSm.reset(sr, 0.015);
         reset();
     }
@@ -40,9 +43,15 @@ public:
         rng.seed(slotSeed);
     }
 
+    size_t sharedMemoryNeeded(double sampleRate) const override
+    {
+        return 2 * (size_t) ringSizeAt(sampleRate > 0.0 ? sampleRate : 44100.0);
+    }
+    void useSharedMemory(juce::Span<float> memory) override { mem.borrow(memory); }
+
     void reset() override
     {
-        for (auto& r : ring) std::fill(r.begin(), r.end(), 0.0f);
+        mem.clear();
         writePos = 0;
         written = 0;
         sliceLen = 0;
@@ -66,7 +75,7 @@ public:
     {
         using namespace insert_support;
         const int nChState = juce::jmin(nCh, 2);
-        if (nChState <= 0 || ns <= 0 || ring[0].empty()) return;
+        if (nChState <= 0 || ns <= 0 || mem.empty()) return;
         // Slot 0 = Size ms (or sixteenths when synced), 1 = Repeat 0..100 %, 2 = Direction 0..2, 3 = Mix 0..100 %.
         const float sizeMs = juce::jlimit(5.0f, 500.0f, finiteOr(insertSlot(p, 0), 125.0f));
         const float repeat = juce::jlimit(0.0f, 1.0f, finiteOr(insertSlot(p, 1), 50.0f) * 0.01f);
@@ -178,7 +187,10 @@ private:
 
     double sr = 44100.0;
     int    ringSize = 0;
-    std::vector<float> ring[2];
+    static int ringSizeAt(double rate) noexcept { return (int) std::ceil(2.0 * rate) + 8; }
+
+    mu_audio::DelayMemory mem;                     // both channels' rings, back to back
+    float* ring[2] = { nullptr, nullptr };
     int      writePos = 0;
     int64_t  written = 0;        // samples recorded so far; the sample being processed has absolute index `written`
     int      sliceLen = 0;       // samples between boundaries while no stutter is running

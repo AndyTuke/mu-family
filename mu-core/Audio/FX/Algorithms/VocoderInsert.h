@@ -85,6 +85,7 @@ public:
             envelopeR  [b] = 0.0f;
         }
         for (auto& ph : phases) ph = 0.0f;
+        carrierInc.fill(0.0f);
         for (auto& s  : pinkState) s = 0.0f;
         for (auto& g  : voiceGainSmooth) g = 0.0f;
         lastNoteIndex = -1;
@@ -158,6 +159,7 @@ public:
                 const float cents = t * detuneCents;
                 const float fr    = baseFreq * std::pow(2.0f, cents / 1200.0f);
                 voiceInc [v] = fr / sr;
+                carrierInc[(size_t) v] = voiceInc[v];   // kept for the voice's fade-out if the Unison knob drops it
                 // Outer voices drop to 0.4× the centre:
                 //   gain = 1 - 0.6 * (|t|)
                 voiceGain[v] = 1.0f - 0.6f * std::abs(t);
@@ -187,23 +189,26 @@ public:
 
             // ── Generate carrier ────────────────────────────────────────
             float carrier = 0.0f;
-            if (waveshape == 0)        // Saw
+            // Saw and square with PolyBLEP corrections at each edge (Valimaki & Huovilainen 2007), so the carriers do not
+            // alias. A voice the Unison knob just dropped keeps running at its last pitch while its gain fades out.
+            if (waveshape == 0 || waveshape == 1)
             {
-                for (int v = 0; v < unisonN; ++v)
+                for (int v = 0; v < kMaxUnisonVoices; ++v)
                 {
-                    phases[v] += voiceInc[v];
+                    if (v >= unisonN && voiceGainSmooth[v] < 1.0e-5f) continue;
+                    const float dt = carrierInc[(size_t) v];
+                    phases[v] += dt;
                     if (phases[v] >= 1.0f) phases[v] -= 1.0f;
-                    carrier += voiceGainSmooth[v] * (2.0f * phases[v] - 1.0f);
-                }
-                carrier *= gainNorm;
-            }
-            else if (waveshape == 1)   // Square
-            {
-                for (int v = 0; v < unisonN; ++v)
-                {
-                    phases[v] += voiceInc[v];
-                    if (phases[v] >= 1.0f) phases[v] -= 1.0f;
-                    carrier += voiceGainSmooth[v] * (phases[v] < 0.5f ? 1.0f : -1.0f);
+                    const float ph = phases[v];
+                    float w;
+                    if (waveshape == 0)
+                        w = 2.0f * ph - 1.0f - polyBlep(ph, dt);
+                    else
+                    {
+                        const float half = ph + 0.5f >= 1.0f ? ph - 0.5f : ph + 0.5f;
+                        w = (ph < 0.5f ? 1.0f : -1.0f) + polyBlep(ph, dt) - polyBlep(half, dt);
+                    }
+                    carrier += voiceGainSmooth[v] * w;
                 }
                 carrier *= gainNorm;
             }
@@ -278,6 +283,15 @@ public:
     }
 
 private:
+    // The two-sample polynomial band-limited step residual for a phase t in [0, 1) advancing dt per sample.
+    static float polyBlep(float t, float dt) noexcept
+    {
+        if (dt <= 0.0f) return 0.0f;
+        if (t < dt)        { t /= dt;               return t + t - t * t - 1.0f; }
+        if (t > 1.0f - dt) { t = (t - 1.0f) / dt;   return t * t + t + t + 1.0f; }
+        return 0.0f;
+    }
+
     static constexpr int   kNumBands         = 20;
     static constexpr float kLowBandHz        = 80.0f;
     static constexpr float kHighBandHz       = 10000.0f;
@@ -322,6 +336,7 @@ private:
 
     // Carrier state.
     std::array<float, kMaxUnisonVoices> phases { };
+    std::array<float, kMaxUnisonVoices> carrierInc { };   // each voice's last phase step (a dropped voice fades at it)
     // smoothed per-voice gain envelope. Tracks voiceGain[v] for
     // active voices and 0 for v >= unisonN. New voices climb from 0 → target
     // over ~5 ms (kEntryRampMs) so Unison-up doesn't pop.

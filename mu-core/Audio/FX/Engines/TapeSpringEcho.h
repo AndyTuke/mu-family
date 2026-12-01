@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdint>
 #include <vector>
+#include "Audio/FX/Algorithms/DelayMemory.h"
 
 // A three-head tape echo with a spring reverb, after the classic tape-echo-and-spring unit: one record head and three equally spaced
 // playback heads on a variable-speed loop, a twelve-position mode selector choosing which heads sound and whether the spring is
@@ -53,10 +54,18 @@ public:
         return 0.045f * std::pow(5.0f, 1.0f - std::clamp(std::isfinite(rate) ? rate : 0.5f, 0.0f, 1.0f));
     }
 
-    void prepare(double sampleRate)
+    // The loop's floats at a rate: three heads at 16 sixteenths of 120 bpm (2 s apart), and the rate range.
+    static size_t floatsNeeded(double sampleRate) noexcept
+    {
+        return (size_t) ((sampleRate > 0.0 ? sampleRate : 44100.0) * 6.2) + 16;
+    }
+
+    // The loop lives in `storage` when it is given (at least floatsNeeded), otherwise it is owned.
+    void prepare(double sampleRate, juce::Span<float> storage = {})
     {
         sr = sampleRate > 0.0 ? sampleRate : 44100.0;
-        line.assign((size_t) (sr * 6.2) + 16, 0.0f);   // three heads at 16 sixteenths of 120 bpm (2 s apart), and the rate range
+        line.borrow(storage);
+        line.allocate(floatsNeeded(sr));
         spring.prepare(sr);
         spring.setParameters(2.2f, 0.55f, 0.6f, 0.5f);
         smooth = 1.0f - (float) std::exp(-1.0 / (0.15 * sr));   // the tape motor's inertia: about 150 ms to follow a rate change
@@ -69,7 +78,7 @@ public:
 
     void reset() noexcept
     {
-        std::fill(line.begin(), line.end(), 0.0f);
+        line.clear();
         write = 0;
         lpState = hpState = 0.0f;
         wowPhase = 0.0; flutterPhase = 0.0;
@@ -206,7 +215,7 @@ private:
 
     double sr = 44100.0;
     Params params;
-    std::vector<float> line;
+    mu_audio::DelayMemory line;
     int   write = 0;
     float spacing = 0.0f, targetSpacing = 0.0f, smooth = 0.0f, loopLp = 0.0f, loopHp = 0.0f;
     float lpState = 0.0f, hpState = 0.0f;

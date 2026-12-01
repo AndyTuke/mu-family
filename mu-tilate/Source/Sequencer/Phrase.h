@@ -189,6 +189,7 @@ private:
 
     std::shared_ptr<const PhraseData> data;        // guarded by dataLock
     mutable CopyableSpinLock          dataLock;
+    static constexpr int              kDataLockSpins = 256;   // the audio thread's retries before it gives the block up (trySpinLockBounded)
     uint64_t                          lastAudioId = 0;      // audio thread: the audio the voices were started from (0 = none)
     std::atomic<double>               loopLengthBeats { -1.0 };
 

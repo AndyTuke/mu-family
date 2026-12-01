@@ -23,13 +23,22 @@ public:
     void prepare(double sampleRate, int) override
     {
         sr = sampleRate > 0.0 ? sampleRate : 44100.0;
-        for (auto& l : line) l.prepare(sr, 4.25);   // 4 s (16 sixteenths at 60 bpm) plus the interpolator's taps
+        // 4 s (16 sixteenths at 60 bpm) plus the interpolator's taps, per channel, in the lent block when there is one.
+        const size_t each = mu_audio::ModDelayLine::floatsNeeded(sr, kLineSeconds);
+        for (size_t c = 0; c < 2; ++c)
+            line[c].prepare(sr, kLineSeconds, lent.size() >= 2 * each ? juce::Span<float>(lent.data() + c * each, each) : juce::Span<float>());
         winSamples = juce::jmax(64, (int) (0.06 * sr));
         for (auto& s : shifter) s.prepare(winSamples);
         fb.reset(sr, 0.02);
         mix.reset(sr, 0.02);
         reset();
     }
+
+    size_t sharedMemoryNeeded(double sampleRate) const override
+    {
+        return 2 * mu_audio::ModDelayLine::floatsNeeded(sampleRate > 0.0 ? sampleRate : 44100.0, kLineSeconds);
+    }
+    void useSharedMemory(juce::Span<float> memory) override { lent = memory; }
 
     void reset() override
     {
@@ -131,6 +140,8 @@ private:
 
     double sr = 44100.0;
     int    winSamples = 2048;
+    static constexpr double kLineSeconds = 4.25;
+    juce::Span<float>      lent;   // the InsertProcessor's shared delay memory, when it lends some
     mu_audio::ModDelayLine line[2];
     Shifter shifter[2];
     float  timeSmoothed = 0.0f;

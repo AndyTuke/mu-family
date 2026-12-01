@@ -1,4 +1,5 @@
 #include "InsertProcessor.h"
+#include <algorithm>
 #include <cmath>
 #include "Audio/InsertSlotConfig.h"
 
@@ -89,6 +90,20 @@ InsertProcessor::InsertProcessor()
 void InsertProcessor::prepare(double sampleRate, int blockSize)
 {
     currentSampleRate = sampleRate;
+
+    // The long delay lines share one block sized to the largest (only one algorithm runs at a time, and a switch resets
+    // the newcomer): each heavy algorithm is lent the start of it before its prepare.
+    size_t largest = 0;
+    for (auto& a : owned)
+        if (a) largest = std::max(largest, a->sharedMemoryNeeded(sampleRate));
+    sharedMemory.assign(largest, 0.0f);
+    for (auto& a : owned)
+        if (a)
+        {
+            const size_t need = a->sharedMemoryNeeded(sampleRate);
+            a->useSharedMemory(need > 0 ? juce::Span<float>(sharedMemory.data(), need) : juce::Span<float>());
+        }
+
     for (auto& a : owned)
         if (a) a->prepare(sampleRate, blockSize);
     postDriveTone[0].reset();

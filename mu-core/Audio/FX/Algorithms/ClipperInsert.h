@@ -5,8 +5,8 @@
 #include <cmath>
 
 // insertAlgo = 5. Hard-clip at a user-set threshold + post-output gain.
-// Distinct from HardClipInsert (which is a unity-threshold ADAA hard clipper);
-// Clipper exposes the threshold as a knob so the user can sculpt sustain.
+// Distinct from HardClipInsert (unity threshold, with a Drive knob); Clipper exposes the threshold as a knob so the user
+// can sculpt sustain. The same first-order ADAA (Parker et al. 2016) on x / threshold cuts the clip's aliasing.
 class ClipperInsert : public InsertAlgorithmBase
 {
 public:
@@ -16,12 +16,14 @@ public:
     {
         smoothedThresh .reset(sampleRate, 0.015);  smoothedThresh .setCurrentAndTargetValue(1.0f);
         smoothedOutGain.reset(sampleRate, 0.015);  smoothedOutGain.setCurrentAndTargetValue(1.0f);
+        reset();
     }
     void reset() override
     {
         // Snap the smoothers to their prepare() values so a reset slot ramps in exactly as a fresh one.
         smoothedThresh .setCurrentAndTargetValue(1.0f);
         smoothedOutGain.setCurrentAndTargetValue(1.0f);
+        uPrev[0] = uPrev[1] = 0.0f;
     }
 
     void process(juce::AudioBuffer<float>& buf, int ns, int nCh,
@@ -43,10 +45,17 @@ public:
             const float og = smoothedOutGain.getNextValue();
             for (int ch = 0; ch < nCh; ++ch)
             {
+                // Clip u = x / t at +-1 (averaged over the step from the last u), then scale back by t.
                 const float x = chans[ch][i];
                 const float over = std::abs(x) / t;
                 if (over > peakOver) peakOver = over;
-                chans[ch][i] = juce::jlimit(-t, t, x) * og;
+                float& up = uPrev[ch < 2 ? ch : 0];
+                const float u  = std::isfinite(x) ? x / t : 0.0f;
+                const float du = u - up;
+                const float y  = std::abs(du) < 1e-3f ? juce::jlimit(-1.0f, 1.0f, 0.5f * (u + up))
+                                                      : (clipIntegral(u) - clipIntegral(up)) / du;
+                up = u;
+                chans[ch][i] = y * t * og;
             }
         }
         // How hard the clip bit this block, as the Compressor's meter reads: 0..1, 1 = 24 dB of reduction.
@@ -55,6 +64,15 @@ public:
     }
 
 private:
+    // The antiderivative of a clip at +-1: x^2 / 2 inside, |x| - 1/2 outside.
+    static float clipIntegral(float x) noexcept
+    {
+        if (x >  1.0f) return  x - 0.5f;
+        if (x < -1.0f) return -x - 0.5f;
+        return 0.5f * x * x;
+    }
+
+    float uPrev[2] = {};
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> smoothedThresh;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> smoothedOutGain;
 };

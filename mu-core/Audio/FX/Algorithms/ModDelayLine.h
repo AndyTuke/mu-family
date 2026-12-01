@@ -1,6 +1,7 @@
 #pragma once
 
 #include <juce_core/juce_core.h>
+#include "Audio/FX/Algorithms/DelayMemory.h"
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -12,15 +13,20 @@ namespace mu_audio
 class ModDelayLine
 {
 public:
-    // Room for `maxSeconds` of delay plus the interpolator's taps.
-    void prepare(double sampleRate, double maxSeconds)
+    // The floats a line of `maxSeconds` needs: the delay plus the interpolator's taps.
+    static size_t floatsNeeded(double sampleRate, double maxSeconds) noexcept { return (size_t) ((int) (sampleRate * maxSeconds) + 8); }
+
+    // Room for `maxSeconds` of delay plus the interpolator's taps, in `storage` when it is given (at least floatsNeeded),
+    // otherwise owned.
+    void prepare(double sampleRate, double maxSeconds, juce::Span<float> storage = {})
     {
-        size = (int) (sampleRate * maxSeconds) + 8;
-        buf.assign((size_t) size, 0.0f);
+        size = (int) floatsNeeded(sampleRate, maxSeconds);
+        buf.borrow(storage);
+        buf.allocate((size_t) size);
         write = 0;
     }
 
-    void clear() { std::fill(buf.begin(), buf.end(), 0.0f); write = 0; }
+    void clear() noexcept { buf.clear(); write = 0; }
 
     bool ready() const noexcept { return size > 0; }
     int  capacity() const noexcept { return size; }
@@ -51,7 +57,7 @@ public:
 private:
     int wrap(int i) const noexcept { while (i < 0) i += size; while (i >= size) i -= size; return i; }
 
-    std::vector<float> buf;
+    DelayMemory buf;
     int size = 0, write = 0;
 };
 }  // namespace mu_audio

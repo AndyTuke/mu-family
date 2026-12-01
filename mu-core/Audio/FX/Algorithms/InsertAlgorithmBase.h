@@ -36,6 +36,12 @@ public:
 
     virtual void prepare(double sampleRate, int blockSize) = 0;
 
+    // Long delay memory shared across one InsertProcessor's algorithms (only one runs at a time, and a switch resets the
+    // newcomer; docs/design-fx.md "Insert memory"). An algorithm with a line of half a second or more says how many floats
+    // it needs at a rate, and is lent that much of the shared block before its prepare(). Default: none, it owns its state.
+    virtual size_t sharedMemoryNeeded(double sampleRate) const { juce::ignoreUnused(sampleRate); return 0; }
+    virtual void   useSharedMemory(juce::Span<float> memory) { juce::ignoreUnused(memory); }
+
     // Tells the algorithm which slot (layer) it serves, so a noise source can seed per slot and two
     // layers do not produce the same sequence. Called at setup, never on the audio thread. A reset
     // slot still equals a fresh slot of the same index. Default: nothing to seed.
