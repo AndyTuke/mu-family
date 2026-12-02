@@ -140,6 +140,9 @@ footer { border-top: 1px solid var(--border); padding: 44px 0 36px; margin-top: 
         <div class="rn-group improved">
           <h3>Improved</h3>
           <ul>
+            <li>Effect settings now move smoothly as you turn them, with no zipper noise or clicks: send levels, Tremolo, Lo-Fi wobble, Chorus, Flanger, Tape Spring, and the reverb&rsquo;s level and pre-delay. <span class="ref">(1857)</span></li>
+            <li>The Compressor now treats both stereo channels together, has a softer knee and handles bass more smoothly. The Limiter now looks 1.5 ms ahead, so it catches peaks cleanly instead of clipping them (like the Gate, it adds 1.5 ms of delay). <span class="ref">(1857)</span></li>
+            <li>Tape Delay wobble now behaves like a real tape machine, with the same depth at any delay time. The spring reverb sounds the same at every sample rate, saturation is quieter and cleaner on soft sounds, and delay feedback stays clean over long repeats. <span class="ref">(1857)</span></li>
             <li>The Phaser and Compressor/Limiter effects use less CPU and sound the same. The Tape Spring insert uses much less CPU in its echo-only modes (1 to 4), and its spring now starts empty each time you switch into a spring mode. <span class="ref">(1856)</span></li>
             <li>Above 96 kHz, time-stretched slices use a lighter analysis setting to keep CPU use in check. <span class="ref">(1853)</span></li>
             <li>The insert effects use much less memory: the long delay effects now share one buffer per insert slot. <span class="ref">(1852)</span></li>
@@ -150,6 +153,10 @@ footer { border-top: 1px solid var(--border); padding: 44px 0 36px; margin-top: 
         <div class="rn-group fixed">
           <h3>Fixed</h3>
           <ul>
+            <li>The drive, clip, fold, tape saturation and compressor inserts no longer play their first moment too loud or uncompressed after stop and play, a reset or an effect change. <span class="ref">(1857)</span></li>
+            <li>The Comb effect is now in tune at any Damping setting (it could be up to a semitone flat). Pitch Delay repeats now land on time and sound clean at 0 semitones, and Karplus-Strong no longer slowly drifts off centre. <span class="ref">(1857)</span></li>
+            <li>Switching an insert or the Effect slot to another algorithm, or turning the Delay, Reverb or Effect slot off and on, no longer clicks or replays old echoes. <span class="ref">(1857)</span></li>
+            <li>A bad audio value can no longer silence the reverb or delay for the rest of the session. <span class="ref">(1857)</span></li>
             <li>Time-stretched slices no longer cause audio dropouts or CPU spikes when they start, even with many layers hitting together. The stretch is now prepared ahead of each hit. <span class="ref">(1853)</span></li>
             <li>A slice hit could be skipped at some tempos and buffer sizes. It now always plays. <span class="ref">(1853)</span></li>
             <li>A loop loaded while the sample rate is changing is no longer lost. <span class="ref">(1853)</span></li>
