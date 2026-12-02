@@ -201,6 +201,7 @@ target_sources(mu-tant-tests PRIVATE
     Source/Tests/ScalesTests.cpp
     Source/Tests/ControlSequenceTests.cpp
     Source/Tests/SynthVoiceTests.cpp
+    Source/Tests/PerSampleCostTests.cpp   # perf probe (mu-tant-perf, run by name): gate and idle-noise per-sample costs
     Source/Tests/MuTantPersistTests.cpp
     Source/Tests/PresetRoundTripTests.cpp  # gate serialise round-trip + tool ops
     Source/Tests/ApvtsLayoutTests.cpp      # real createParameterLayout coverage

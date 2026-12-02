@@ -77,6 +77,8 @@ set(MU_CORE_TEST_SOURCES
     DeferredWorkTests.cpp
     FilterDSPSmokeTests.cpp
     InsertDSPSmokeTests.cpp
+    PerSampleCostTests.cpp          # perf probe (mu-core-perf, run by name): compressor, phaser and tape-spring per-sample costs
+    PerfProbe.h
     AliasMeasureTests.cpp           # logged alias measures: voice filter drive (plain vs ADAA), wavetable oscillator plain and under FM
     SpectralBehaviourTests.cpp      # Fold / SoftClip / HardClip level, Notch12 / Bp12 response, Vocoder, SSB image, Karplus pitch
     StereoParityTests.cpp           # identical L / R in gives identical L / R out while a parameter ramps

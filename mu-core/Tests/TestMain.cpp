@@ -6,6 +6,7 @@
 // Scope:  shared mu-core behaviour that needs no product: ProcessorCore (host transport
 //         publishing, layer access). No ProcessorBase, mixer, FX or licensing sources are linked.
 
+#include "Tests/TestSelection.h"
 #include <juce_core/juce_core.h>
 #include <cstdio>
 #include <iostream>
@@ -16,14 +17,14 @@ public:
     void logMessage(const juce::String& msg) override { std::cout << msg << std::endl; }
 };
 
-int main(int, char**)
+int main(int argc, char** argv)
 {
     StdoutLogger logger;
     juce::Logger::setCurrentLogger(&logger);
 
     juce::UnitTestRunner runner;
     runner.setAssertOnFailure(false);
-    runner.runAllTests();
+    mu_test::runSelected(runner, argc, argv);   // default: every test but the perf probes (categories ending "-perf"); --all, or one category (Tests/TestSelection.h)
 
     int totalFailures = 0;
     for (int i = 0; i < runner.getNumResults(); ++i)
