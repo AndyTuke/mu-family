@@ -60,7 +60,9 @@ public:
         smoothedThresh.setTargetValue(threshLin);
         smoothedOut   .setTargetValue(outGain);
 
-        float peakGainDb = 0.0f;  // 0 or negative — fed back to UI meter via grOut
+        // Over threshold the gain is (env / thr)^-(1 - 1/ratio), the dB law in one pow; the meter's dB is taken once per block.
+        const float slope = -(1.0f - 1.0f / ratio);
+        float minGain = 1.0f;  // lowest gain this block (compressor x limiter) — fed back to the UI meter via grOut
         // Sample-major: the four smoothed values advance once per sample and every channel uses them, so the
         // channels' thresholds and gains ramp together (channel-major looping left the right channel stepping).
         auto chans = buf.getArrayOfWritePointers();
@@ -79,13 +81,10 @@ public:
                 env = level > env ? attCoeff * env + (1.0f - attCoeff) * level
                                   : relCoeff * env + (1.0f - relCoeff) * level;
 
-                float gainDb = 0.0f;
+                float gain = 1.0f;
                 if (env > thr && thr > 1e-8f)
-                {
-                    const float overDb = 20.0f * std::log10(env / thr);
-                    gainDb = -overDb * (1.0f - 1.0f / ratio);
-                }
-                float y = xin * juce::Decibels::decibelsToGain(gainDb);
+                    gain = std::pow(env / thr, slope);
+                float y = xin * gain;
 
                 // Limiter only: a brick-wall stage after the 100:1 envelope stage. The envelope follower cannot react
                 // inside its attack time, so a transient would pass the ceiling; this gain is set from the sample
@@ -102,14 +101,15 @@ public:
                     const float need = (a > ceiling && a > 1e-9f) ? ceiling / a : 1.0f;
                     lim = juce::jmin(need, lim + (1.0f - lim) * (1.0f - relCoeff));
                     y  *= lim;
-                    if (lim < 1.0f) gainDb += 20.0f * std::log10(lim);
+                    gain *= lim;
                 }
 
-                if (gainDb < peakGainDb) peakGainDb = gainDb;
+                if (gain < minGain) minGain = gain;
                 chans[ch][i] = y * og;
             }
         }
         // Normalise to 0..1 (1 ≡ 24 dB GR) for the UI meter.
+        const float peakGainDb = juce::Decibels::gainToDecibels(minGain, -100.0f);
         grOut = juce::jlimit(0.0f, 1.0f, -peakGainDb / 24.0f);
     }
 

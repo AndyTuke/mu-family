@@ -86,6 +86,7 @@ public:
         for (auto& s : shelfLow) s.reset();
         for (auto& s : shelfHigh) s.reset();
         spring.reset();
+        springAwake = true;
     }
 
     void setParameters(const Params& p) noexcept
@@ -152,8 +153,14 @@ public:
 
         // The spring takes the input, outside the tape loop, in the modes that have it.
         float rl = 0.0f, rr = 0.0f;
-        if (modeReverb(params.mode)) { spring.process(in, rl, rr); rl *= params.reverb * 2.0f; rr *= params.reverb * 2.0f; }
-        else spring.process(0.0f, rl, rr), rl = rr = 0.0f;   // keep the tank ticking so a later mode change finds it settled
+        // In the other modes the tank sleeps (it is most of the engine's cost) and starts clean when a spring mode is chosen again.
+        if (modeReverb(params.mode))
+        {
+            if (! springAwake) { spring.reset(); springAwake = true; }
+            spring.process(in, rl, rr);
+            rl *= params.reverb * 2.0f; rr *= params.reverb * 2.0f;
+        }
+        else springAwake = false;
 
         // Bass and treble over the whole wet signal.
         float l = echoOut + rl, r = echoOut + rr;
@@ -223,6 +230,7 @@ private:
     uint32_t rng = 1u;
     std::array<Shelf, 2> shelfLow, shelfHigh;
     SpringReverb spring;
+    bool springAwake = true;   // false while a mode without the spring runs; the tank is cleared when it wakes
 };
 
 }

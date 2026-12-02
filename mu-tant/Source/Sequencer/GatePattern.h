@@ -37,6 +37,11 @@ struct GateEnvelope
     bool  reverse     = false;
 
     float value(float phase01, float gap01 = 0.0f) const noexcept;
+    // The same, with the bend exponents (bendExponent of attackBend and decayBend) worked out by the caller.
+    float value(float phase01, float gap01, float attackExp, float decayExp) const noexcept;
+
+    // The power-curve exponent a bend amount gives: 2^(-2 bend), 0.25..4 over bend +1..-1.
+    static float bendExponent(float bend) noexcept;
 
     // True if this region covers the given cell.
     bool covers(int cellIndex) const noexcept
@@ -47,7 +52,7 @@ struct GateEnvelope
 private:
     // Forward attack/decay shape at region-phase p in [0,1] (ignores gap +
     // reverse, which value() handles).
-    float shape(float p) const noexcept;
+    float shape(float p, float attackExp, float decayExp) const noexcept;
 };
 
 // Drawable gate pattern — 1 to kMaxPatternBars bars long, always viewed in
@@ -245,6 +250,10 @@ private:
 
     mutable int                 cachedCell = -1;
     mutable const GateEnvelope* cachedEnv  = nullptr;
+    // The last bend amounts seen and their exponents, so the per-sample gate does not take 2^x again (keyed on the value,
+    // so an envelope edited in place is still exact).
+    mutable float cachedAttackBend = 0.0f, cachedAttackExp = 1.0f;
+    mutable float cachedDecayBend  = 0.0f, cachedDecayExp  = 1.0f;
 };
 
 // ── Block-level gater (shared by the audio engine + the audio test harness) ──

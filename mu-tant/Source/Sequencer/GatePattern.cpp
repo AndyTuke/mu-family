@@ -19,28 +19,37 @@ namespace
     // higher than linear); bend < 0 bulges it down (moves away faster). The
     // 2^(-bend*2) mapping gives a usable 0.25..4 exponent range across
     // [+1, -1] without singularities at the extremes.
-    inline float bend(float x, float amount) noexcept
+    inline float bend(float x, float amount, float exponent) noexcept
     {
         if (amount == 0.0f) return x;
-        const float exponent = std::pow(2.0f, -amount * 2.0f);
         return std::pow(clamp01(x), exponent);
     }
 }
 
-float GateEnvelope::shape(float p) const noexcept
+float GateEnvelope::bendExponent(float bend) noexcept
+{
+    return std::pow(2.0f, -bend * 2.0f);
+}
+
+float GateEnvelope::shape(float p, float attackExp, float decayExp) const noexcept
 {
     const float s = clamp01(split);
     if (p <= s)
     {
-        if (s <= 0.0f) return 1.0f;        // instant attack — already at peak
-        return bend(p / s, attackBend);    // attack rises 0 -> 1 over [0, s]
+        if (s <= 0.0f) return 1.0f;                     // instant attack — already at peak
+        return bend(p / s, attackBend, attackExp);      // attack rises 0 -> 1 over [0, s]
     }
-    if (s >= 1.0f) return 1.0f;            // pure attack — full until the end
-    const float d = (p - s) / (1.0f - s);  // 0..1 across the decay span
-    return bend(1.0f - d, decayBend);       // decay falls 1 -> 0
+    if (s >= 1.0f) return 1.0f;                         // pure attack — full until the end
+    const float d = (p - s) / (1.0f - s);               // 0..1 across the decay span
+    return bend(1.0f - d, decayBend, decayExp);         // decay falls 1 -> 0
 }
 
 float GateEnvelope::value(float phase01, float gap01) const noexcept
+{
+    return value(phase01, gap01, bendExponent(attackBend), bendExponent(decayBend));
+}
+
+float GateEnvelope::value(float phase01, float gap01, float attackExp, float decayExp) const noexcept
 {
     phase01 = clamp01(phase01);
     const float gap    = clamp01(gap01);
@@ -51,7 +60,7 @@ float GateEnvelope::value(float phase01, float gap01) const noexcept
     float p = phase01 / active;               // remap region-phase into [0,1]
     if (p > 1.0f) p = 1.0f;
     if (reverse) p = 1.0f - p;                // mirror -> swaps attack and decay
-    return shape(p);
+    return shape(p, attackExp, decayExp);
 }
 
 int GatePattern::totalCells() const noexcept
@@ -176,8 +185,15 @@ float GatePattern::gateAt(double beatPos, float gap01) const noexcept
     // Wrap beat position into the pattern span.
     const double patBeats = (double) patternLengthBars * 4.0;
     if (patBeats <= 0.0) return 1.0f;
-    double pos = std::fmod(beatPos, patBeats);
-    if (pos < 0.0) pos += patBeats;
+    // The beat arrives already wrapped to a few pattern lengths, so a short run of exact subtractions replaces the fmod.
+    double pos = beatPos;
+    if (pos >= 0.0 && pos < patBeats * 16.0)
+        while (pos >= patBeats) pos -= patBeats;
+    else
+    {
+        pos = std::fmod(beatPos, patBeats);
+        if (pos < 0.0) pos += patBeats;
+    }
 
     const double cellLen = patBeats / (double) cells;
     int cell = (int) (pos / cellLen);
@@ -196,7 +212,17 @@ float GatePattern::gateAt(double beatPos, float gap01) const noexcept
     const double regionStart = (double) cachedEnv->startCell * cellLen;
     const double regionLen   = (double) cachedEnv->lengthCells * cellLen;
     const float phase = (float) ((pos - regionStart) / regionLen);
-    return cachedEnv->value(phase, gap01);
+    if (cachedEnv->attackBend != cachedAttackBend)
+    {
+        cachedAttackBend = cachedEnv->attackBend;
+        cachedAttackExp  = GateEnvelope::bendExponent(cachedAttackBend);
+    }
+    if (cachedEnv->decayBend != cachedDecayBend)
+    {
+        cachedDecayBend = cachedEnv->decayBend;
+        cachedDecayExp  = GateEnvelope::bendExponent(cachedDecayBend);
+    }
+    return cachedEnv->value(phase, gap01, cachedAttackExp, cachedDecayExp);
 }
 
 GateMode gateModeFor(bool bypassed, bool playing, bool patternEmpty) noexcept
