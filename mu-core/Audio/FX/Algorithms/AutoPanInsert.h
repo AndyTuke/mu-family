@@ -2,13 +2,14 @@
 
 #include "Audio/FX/Algorithms/InsertAlgorithmBase.h"
 #include "Audio/FX/Algorithms/FxUse.h"
+#include "Audio/FX/Algorithms/InsertSupport.h"
 #include <cmath>
 
 namespace mu_audio
 {
 // insertAlgo = 22. Auto Pan: a low-frequency wave swings the sound between left and right with a constant-power law, so the
 // loudness stays even as it moves (Tremolo's Phase 100 % pans too, but on a linear law that dips 6 dB in the centre).
-//   - Rate    0.1..20 Hz (log). With the insert's Sync on it is the length of one sweep in 1..16 sixteenth notes of the tempo.
+//   - Rate    0.1..20 Hz (log). With the insert's Sync on it is the length of one sweep in 1/64..64 sixteenth notes of the tempo.
 //   - Depth   0..100 %: how far the wave swings the pan from Centre (100 % reaches full left and right).
 //   - Shape   Sine, Triangle or Square (the square is rounded over about 2 ms so it does not click).
 //   - Centre  -100..100 %: a static pan offset; at Depth 0 it is a plain pan control.
@@ -25,13 +26,14 @@ public:
         sr = sampleRate > 0.0 ? sampleRate : 44100.0;
         depthSm.reset(sr, 0.015);
         centreSm.reset(sr, 0.015);
+        wave.prepare(sr);
         reset();
     }
 
     void reset() override
     {
-        phase = 0.0f;
-        sq = 1.0f;
+        phase = 0.0;
+        wave.reset();
         primed = false;   // the smoothers snap to their target on the next block, as a fresh instance does
     }
 
@@ -59,20 +61,13 @@ public:
         depthSm.setTargetValue(depth);
         centreSm.setTargetValue(centre);
 
-        const float inc = rate / (float) sr;
-        const float sqA = 1.0f - std::exp(-1.0f / (0.002f * (float) sr));
+        const double inc = rate / sr;   // the phase is double: in float a slow rate at a high sample rate ran up to 15 % off
         constexpr float kSqrt2 = 1.41421356f;
         auto chans = buf.getArrayOfWritePointers();
         // Per sample: advance the wave, turn it into a pan position, then apply the constant-power gains to both channels.
         for (int i = 0; i < ns; ++i)
         {
-            float w;   // -1..1
-            switch (shape)
-            {
-                case 1:  w = phase < 0.5f ? 4.0f * phase - 1.0f : 3.0f - 4.0f * phase; break;   // triangle
-                case 2:  sq += ((phase < 0.5f ? 1.0f : -1.0f) - sq) * sqA; w = sq; break;        // rounded square
-                default: w = std::sin(juce::MathConstants<float>::twoPi * phase); break;
-            }
+            const float w = wave.next(phase, shape);   // -1..1, the shapes in phase, a shape change crossfaded
             const float pan = juce::jlimit(-1.0f, 1.0f, centreSm.getNextValue() + depthSm.getNextValue() * w);
             float gL = 1.0f, gR = 1.0f;
             if (std::abs(pan) > 1.0e-7f)   // exactly 1 in the middle, so an untouched signal stays bit-exact
@@ -86,14 +81,14 @@ public:
             chans[0][i] = std::isfinite(l) ? l * gL : 0.0f;
             chans[1][i] = std::isfinite(r) ? r * gR : 0.0f;
             phase += inc;
-            if (phase >= 1.0f) phase -= 1.0f;
+            if (phase >= 1.0) phase -= 1.0;
         }
     }
 
 private:
     double sr = 44100.0;
-    float  phase = 0.0f;
-    float  sq = 1.0f;
+    double phase = 0.0;
+    insert_support::ShapedWave wave;
     bool   primed = false;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> depthSm, centreSm;
 };

@@ -56,10 +56,10 @@ public:
             writePos[ch] = 0;
             lpState[ch] = 0.0f;
         }
-        smoothedFreq.reset(sampleRate, 0.015);   // 15 ms ramp
-        smoothedFreq.setCurrentAndTargetValue(110.0f);  // arbitrary A2
-        smoothedGain.reset(sampleRate, 0.010);   // 10 ms ramp — eliminates knob crackle
-        smoothedGain.setCurrentAndTargetValue(0.0f);
+        smoothedDelay.reset(sampleRate, 0.015);   // 15 ms ramp
+        smoothedGain.reset(sampleRate, 0.010);    // 10 ms ramp — eliminates knob crackle
+        dcCoeff = 1.0f - (float) (2.0 * juce::MathConstants<double>::pi * 15.0 / sampleRate);
+        reset();
     }
 
     void reset() override
@@ -69,10 +69,10 @@ public:
             std::fill(delayBuf[ch].begin(), delayBuf[ch].end(), 0.0f);
             writePos[ch] = 0;
             lpState[ch] = 0.0f;
+            dcIn[ch] = dcOut[ch] = 0.0f;
         }
-        // Snap the smoothers to their prepare() values so a reset slot ramps in exactly as a fresh one.
-        smoothedFreq.setCurrentAndTargetValue(110.0f);
-        smoothedGain.setCurrentAndTargetValue(0.0f);
+        // The first block after a reset starts at its note and feedback (a ramp from a default glided in from 110 Hz).
+        primed = false;
     }
 
     void process(juce::AudioBuffer<float>& buf, int ns, int nCh,
@@ -91,15 +91,14 @@ public:
         //  50 %  → gain 0.875 → ~500 ms decay  (clear pluck)
         //  75 %  → gain 0.984 → ~4 s decay     (long sustain)
         // 100 %  → gain 0.9999 → near-infinite sustain
+        if (delayBuf[0].empty() || currentSampleRate <= 0.0) return;   // not prepared
         const float inv      = 1.0f - fbKnob;
         const float loopGain = juce::jmin(0.9999f, 1.0f - inv * inv * inv);
-        smoothedGain.setTargetValue(loopGain);
 
         // Pitch: SPN-anchored at C=32.7 Hz for Octave 0 (= SPN C1). `noteIndex` is the
         // chromatic 0..11 semitone index, used directly (C=0, C#=1, … B=11).
         const float semitones = static_cast<float>(noteIndex + 12 * octave);
         const float targetFreq = kLowestFreq * std::pow(2.0f, semitones / 12.0f);
-        smoothedFreq.setTargetValue(targetFreq);
 
         // LP cutoff in the feedback path — user-controlled via insertTone
         // (range 20 Hz – 20 kHz). Lower cutoffs damp high frequencies faster
@@ -113,11 +112,16 @@ public:
         // The loop's one-pole LP delays the signal, so the delay line is shortened by its phase delay at the
         // target pitch or the string plays flat (up to a fifth with a dark LPF). H(z) = a / (1 - c z^-1), c = 1 - a:
         // phase delay = atan2(c sin w, 1 - c cos w) / w samples at w = 2 pi f / sr. Taken once per block at the
-        // target pitch; the few ms of a pitch glide are not compensated.
+        // target pitch, and the whole delay length (pitch and compensation) is what glides, so moving the LPF does not
+        // step the read point once a block.
         const float lpC          = 1.0f - lpAlpha;
         const float pitchOmega   = 2.0f * juce::MathConstants<float>::pi * juce::jmax(20.0f, targetFreq)
                                    / (float) currentSampleRate;
         const float lpPhaseDelay = std::atan2(lpC * std::sin(pitchOmega), 1.0f - lpC * std::cos(pitchOmega)) / pitchOmega;
+        const float targetDelay  = juce::jmax(2.0f, (float) currentSampleRate / juce::jmax(20.0f, targetFreq) - lpPhaseDelay);
+        setSmoothed(smoothedDelay, targetDelay, primed);
+        setSmoothed(smoothedGain,  loopGain,    primed);
+        primed = true;
 
         // Karplus has no dedicated Output slot — pass through unity.
         const float outGain  = 1.0f;
@@ -128,10 +132,7 @@ public:
         auto chans = buf.getArrayOfWritePointers();
         for (int i = 0; i < ns; ++i)
         {
-            // Per-sample smoothed target freq → per-sample delay length.
-            const float curFreq  = smoothedFreq.getNextValue();
-            const float delayLen = juce::jmax(2.0f,
-                (float) currentSampleRate / juce::jmax(20.0f, curFreq) - lpPhaseDelay);
+            const float delayLen = smoothedDelay.getNextValue();
 
             // Per-sample smoothed gain. Eliminates crackle when the feedback knob moves.
             const float curGain = smoothedGain.getNextValue();
@@ -159,9 +160,14 @@ public:
                 // pitch would otherwise resonate up to 1 / (1 - gain), about +36 dB at 75 % feedback and +80 dB at
                 // 100 %. Only the feedback is limited, so 0 % feedback stays an exact passthrough. (No DC blocker
                 // in the loop: its phase lead at the lowest notes would detune the string.)
-                const float out = chans[ch][i] + mu_dsp::softLimit(curGain * lp);
-                buffer[wPos]    = out;
-                chans[ch][i]    = out * outGain;
+                // The excitation entering the loop is high-passed at 15 Hz (outside the loop, so the tuning is untouched): DC in
+                // the input would otherwise integrate to a full-scale offset at high feedback.
+                const float in  = chans[ch][i];
+                const float exc = in - dcIn[ch] + dcCoeff * dcOut[ch];
+                dcIn[ch] = in;  dcOut[ch] = exc;
+                const float ring = mu_dsp::softLimit(curGain * lp);
+                buffer[wPos]    = exc + ring;
+                chans[ch][i]    = (in + ring) * outGain;
                 wPos = (wPos + 1) % bufSize;
             }
         }
@@ -179,6 +185,8 @@ private:
     // Shared across channels — stereo content has the same target pitch/gain.
     // Sample-accurate ramp (one tick per output sample on ch 0; ch 1 reads
     // the current value — inaudible asymmetry).
-    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> smoothedFreq;
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> smoothedDelay;   // the loop's length in samples
+    float dcCoeff = 1.0f, dcIn[2] = {}, dcOut[2] = {};
+    bool  primed = false;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> smoothedGain;
 };

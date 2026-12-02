@@ -89,7 +89,7 @@ public:
                 lastV = v; lastSh = sh; lastR = r;
                 untilUpdate = 32;
             }
-            --untilUpdate;
+            if (untilUpdate > 0) --untilUpdate;   // floored: a long idle run would otherwise overflow and freeze the controls
             for (int ch = 0; ch < nChState; ++ch)
             {
                 const float x = sane(chans[ch][i]);

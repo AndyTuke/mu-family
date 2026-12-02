@@ -50,7 +50,9 @@ public:
 private:
     void updateDelayFromMode();
     void setDelaySamplesLR(float sampL, float sampR);
-    float processDirt(float x) const;
+    static float processDirt(float x, float d) noexcept;
+    // One block of the delay. `inGain` scales the input (0 = run the tail on silence); the output ramps from outGain0 to outGain1.
+    void render(juce::AudioBuffer<float>& buffer, float inGain, float outGain0, float outGain1);
 
     // Delay line length in samples. 4 s at 192 kHz was the old fixed size; that clamped a long sync time
     // (8 quarters at 60 BPM) at high rates, so the length is at least this and at least kMinDelaySeconds
@@ -80,11 +82,20 @@ private:
 
     std::atomic<float> targetDelayL { 0.0f };  // in samples (target); written by prepare and the audio thread
     std::atomic<float> targetDelayR { 0.0f };
-    float smoothedDelayL = 0.0f;  // exponentially smoothed toward target (50ms glide)
-    float smoothedDelayR = 0.0f;
-    float smoothCoeff    = 1.0f;  // per-block smoothing coefficient
+    // Exponentially smoothed toward the target (50 ms glide), in double: in float the glide stalled up to ~3 ms short of a long target.
+    double smoothedDelayL = 0.0;
+    double smoothedDelayR = 0.0;
+    double smoothCoeff    = 1.0;
+    float  paramCoeff     = 1.0f;     // one-pole coefficient for the Feedback and Dirt glides (20 ms)
+    float  fbSmoothed     = 0.45f, dirtSmoothed = 0.0f;
+    float  dcCoeff        = 1.0f;     // the 20 Hz DC blocker in the feedback loop
+    float  dcInL = 0.0f, dcOutL = 0.0f, dcInR = 0.0f, dcOutR = 0.0f;
 
     std::vector<float> bufL, bufR;
     int writePosL = 0, writePosR = 0;
+    // Samples written since the last reset (up to the line length): a read older than this is silence, so reset() never has to
+    // clear the multi-megabyte lines on the audio thread.
+    int filled = 0;
+    bool wasEnabled = true;   // audio thread: the enabled state the last block ran with
     float feedL = 0.0f, feedR = 0.0f;  // feedback state
 };

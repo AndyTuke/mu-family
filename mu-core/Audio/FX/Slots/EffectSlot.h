@@ -85,6 +85,11 @@ private:
     // called from parameterChanged on any thread when a DAW automates eff_algo/bypass.
     std::atomic<int>  algorithmIndex { 0 };
     int               lastRunIdx = -1;   // audio thread: the algorithm processReturn ran last
+    bool              wasEnabled = true;    // audio thread: the enabled state the last block ran with
+    bool              fadeInNext = false;   // audio thread: the block after an algorithm switch fades the newcomer in
+
+    // Runs algorithm `idx` (or the echo) on the buffer, from the one index snapshot the block took.
+    void runAlgorithm(int idx, juce::AudioBuffer<float>& buffer);
     std::atomic<bool> enabled        { true };
     double currentRate    = 44100.0;
     int    currentBlock   = 512;

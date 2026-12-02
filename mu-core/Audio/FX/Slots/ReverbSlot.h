@@ -86,6 +86,12 @@ private:
     static constexpr int MaxPreDelaySamples = 192000 / 10;  // ~100ms at 192kHz
     std::vector<float> preDelayBufL, preDelayBufR;
     int preDelayWrite = 0;
+    // Audio thread: the pre-delay glides to the knob (a jump of the read point was a step at the reverb input), the level ramps
+    // from the last block's, and the enabled state the last block ran with (switching off fades the tail out; on starts clean).
+    float preDelaySmoothed = -1.0f;   // samples; < 0 = snap at the next block
+    float preDelayCoeff    = 0.0f;
+    float lastLevel        = -1.0f;   // < 0 = start at the target
+    bool  wasEnabled       = true;
 
     // Wet work buffers (allocated in prepare, never in process)
     std::vector<float> wetL, wetR;

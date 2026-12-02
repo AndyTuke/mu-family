@@ -38,7 +38,7 @@ public:
     {
         for (auto& z : state) z.fill(0.0f);
         fbState[0] = fbState[1] = 0.0f;
-        phase = 0.0f;
+        phase = 0.0;
         snap = true;
         coeffCountdown = 0;
         coeffFresh = true;
@@ -47,7 +47,10 @@ public:
     void setParams(const Params& p)
     {
         // Whole all-pass pairs, rounded to the nearest even count.
-        numStages = juce::jlimit(2, MaxStages, 2 * juce::roundToInt((float) p.stages * 0.5f));
+        const int newStages = juce::jlimit(2, MaxStages, 2 * juce::roundToInt((float) p.stages * 0.5f));
+        // Stages switched back on start from silence, not from the state they were left with (a stale value clicked).
+        for (int s = numStages; s < newStages; ++s) state[0][(size_t) s] = state[1][(size_t) s] = 0.0f;
+        numStages = newStages;
         offset = p.stereoOffset;
         set(rate, p.rateHz); set(depth, p.depth); set(feedback, p.feedback);
         snap = false;
@@ -63,11 +66,12 @@ public:
         // ramped linearly in between (the sweep is far slower than the step, so the ramp stays within about -60 dB of exact).
         if (coeffCountdown <= 0)
         {
-            const float ahead = rateNow * (float) kCoeffStep / (float) sr;
+            const double ahead = (double) rateNow * kCoeffStep / sr;
             for (int c = 0; c < 2; ++c)
             {
-                if (coeffFresh) coeff[c] = coeffAt(phase + (c == 0 ? 0.0f : offset), depthNow);
-                coeffInc[c] = (coeffAt(phase + ahead + (c == 0 ? 0.0f : offset), depthNow) - coeff[c]) / (float) kCoeffStep;
+                const double off = c == 0 ? 0.0 : (double) offset;
+                if (coeffFresh) coeff[c] = coeffAt(phase + off, depthNow);
+                coeffInc[c] = (coeffAt(phase + ahead + off, depthNow) - coeff[c]) / (float) kCoeffStep;
             }
             coeffFresh = false;
             coeffCountdown = kCoeffStep;
@@ -92,8 +96,8 @@ public:
             fbState[c] = x;
             out[c] = x;
         }
-        phase += rateNow / (float) sr;
-        if (phase >= 1.0f) phase -= 1.0f;
+        phase += (double) rateNow / sr;   // double: in float a slow rate at a high sample rate ran up to 15 % off
+        if (phase >= 1.0) phase -= 1.0;
         wetL = out[0];
         wetR = out[1];
     }
@@ -103,13 +107,13 @@ private:
 
     void set(Smoother& s, float v) { if (snap) s.setCurrentAndTargetValue(v); else s.setTargetValue(v); }
 
-    // The all-pass coefficient for an LFO phase (in turns): the notch sweeps logarithmically from 200 Hz to 4 kHz as the LFO
-    // goes from -1 to +1 at full depth.
-    float coeffAt(float lfoPhase, float depthNow) const noexcept
+    // The all-pass coefficient for an LFO phase (in turns): the all-pass corner sweeps logarithmically from 200 Hz to 4 kHz as the
+    // LFO goes from -1 to +1 at full depth (with 6 stages the first notch sits at about 0.27x the corner).
+    float coeffAt(double lfoPhase, float depthNow) const noexcept
     {
         static constexpr float fMin = 200.0f;
         static constexpr float logRange = 2.9957323f;   // ln(4000 / 200) = ln 20
-        const float lfo     = std::sin(juce::MathConstants<float>::twoPi * lfoPhase);
+        const float lfo     = (float) std::sin(juce::MathConstants<double>::twoPi * lfoPhase);
         const float lfoNorm = 0.5f + 0.5f * lfo * depthNow;   // 0..1
         const float hz      = std::clamp(fMin * std::exp(lfoNorm * logRange), 20.0f, 0.45f * (float) sr);
         const float t       = std::tan(juce::MathConstants<float>::pi * hz / (float) sr);
@@ -124,7 +128,8 @@ private:
     double sr = 44100.0;
     std::array<float, MaxStages> state[2] = {};
     float fbState[2] = {};
-    float phase = 0.0f, offset = 0.0f;
+    double phase = 0.0;
+    float offset = 0.0f;
     int   numStages = 6;
     bool  snap = true;
     Smoother rate, depth, feedback;

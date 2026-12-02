@@ -71,6 +71,8 @@ public:
         smooth = 1.0f - (float) std::exp(-1.0 / (0.15 * sr));   // the tape motor's inertia: about 150 ms to follow a rate change
         loopLp  = 1.0f - (float) std::exp(-2.0 * kPi * 5200.0 / sr);
         loopHp  = 1.0f - (float) std::exp(-2.0 * kPi * 90.0 / sr);
+        gainGlide = 1.0f - (float) std::exp(-1.0 / (0.01 * sr));   // 10 ms: head, spring and Intensity changes
+        springTailSamples = (int) (2.5 * sr);                       // the tank's 2.2 s decay, and a margin
         reset();
         setParameters(params);
         spacing = targetSpacing;
@@ -109,8 +111,17 @@ public:
         for (auto& s : shelfHigh) s.setHighShelf(sr, 3500.0, 12.0 * params.treble);
     }
 
-    // Moves the tape speed to its target at once (the first block after a prepare or reset starts there instead of gliding).
-    void jumpToTarget() noexcept { spacing = targetSpacing; }
+    // Moves the tape speed, the head and spring gains and Intensity to their targets at once (the first block after a prepare or
+    // reset starts there instead of gliding).
+    void jumpToTarget() noexcept
+    {
+        spacing = targetSpacing;
+        const int heads = modeHeads(params.mode);
+        for (int h = 0; h < 3; ++h) headGain[h] = headTarget(heads, h);
+        echoOn      = heads != 0 ? 1.0f : 0.0f;
+        springGain  = modeReverb(params.mode) ? 1.0f : 0.0f;
+        intensitySm = params.intensity;
+    }
 
     // One sample in, the wet pair out.
     void process(float in, float& outL, float& outR) noexcept
@@ -126,21 +137,25 @@ public:
         flutterPhase += 6.3 / sr;  if (flutterPhase >= 1.0) flutterPhase -= 1.0;
         const float move = (float) (0.00028 * sr * std::sin(2.0 * kPi * wowPhase) + 0.00005 * sr * std::sin(2.0 * kPi * flutterPhase));
 
-        // The playback heads: three taps of the loop at one, two and three spacings.
+        // The playback heads: three taps of the loop at one, two and three spacings. Each head's gain glides to its mode target
+        // (1/sqrt(heads) when it sounds), so a Mode change crossfades instead of switching heads in one sample, a click that the
+        // loop would also record and repeat.
         const int heads = modeHeads(params.mode);
-        float sum = 0.0f;
-        int count = 0;
+        float repeats = 0.0f;
         for (int h = 0; h < 3; ++h)
-            if ((heads >> h) & 1) { sum += tap(spacing * (float) (h + 1) + move); ++count; }
-        const float norm = count > 0 ? 1.0f / std::sqrt((float) count) : 0.0f;
-        const float repeats = sum * norm;
+        {
+            headGain[h] += gainGlide * (headTarget(heads, h) - headGain[h]);
+            if (headGain[h] > 1.0e-6f) repeats += tap(spacing * (float) (h + 1) + move) * headGain[h];
+        }
+        echoOn      += gainGlide * ((heads != 0 ? 1.0f : 0.0f) - echoOn);
+        intensitySm += gainGlide * (params.intensity - intensitySm);
 
         // The loop: the repeats are overdriven (drive), lose highs and lows (the tape), and return scaled by Intensity.
         float fb = std::tanh(repeats * (1.0f + 5.0f * params.drive)) / (1.0f + 1.5f * params.drive);
         lpState += loopLp * (fb - lpState);
         hpState += loopHp * (lpState - hpState);
         fb = lpState - hpState;
-        float next = in + fb * params.intensity * 1.05f;
+        float next = in + fb * intensitySm * 1.05f;
         next = std::tanh(next * 0.9f) / 0.9f;                          // the tape saturates before the loop can run away
         if (std::abs(next) < 1.0e-20f) next = 0.0f;                    // flush denormals out of the recirculating tail
         line[(size_t) write] = next;
@@ -149,15 +164,20 @@ public:
         // Hiss under the repeats, then the echo level.
         rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
         const float noise = ((float) (rng & 0xffff) / 32768.0f - 1.0f) * 0.004f * params.hiss * params.hiss;
-        const float echoOut = (count > 0 ? (repeats + noise) : 0.0f) * params.echo;
+        const float echoOut = (repeats + noise * echoOn) * params.echo;
 
         // The spring takes the input, outside the tape loop, in the modes that have it.
         float rl = 0.0f, rr = 0.0f;
-        // In the other modes the tank sleeps (it is most of the engine's cost) and starts clean when a spring mode is chosen again.
-        if (modeReverb(params.mode))
+        // The spring's send glides with the mode, so its tail rings out after a change to a mode without it; once that tail has
+        // decayed the tank sleeps (it is most of the engine's cost) and starts clean when a spring mode is chosen again.
+        const bool springMode = modeReverb(params.mode);
+        springGain += gainGlide * ((springMode ? 1.0f : 0.0f) - springGain);
+        if (springMode || springGain > 1.0e-5f) springTailLeft = springTailSamples;
+        else if (springTailLeft > 0) --springTailLeft;
+        if (springTailLeft > 0)
         {
             if (! springAwake) { spring.reset(); springAwake = true; }
-            spring.process(in, rl, rr);
+            spring.process(in * springGain, rl, rr);
             rl *= params.reverb * 2.0f; rr *= params.reverb * 2.0f;
         }
         else springAwake = false;
@@ -231,6 +251,14 @@ private:
     std::array<Shelf, 2> shelfLow, shelfHigh;
     SpringReverb spring;
     bool springAwake = true;   // false while a mode without the spring runs; the tank is cleared when it wakes
+    int  springTailLeft = 0, springTailSamples = 0;   // samples the tank keeps running after its send reached 0
+    float headGain[3] = {}, echoOn = 0.0f, springGain = 0.0f, intensitySm = 0.0f, gainGlide = 1.0f;
+    static float headTarget(int heads, int h) noexcept
+    {
+        if (((heads >> h) & 1) == 0) return 0.0f;
+        const int count = (heads & 1) + ((heads >> 1) & 1) + ((heads >> 2) & 1);
+        return 1.0f / std::sqrt((float) count);
+    }
 };
 
 }

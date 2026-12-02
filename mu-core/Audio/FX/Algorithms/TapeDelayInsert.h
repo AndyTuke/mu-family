@@ -3,6 +3,7 @@
 #include "InsertAlgorithmBase.h"
 #include "FxUse.h"
 #include "DelayMemory.h"
+#include "InsertSupport.h"
 #include <cmath>
 #include <vector>
 
@@ -58,10 +59,12 @@ public:
         if (mem.empty()) return;
         const int nChState = juce::jmin(nCh, 2);   // state for two channels; extra channels pass through
         // Slot 0 = Time 20..1000 ms (log), 1 = Feedback 0..110 %, 2 = Mix 0..100 %, 3 = Wear 0..100 %.
-        const float timeMs = juce::jlimit(20.0f, 1000.0f, insertSlot(p, 0));
-        const float fbAmt  = juce::jlimit(0.0f, 1.1f, insertSlot(p, 1) * 0.01f);
-        const float mixAmt = juce::jlimit(0.0f, 1.0f, insertSlot(p, 2) * 0.01f);
-        const float wear   = juce::jlimit(0.0f, 1.0f, insertSlot(p, 3) * 0.01f);
+        // Each through finiteOr: a NaN passes jlimit and a NaN delay would send the wrap loops round billions of times.
+        using mu_audio::insert_support::finiteOr;
+        const float timeMs = juce::jlimit(20.0f, 1000.0f, finiteOr(insertSlot(p, 0), 250.0f));
+        const float fbAmt  = juce::jlimit(0.0f, 1.1f, finiteOr(insertSlot(p, 1), 0.0f) * 0.01f);
+        const float mixAmt = juce::jlimit(0.0f, 1.0f, finiteOr(insertSlot(p, 2), 0.0f) * 0.01f);
+        const float wear   = juce::jlimit(0.0f, 1.0f, finiteOr(insertSlot(p, 3), 0.0f) * 0.01f);
 
         float targetDelay = timeMs * 0.001f * (float) sr;
         if (p.insertSync)
@@ -79,7 +82,7 @@ public:
         mix.setTargetValue(mixAmt);
 
         // One-pole glide of the delay length (~120 ms): the tape-speed pitch bend when Time moves.
-        const float glide = 1.0f - std::exp(-1.0f / (0.12f * (float) sr));
+        const double glide = 1.0 - std::exp(-1.0 / (0.12 * sr));
 
         // Loop filter coefficients from Wear: the treble cut falls from 9 kHz to 2.5 kHz and the saturation drive rises.
         const float twoPi = juce::MathConstants<float>::twoPi;
@@ -88,17 +91,25 @@ public:
         const float hpA   = 1.0f - std::exp(-twoPi * 90.0f / (float) sr);
         const float satG  = 1.0f + wear * 1.5f;
 
-        // Wow and flutter depth as a fraction of the delay (a longer delay is a longer tape run, so it wobbles more).
+        // Wow and flutter depth as a fraction of the delay, up to kWobbleCapSeconds of delay: a longer tape run wobbles more,
+        // but past that the pitch swing (which grows with the depth in samples) went to semitones at long delays.
         const float wowDepth     = wear * 0.0035f;
         const float flutterDepth = wear * 0.0009f;
+        const float wobbleBase   = (float) (kWobbleCapSeconds * sr);
+        const float maxWobble    = (wowDepth + 2.5f * flutterDepth) * wobbleBase;
+        // The longest delay leaves room for the wobble's swing, so its top is never clipped at the end of the line.
+        targetDelay = juce::jmin(targetDelay, (float) (size - 8) - maxWobble);
         const float wowInc       = 0.6f / (float) sr;
         const float flutterInc   = 7.0f / (float) sr;
         const float driftA       = 1.0f - std::exp(-twoPi * 3.0f / (float) sr);
+        const int   driftHoldLen = juce::jmax(1, (int) (sr / 3.0));   // a new random drift target three times a second
 
         auto chans = buf.getArrayOfWritePointers();
         for (int i = 0; i < ns; ++i)
         {
             timeSmoothed += (targetDelay - timeSmoothed) * glide;
+            const float wobbleScale = juce::jmin((float) timeSmoothed, wobbleBase);
+            if (--driftCount <= 0) { driftCount = driftHoldLen; driftTarget[0] = nextNoise(0); driftTarget[1] = nextNoise(1); }
             const float f = fb.getNextValue();
             const float m = mix.getNextValue();
             wowPhase += wowInc;           if (wowPhase >= 1.0f)     wowPhase -= 1.0f;
@@ -110,14 +121,17 @@ public:
                 const float off = ch == 0 ? 0.0f : 0.31f;
                 const float wow = std::sin(twoPi * (wowPhase + off));
                 const float flu = std::sin(twoPi * (flutterPhase + off * 1.7f));
-                drift[ch] += (nextNoise(ch) - drift[ch]) * driftA;
-                const float wobble = 1.0f + wowDepth * wow + flutterDepth * (flu + 1.5f * drift[ch]);
-                const float d = juce::jlimit(4.0f, (float) (size - 8), timeSmoothed * wobble);
+                // Slow random drift: a held random target, smoothed at 3 Hz (white noise through the same pole was ~1e-5 deep).
+                drift[ch] += (driftTarget[ch] - drift[ch]) * driftA;
+                const float wobble = wobbleScale * (wowDepth * wow + flutterDepth * (flu + 1.5f * drift[ch]));
+                const float d = juce::jlimit(4.0f, (float) (size - 8), (float) timeSmoothed + wobble);
 
-                // Read d samples behind the write head with a 4-point Hermite interpolator.
-                const float rp = (float) write - d;
-                const int   i1 = (int) std::floor(rp);
-                const float fr = rp - (float) i1;
+                // Read d samples behind the write head with a 4-point Hermite interpolator. Whole and fractional delay are split
+                // before the write index is involved, so the fraction keeps full precision on the long line.
+                const int   di = (int) d;
+                int         i1 = write - di - 1;
+                float       fr = 1.0f - (d - (float) di);
+                if (fr >= 1.0f) { i1 += 1; fr = 0.0f; }
                 const float* l = line[ch];
                 const float y0 = l[(size_t) wrap(i1 - 1)], y1 = l[(size_t) wrap(i1)],
                             y2 = l[(size_t) wrap(i1 + 1)], y3 = l[(size_t) wrap(i1 + 2)];
@@ -159,7 +173,11 @@ private:
     mu_audio::DelayMemory mem;                     // both channels' lines, back to back
     float* line[2] = { nullptr, nullptr };
     float  hpState[2] = {}, lp1[2] = {}, lp2[2] = {}, drift[2] = {};
-    float  wowPhase = 0.0f, flutterPhase = 0.0f, timeSmoothed = 0.0f;
+    float  wowPhase = 0.0f, flutterPhase = 0.0f;
+    double timeSmoothed = 0.0;   // double: a float glide stalled short of a long target
+    float  driftTarget[2] = {};
+    int    driftCount = 0;
+    static constexpr double kWobbleCapSeconds = 0.25;
     unsigned int rng[2] = { 0x9e3779b9u, 0x7f4a7c15u };
     bool   started = false;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> fb, mix;

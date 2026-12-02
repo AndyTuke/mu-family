@@ -29,6 +29,7 @@ public:
         logFreqSm.reset(sr, 0.015);
         fbSm.reset(sr, 0.015);
         mixSm.reset(sr, 0.015);
+        dampSm.reset(sr, 0.015);
         reset();
     }
 
@@ -56,8 +57,10 @@ public:
             logFreqSm.setCurrentAndTargetValue(std::log2(freq));
             fbSm.setCurrentAndTargetValue(fb);
             mixSm.setCurrentAndTargetValue(mix);
+            dampSm.setCurrentAndTargetValue(damp);
             primed = true;
         }
+        dampSm.setTargetValue(damp);
         logFreqSm.setTargetValue(std::log2(freq));
         fbSm.setTargetValue(fb);
         mixSm.setTargetValue(mix);
@@ -75,21 +78,23 @@ public:
         }
         wasActive = true;
 
-        // The damping cut-off runs 20 kHz -> 800 Hz exponentially; it is a block-rate coefficient.
-        const float cutoff = juce::jmin(20000.0f * std::pow(800.0f / 20000.0f, damp), 0.45f * (float) sr);
-        // Damping 0 means no filter in the loop at all (a fades in over the first 10 %), so the open comb is a pure delay loop.
-        const float a = std::exp(-juce::MathConstants<float>::twoPi * cutoff / (float) sr) * juce::jmin(1.0f, damp * 10.0f);
-
         auto chans = buf.getArrayOfWritePointers();
+        float a = dampingCoeff(dampSm.getCurrentValue());
         updateDelay(std::exp2(logFreqSm.getCurrentValue()), a);
-        // Per sample: while Freq glides refresh the delay every 8 samples, read the loop, add the input, store, and mix the normalised wet.
+        // Per sample: while Freq or Damping glides refresh the filter and delay every 8 samples, read the loop, add the input, store,
+        // and mix the normalised wet.
         for (int i = 0; i < ns; ++i)
         {
             const float g = fbSm.getNextValue();
             const float m = mixSm.getNextValue();
             const float lf = logFreqSm.getNextValue();
-            if (logFreqSm.isSmoothing() && (i & 7) == 0)
+            const bool dampMoving = dampSm.isSmoothing();
+            const float dv = dampSm.getNextValue();
+            if ((logFreqSm.isSmoothing() || dampMoving) && (i & 7) == 0)
+            {
+                a = dampingCoeff(dv);
                 updateDelay(std::exp2(lf), a);
+            }
             const float wetGain = std::sqrt(juce::jmax(0.0f, 1.0f - g * g));
             for (int ch = 0; ch < nChState; ++ch)
             {
@@ -111,10 +116,18 @@ public:
             }
             writePos = wrap(writePos + 1);
         }
-        updateDelay(std::exp2(logFreqSm.getCurrentValue()), a);
+        updateDelay(std::exp2(logFreqSm.getCurrentValue()), dampingCoeff(dampSm.getCurrentValue()));
     }
 
 private:
+    // The damping pole for a Damping amount: the cut-off runs 20 kHz -> 800 Hz exponentially, and Damping 0 means no filter in the
+    // loop at all (the pole fades in over the first 10 %), so the open comb is a pure delay loop.
+    float dampingCoeff(float damp) const noexcept
+    {
+        const float cutoff = juce::jmin(20000.0f * std::pow(800.0f / 20000.0f, damp), 0.45f * (float) sr);
+        return std::exp(-juce::MathConstants<float>::twoPi * cutoff / (float) sr) * juce::jmin(1.0f, damp * 10.0f);
+    }
+
     int wrap(int idx) const noexcept
     {
         while (idx < 0) idx += ringSize;
@@ -122,12 +135,14 @@ private:
         return idx;
     }
 
-    // Recomputes the integer and fractional read position (and the Lagrange weights) for a pitch in Hz: the loop's own delay,
-    // the damping filter's group delay at that pitch, is taken off so the sounding pitch is the knob value.
+    // Recomputes the integer and fractional read position (and the Lagrange weights) for a pitch in Hz: the damping filter's
+    // phase delay at that pitch is taken off so the sounding pitch is the knob value. A feedback comb rings where the loop phase is
+    // whole turns, so it is the phase delay, atan2(a sin w, 1 - a cos w) / w for (1-a) / (1 - a z^-1), that counts (the group
+    // delay used before left the ring up to a semitone flat with Damping up).
     void updateDelay(float hz, float a) noexcept
     {
         const float w = juce::MathConstants<float>::twoPi * hz / (float) sr;
-        const float lpDelay = (a * std::cos(w) - a * a) / (1.0f - 2.0f * a * std::cos(w) + a * a);
+        const float lpDelay = w > 0.0f ? std::atan2(a * std::sin(w), 1.0f - a * std::cos(w)) / w : 0.0f;
         float d = (float) sr / hz - lpDelay;
         d = juce::jlimit(2.0f, (float) (ringSize - 6), d);
         delayInt = (int) std::floor(d);
@@ -147,6 +162,6 @@ private:
     float  c0 = 0.0f, c1 = 1.0f, c2 = 0.0f, c3 = 0.0f;
     bool   primed = false;
     bool   wasActive = true;
-    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> logFreqSm, fbSm, mixSm;
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> logFreqSm, fbSm, mixSm, dampSm;
 };
 }  // namespace mu_audio

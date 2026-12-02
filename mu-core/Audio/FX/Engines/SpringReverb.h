@@ -11,6 +11,9 @@
 // feedback loop of a delay line, a chain of first-order all-pass sections (the dispersion) and a damping low-pass; a slow
 // random wobble of the delay breaks up the static comb. After Valimaki, Parker and Abel, "Parametric Spring Reverberation
 // Effect", JAEC 2010, and Parker, "Efficient Dispersion Generation Structures for Spring Reverb Emulation", EURASIP 2011.
+// The dispersion is designed at 48 kHz; at higher rates each all-pass is stretched to A(z^K), K = rate / 48 kHz, so the chirp keeps
+// its length in time (Parker 2011's stretched all-pass) and the wobble is scaled to time too. The stretched sections repeat their
+// response above 24 kHz, where the input band limit (5.5 kHz) leaves nothing to disperse.
 // Mono in, a stereo pair out (each branch mostly to one side with a little cross-feed). Header-only; prepare() allocates,
 // process() never does. Every setter is safe to call between samples (the values are smoothed where a jump would click).
 namespace mu_core
@@ -24,7 +27,13 @@ public:
     {
         sr = sampleRate > 0.0 ? sampleRate : 44100.0;
         const int size = (int) (sr * kMaxRoundTripSec * kBranchRatio[1]) + 16;
-        for (auto& b : branch) b.line.assign((size_t) size, 0.0f);
+        stretch = std::max(1, (int) std::lround(sr / 48000.0));
+        for (auto& b : branch)
+        {
+            b.line.assign((size_t) size, 0.0f);
+            b.apX.assign((size_t) (kStages * stretch), 0.0f);
+            b.apY.assign((size_t) (kStages * stretch), 0.0f);
+        }
         lowCutCoeff = 1.0f - (float) std::exp(-2.0 * 3.14159265358979323846 * kLowCutHz / sr);
         inLpCoeff   = 1.0f - (float) std::exp(-2.0 * 3.14159265358979323846 * kInputBandHz / sr);
         smoothCoeff = 1.0f - (float) std::exp(-1.0 / (0.02 * sr));
@@ -43,8 +52,9 @@ public:
             b.lp = 0.0f;
             b.wobble = 0.0f; b.wobbleTarget = 0.0f; b.wobbleCount = 0;
             b.rng = 0x9e3779b9u + (uint32_t) i * 0x7f4a7c15u;
-            for (auto& s : b.apX) s = 0.0f;
-            for (auto& s : b.apY) s = 0.0f;
+            std::fill(b.apX.begin(), b.apX.end(), 0.0f);
+            std::fill(b.apY.begin(), b.apY.end(), 0.0f);
+            b.apPos = 0;
         }
         lowCutState = inLpState = 0.0f;
     }
@@ -64,8 +74,9 @@ public:
         for (int i = 0; i < 2; ++i)
         {
             Branch& b = branch[(size_t) i];
-            // The dispersion's own delay counts toward the round trip: at DC each stage delays (1-a)/(1+a) samples.
-            const float dcDelay = kStages * (1.0f - apCoeff) / (1.0f + apCoeff);
+            // The dispersion's own delay counts toward the round trip: at DC each stage delays (1-a)/(1+a) samples (K times that
+            // when stretched).
+            const float dcDelay = (float) (kStages * stretch) * (1.0f - apCoeff) / (1.0f + apCoeff);
             const float total = roundTripSec * kBranchRatio[(size_t) i] * (float) sr;
             b.targetDelay = std::max(8.0f, total - dcDelay);
             // Loop gain so the loop falls 60 dB in decaySec: g = 10^(-3 * roundTrip / RT60).
@@ -106,7 +117,8 @@ private:
         std::vector<float> line;
         int write = 0;
         float lp = 0.0f;
-        std::array<float, kStages> apX {}, apY {};
+        std::vector<float> apX, apY;   // each stage's last K inputs and outputs, stage-major (s * K + slot)
+        int apPos = 0;                 // the slot (0..K-1) holding the values K samples back
         float delay = 0.0f, gain = 0.0f, ap = -0.4f, lpCoeff = 0.5f;   // smoothed values in use
         float targetDelay = 0.0f, targetGain = 0.0f, targetAp = -0.4f, targetLp = 0.5f;
         float wobble = 0.0f, wobbleTarget = 0.0f;
@@ -132,10 +144,10 @@ private:
         if (--b.wobbleCount <= 0)
         {
             b.rng ^= b.rng << 13; b.rng ^= b.rng >> 17; b.rng ^= b.rng << 5;
-            b.wobbleTarget = kWobbleDepth * ((float) (b.rng & 0xffff) / 32768.0f - 1.0f);
-            b.wobbleCount = kWobbleBlock;
+            b.wobbleTarget = kWobbleDepth * (float) stretch * ((float) (b.rng & 0xffff) / 32768.0f - 1.0f);
+            b.wobbleCount = kWobbleBlock * stretch;
         }
-        b.wobble += 0.0005f * (b.wobbleTarget - b.wobble);
+        b.wobble += (0.0005f / (float) stretch) * (b.wobbleTarget - b.wobble);
 
         // Read the line at the wobbled delay (linear interpolation).
         const int size = (int) b.line.size();
@@ -148,14 +160,16 @@ private:
         const int i1 = i0 + 1 >= size ? 0 : i0 + 1;
         float v = b.line[(size_t) i0] + f * (b.line[(size_t) i1] - b.line[(size_t) i0]);
 
-        // Dispersion: a chain of first-order all-passes, y[n] = a*x[n] + x[n-1] - a*y[n-1].
+        // Dispersion: a chain of first-order all-passes stretched by K, y[n] = a*x[n] + x[n-K] - a*y[n-K].
         for (int s = 0; s < kStages; ++s)
         {
+            const size_t k = (size_t) (s * stretch + b.apPos);
             const float in = v;
-            v = b.ap * in + b.apX[(size_t) s] - b.ap * b.apY[(size_t) s];
-            b.apX[(size_t) s] = in;
-            b.apY[(size_t) s] = v;
+            v = b.ap * in + b.apX[k] - b.ap * b.apY[k];
+            b.apX[k] = in;
+            b.apY[k] = v;
         }
+        if (++b.apPos >= stretch) b.apPos = 0;
 
         // Damping low-pass, then the loop gain; the result is both this branch's output and its feedback.
         b.lp += b.lpCoeff * (v - b.lp);
@@ -168,6 +182,7 @@ private:
     }
 
     double sr = 44100.0;
+    int   stretch = 1;   // K: the all-pass stretch, round(rate / 48 kHz)
     float decaySec = 2.0f, tone = 0.5f, drip = 0.5f, tension = 0.5f;
     float lowCutCoeff = 0.0f, inLpCoeff = 0.0f, smoothCoeff = 0.0f;
     float lowCutState = 0.0f, inLpState = 0.0f;

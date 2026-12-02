@@ -44,9 +44,13 @@ public:
         // Floor of 2 samples so the Hermite taps never reach the oldest slot; a NaN fails the test and takes the floor.
         if (! (delaySamples >= 2.0f)) delaySamples = 2.0f;
         const float d  = std::min(delaySamples, (float) (size - 4));
-        const float rp = (float) write - d;
-        const int   i1 = (int) std::floor(rp);
-        const float fr = rp - (float) i1;
+        // Whole and fractional delay are split before the write index is involved, so the fraction keeps full precision on a
+        // long line (write - d in float quantised it to 1/64 .. 1/8 sample).
+        const int   di = (int) d;
+        const float fd = d - (float) di;
+        int   i1 = write - di - 1;
+        float fr = 1.0f - fd;
+        if (fr >= 1.0f) { i1 += 1; fr = 0.0f; }
         const float y0 = buf[(size_t) wrap(i1 - 1)], y1 = buf[(size_t) wrap(i1)],
                     y2 = buf[(size_t) wrap(i1 + 1)], y3 = buf[(size_t) wrap(i1 + 2)];
         const float c1 = 0.5f * (y2 - y0), c2 = y0 - 2.5f * y1 + 2.0f * y2 - 0.5f * y3,

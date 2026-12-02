@@ -218,7 +218,8 @@ public:
     // The gain a strip applied at the end of its last block, so a fader step, a pan move or a mute / unmute
     // ramps across the next block instead of stepping (audio thread only). `primed` is false until the strip's
     // first block, which starts at its target.
-    struct GainRamp { float l = 1.0f, r = 1.0f; bool primed = false; };
+    // A strip's last gains: fader / pan (l, r) and its three FX sends, so the next block ramps from them.
+    struct GainRamp { float l = 1.0f, r = 1.0f; bool primed = false; float send[3] = {}; bool sendPrimed = false; };
     mu_core::FlatArray<GainRamp> channelRamp, busRamp;
     GainRamp returnRamp[3];   // effect, delay, reverb returns
     bool     prevAnyReturnSolo = false;   // audio thread: last block's return-solo state (the dry path fades on a change)
@@ -497,4 +498,8 @@ private:
                               float level, float pan, int numSamples);
     // The same, ramping from the gain the strip ended its last block on (`ramp`) to this block's target.
     static void  applyPanGainRamped(juce::AudioBuffer<float>& buf, float level, float pan, int numSamples, GainRamp& ramp);
+    // Adds a strip to the effect / delay / reverb send buses, each gain ramped from the strip's last block (a send moved or
+    // modulated would otherwise step once per block, a zipper the delay then repeats).
+    void addSendsRamped(const juce::AudioBuffer<float>& src, int numOutCh, int numSamples, GainRamp& ramp,
+                        float sEff, float sDly, float sRev);
 };

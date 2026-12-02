@@ -20,7 +20,7 @@ class TapeSpringInsert : public InsertAlgorithmBase
 public:
     static constexpr mu_audio::FxUse kUse = mu_audio::FxUse::Insert;
 
-    void prepare(double sampleRate, int) override { engine.prepare(sampleRate, lent); started = false; }
+    void prepare(double sampleRate, int) override { engine.prepare(sampleRate, lent); mixSm.reset(sampleRate, 0.02); started = false; }
     size_t sharedMemoryNeeded(double sampleRate) const override { return mu_core::TapeSpringEcho::floatsNeeded(sampleRate); }
     void useSharedMemory(juce::Span<float> memory) override { lent = memory; }
     void reset() override { engine.reset(); started = false; }
@@ -39,6 +39,7 @@ public:
         const float mix = juce::jlimit(0.0f, 1.0f, insertSlot(p, 3) * 0.01f);
         e.echo = 1.0f; e.reverb = 0.7f;
         engine.setParameters(e);
+        setSmoothed(mixSm, mix, started);   // Mix glides (20 ms), so a modulated Mix does not step once a block
         if (! started) { engine.jumpToTarget(); started = true; }   // the first block starts at this tape speed, with no glide
 
         auto chans = buf.getArrayOfWritePointers();
@@ -49,8 +50,9 @@ public:
             if (nCh > 1) mono += chans[1][i];
             float wl, wr;
             engine.process(mono * inGain, wl, wr);
-            chans[0][i] += wl * mix;
-            if (nCh > 1) chans[1][i] += wr * mix;
+            const float m = mixSm.getNextValue();
+            chans[0][i] += wl * m;
+            if (nCh > 1) chans[1][i] += wr * m;
         }
     }
 
@@ -58,4 +60,5 @@ private:
     juce::Span<float>       lent;   // the InsertProcessor's shared delay memory, when it lends some
     mu_core::TapeSpringEcho engine;
     bool started = false;
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> mixSm;
 };

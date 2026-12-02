@@ -11,10 +11,13 @@
 //   - Pitch     -12..+12 semitones.
 //   - Time      20 ms..1 s between repeats. With the insert's Sync on it is 1..16 sixteenth notes of the tempo instead
 //               (the knob's range in sixteen equal steps). It is glided, not jumped.
-//   - Feedback  0..95 %; the fed-back signal passes through tanh so the loop cannot run away.
+//   - Feedback  0..95 %; the fed-back signal (not the dry input) passes through tanh so the loop cannot run away.
 //   - Mix       dry/wet crossfade.
 // The shifter is the classic two-head delay-line pitch shifter: two read heads half a window apart sweep through a short
 // buffer at a speed that changes the playback rate, each faded in and out with a Hann window so the jump back is inaudible.
+// The heads add half a window (30 ms) of delay on average, so the line is read that much earlier and a repeat lands on Time
+// (Time under 30 ms is 30 ms). At 0 semitones the shifter is crossfaded out for a plain read of the line: frozen heads would
+// sum two taps 30 ms apart, a comb on every repeat.
 class PitchDelayInsert : public InsertAlgorithmBase
 {
 public:
@@ -31,6 +34,7 @@ public:
         for (auto& s : shifter) s.prepare(winSamples);
         fb.reset(sr, 0.02);
         mix.reset(sr, 0.02);
+        plain.reset(sr, 0.02);
         reset();
     }
 
@@ -47,6 +51,7 @@ public:
         started = false;
         fb.setCurrentAndTargetValue(0.0f);
         mix.setCurrentAndTargetValue(0.0f);
+        plain.setCurrentAndTargetValue(0.0f);
     }
 
     void process(juce::AudioBuffer<float>& buf, int ns, int nCh,
@@ -67,14 +72,17 @@ public:
             const int n = mu_ui::insertSyncStepFromNorm(p.insertParam[1]);
             target = juce::jmin((float) (n * mu_ui::insertSixteenthSeconds(tempoBpm) * sr), (float) (line[0].capacity() - 8));
         }
+        const float plainTarget = semis == 0.0f ? 1.0f : 0.0f;
         if (! started)
         {
             timeSmoothed = target; started = true;
-            fb.setCurrentAndTargetValue(fbAmt); mix.setCurrentAndTargetValue(mixAmt);
+            fb.setCurrentAndTargetValue(fbAmt); mix.setCurrentAndTargetValue(mixAmt); plain.setCurrentAndTargetValue(plainTarget);
         }
         fb.setTargetValue(fbAmt);
         mix.setTargetValue(mixAmt);
-        const float glide = 1.0f - std::exp(-1.0f / (0.08f * (float) sr));
+        plain.setTargetValue(plainTarget);
+        const double glide = 1.0 - std::exp(-1.0 / (0.08 * sr));
+        const double headOffset = 0.5 * (double) winSamples;   // the heads' mean delay
 
         auto chans = buf.getArrayOfWritePointers();
         for (int i = 0; i < ns; ++i)
@@ -82,12 +90,18 @@ public:
             timeSmoothed += (target - timeSmoothed) * glide;
             const float f = fb.getNextValue();
             const float m = mix.getNextValue();
+            const float pl = plain.getNextValue();
+            const float shiftRead = (float) juce::jmax(2.0, timeSmoothed - headOffset);
+            const float plainRead = (float) juce::jmax(2.0 + headOffset, timeSmoothed);
+            // Fully plain (0 st, settled): the shifter restarts from its centred phase, so leaving 0 st starts from a clean head.
+            if (pl >= 1.0f) for (auto& sh : shifter) sh.centre();
             for (int ch = 0; ch < nChState; ++ch)
             {
                 const float in = chans[ch][i];
-                const float shifted = shifter[ch].process(line[ch].read(timeSmoothed), ratio);
-                line[ch].push(std::tanh(in + shifted * f));
-                chans[ch][i] = in * (1.0f - m) + shifted * m;
+                float wet = pl < 1.0f ? shifter[ch].process(line[ch].read(shiftRead), ratio) : 0.0f;
+                if (pl > 0.0f) wet += (line[ch].read(plainRead) - wet) * pl;
+                line[ch].push(in + std::tanh(wet * f));
+                chans[ch][i] = in * (1.0f - m) + wet * m;
             }
         }
     }
@@ -103,6 +117,8 @@ private:
             clear();
         }
         void clear() { std::fill(buf.begin(), buf.end(), 0.0f); write = 0; phase = 0.0f; }
+        // Puts the heads back to the start (one head at half a window, full weight) without clearing the buffer.
+        void centre() noexcept { phase = 0.0f; }
 
         float process(float x, float ratio) noexcept
         {
@@ -110,7 +126,9 @@ private:
             buf[(size_t) write] = x;
             // Each head's delay sweeps 0..win; its speed (1 - ratio) samples per sample is what shifts the pitch.
             const float p1 = phase, p2 = phase + 0.5f >= 1.0f ? phase - 0.5f : phase + 0.5f;
-            const float y = tap(p1 * (float) win, size) * hann(p1) + tap(p2 * (float) win, size) * hann(p2);
+            // The heads are half a cycle apart, so their Hann weights sum to 1: one sin serves both.
+            const float h1 = hann(p1);
+            const float y = tap(p1 * (float) win, size) * h1 + tap(p2 * (float) win, size) * (1.0f - h1);
             phase += (1.0f - ratio) / (float) win;
             if (phase >= 1.0f) phase -= 1.0f;
             if (phase < 0.0f)  phase += 1.0f;
@@ -144,7 +162,8 @@ private:
     juce::Span<float>      lent;   // the InsertProcessor's shared delay memory, when it lends some
     mu_audio::ModDelayLine line[2];
     Shifter shifter[2];
-    float  timeSmoothed = 0.0f;
+    double timeSmoothed = 0.0;   // double: a float glide stalled short of a long target
     bool   started = false;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> fb, mix;
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> plain;   // 1 = the shifter crossfaded out (0 st)
 };

@@ -88,6 +88,16 @@ private:
     int lastIdx = -1;   // audio thread: the algorithm that ran last block (a switch resets the newly selected one)
     bool lastBlockNonFinite = false;
 
+    // Algorithm switch without a hard cut, and never two algorithms in one block: the switch block runs the old algorithm on its
+    // own last parameters and crossfades it to the dry input; the next block crossfades the newcomer in from the dry input.
+    juce::AudioBuffer<float> bridgeDry;   // the dry input of a bridge block, allocated in prepare
+    VoiceParams lastParams;               // the parameters the last block ran with
+    bool fadeInPending = false;
+    // Runs one algorithm (and the post-drive tone) on the buffer; returns its gain reduction.
+    float runAlgorithm(int idx, juce::AudioBuffer<float>& buf, int ns, int nCh, const VoiceParams& p);
+    // Crossfades the buffer (wet) with bridgeDry: the dry share ramps from dry0 to dry1 over the block.
+    void blendDry(juce::AudioBuffer<float>& buf, int ns, int nCh, float dry0, float dry1) noexcept;
+
     // Post-drive tone filter — runs after the algorithm dispatch ONLY for
     // insertAlgo < 6, where p.insertTone is interpreted as a 1-pole LP cutoff.
     // EQ (6), Compressor/Limiter (7, 8), RingMod (9), TapeSat (10), Overdrive (14) repurpose

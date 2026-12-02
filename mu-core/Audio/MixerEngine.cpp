@@ -117,10 +117,29 @@ void MixerEngine::clearPeak(std::atomic<float>& both, std::atomic<float>& left, 
 
 bool MixerEngine::hasSignal(const juce::AudioBuffer<float>& buf, int numSamples)
 {
+    // A non-finite magnitude counts as signal (NaN > x is false), so a poisoned buffer reaches the containment probes instead of
+    // being skipped as silent.
     for (int c = 0; c < buf.getNumChannels(); ++c)
-        if (buf.getMagnitude(c, 0, numSamples) > 1e-9f)
+        if (! (buf.getMagnitude(c, 0, numSamples) <= 1e-9f))
             return true;
     return false;
+}
+
+void MixerEngine::addSendsRamped(const juce::AudioBuffer<float>& src, int numOutCh, int numSamples, GainRamp& ramp,
+                                 float sEff, float sDly, float sRev)
+{
+    const float target[3] = { sEff, sDly, sRev };
+    juce::AudioBuffer<float>* dest[3] = { &effectSendBuf, &delaySendBuf, &reverbSendBuf };
+    for (int k = 0; k < 3; ++k)
+    {
+        const float g0 = ramp.sendPrimed ? ramp.send[k] : target[k];   // a strip's first block starts at its target
+        const float g1 = target[k];
+        if (g0 > 0.0f || g1 > 0.0f)
+            for (int c = 0; c < numOutCh; ++c)
+                dest[k]->addFromWithRamp(c, 0, src.getReadPointer(c), numSamples, g0, g1);
+        ramp.send[k] = g1;
+    }
+    ramp.sendPrimed = true;
 }
 
 void MixerEngine::applyPanGain(juce::AudioBuffer<float>& buf,
@@ -409,18 +428,10 @@ void MixerEngine::processBlock(juce::AudioBuffer<float>&    output,
             if (prevBus != chBus[r]) { routeTo(prevBus, 1.0f, 0.0f); routeTo(chBus[r], 0.0f, 1.0f); }
             else                     routeTo(chBus[r], 1.0f, 1.0f);
 
-            const float sEff = ChannelState::effective(ch.sendEffect, ch.sendEffectMod);
-            const float sDly = ChannelState::effective(ch.sendDelay,  ch.sendDelayMod);
-            const float sRev = ChannelState::effective(ch.sendReverb, ch.sendReverbMod);
-            if (sEff > 0.0f)
-                for (int c = 0; c < numOutCh; ++c)
-                    effectSendBuf.addFrom(c, 0, buf, c, 0, numSamples, sEff);
-            if (sDly > 0.0f)
-                for (int c = 0; c < numOutCh; ++c)
-                    delaySendBuf.addFrom(c, 0, buf, c, 0, numSamples, sDly);
-            if (sRev > 0.0f)
-                for (int c = 0; c < numOutCh; ++c)
-                    reverbSendBuf.addFrom(c, 0, buf, c, 0, numSamples, sRev);
+            addSendsRamped(buf, numOutCh, numSamples, ramp,
+                           ChannelState::effective(ch.sendEffect, ch.sendEffectMod),
+                           ChannelState::effective(ch.sendDelay,  ch.sendDelayMod),
+                           ChannelState::effective(ch.sendReverb, ch.sendReverbMod));
         }
         else
         {
@@ -513,18 +524,10 @@ void MixerEngine::processBlock(juce::AudioBuffer<float>&    output,
             for (int c = 0; c < numOutCh; ++c)
                 output.addFromWithRamp(c, 0, buf.getReadPointer(c), numSamples, dryG0, dryG1);
 
-        const float sEff = ChannelState::effective(bus.sendEffect, bus.sendEffectMod);
-        const float sDly = ChannelState::effective(bus.sendDelay,  bus.sendDelayMod);
-        const float sRev = ChannelState::effective(bus.sendReverb, bus.sendReverbMod);
-        if (sEff > 0.0f)
-            for (int c = 0; c < numOutCh; ++c)
-                effectSendBuf.addFrom(c, 0, buf, c, 0, numSamples, sEff);
-        if (sDly > 0.0f)
-            for (int c = 0; c < numOutCh; ++c)
-                delaySendBuf.addFrom(c, 0, buf, c, 0, numSamples, sDly);
-        if (sRev > 0.0f)
-            for (int c = 0; c < numOutCh; ++c)
-                reverbSendBuf.addFrom(c, 0, buf, c, 0, numSamples, sRev);
+        addSendsRamped(buf, numOutCh, numSamples, busGain,
+                       ChannelState::effective(bus.sendEffect, bus.sendEffectMod),
+                       ChannelState::effective(bus.sendDelay,  bus.sendDelayMod),
+                       ChannelState::effective(bus.sendReverb, bus.sendReverbMod));
     }
 
     const bool doEffect = hasSignal(effectSendBuf, numSamples);

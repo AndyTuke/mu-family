@@ -8,8 +8,8 @@
 namespace mu_audio
 {
 // The flanger DSP shared by the send Effect slot and the Flanger insert: one short delay line per channel, its read point
-// swept by a sine around 5.25 ms (so the swept delay crosses the undelayed dry signal and the comb passes through zero),
-// with bipolar feedback. Real units in, wet signal out (no dry blend: each host blends for itself).
+// swept by a sine around 5.25 ms down to a floor of 0.05 ms (so the comb sweeps to the same top notch, about 10 kHz, at every
+// sample rate; it is not through-zero, the dry is never delayed), with bipolar feedback. Real units in, wet signal out (no dry blend: each host blends for itself).
 // Allocation happens in prepare() only; tick() is allocation-free and lock-free.
 class FlangerCore
 {
@@ -29,7 +29,9 @@ public:
     {
         sr = sampleRate > 0.0 ? sampleRate : 44100.0;
         for (auto& l : line) l.prepare(sr, 0.012);   // the read reaches 10.5 ms at full depth
-        for (auto* s : { &rate, &depth, &feedback }) s->reset(sr, 0.015);
+        for (auto* s : { &rate, &feedback }) s->reset(sr, 0.015);
+        depth.reset(sr, 0.15);   // Depth moves the read point by up to 5 ms: over 15 ms that read the line backwards
+        floorS = juce::jmax(2.0f, (float) (kFloorMs * 0.001 * sr));
         reset();
     }
 
@@ -38,7 +40,7 @@ public:
     {
         for (auto& l : line) l.clear();
         feed[0] = feed[1] = 0.0f;
-        phase = 0.0f;
+        phase = 0.0;
         snap = true;
     }
 
@@ -61,14 +63,14 @@ public:
         float wet[2];
         for (int c = 0; c < 2; ++c)
         {
-            const float lfo = std::sin(juce::MathConstants<float>::twoPi * (phase + (c == 0 ? 0.0f : offset)));
-            wet[c] = line[c].read(std::max(2.0f, centreS * (1.0f + depthNow * lfo)));
+            const float lfo = (float) std::sin(juce::MathConstants<double>::twoPi * (phase + (c == 0 ? 0.0 : (double) offset)));
+            wet[c] = line[c].read(std::max(floorS, centreS * (1.0f + depthNow * lfo)));
             // The tanh keeps even 95 % feedback from running away on loud input.
             line[c].push(in[c] + std::tanh(feed[c] * fb));
             feed[c] = wet[c];
         }
-        phase += rateNow / (float) sr;
-        if (phase >= 1.0f) phase -= 1.0f;
+        phase += (double) rateNow / sr;   // double: in float a slow rate at a high sample rate ran up to 15 % off
+        if (phase >= 1.0) phase -= 1.0;
         wetL = wet[0];
         wetR = wet[1];
     }
@@ -81,7 +83,10 @@ private:
     double sr = 44100.0;
     ModDelayLine line[2];
     float feed[2] = {};
-    float phase = 0.0f, offset = 0.0f;
+    double phase = 0.0;
+    float offset = 0.0f;
+    float floorS = 2.0f;                         // the shortest read, kFloorMs in samples (at least the interpolator's 2)
+    static constexpr float kFloorMs = 0.05f;
     bool  snap = true;
     Smoother rate, depth, feedback;
 };

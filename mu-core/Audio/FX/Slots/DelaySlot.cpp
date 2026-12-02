@@ -8,25 +8,24 @@ DelaySlot::DelaySlot()
     bufR.assign((size_t) maxDelaySamples, 0.0f);
 }
 
-// Hermite cubic interpolation for fractional delay reads.
-static float hermiteDelay(const std::vector<float>& buf, int writePos, float delaySamples)
+// Hermite cubic interpolation for fractional delay reads. The delay is split into whole and fractional parts in double, so the
+// fraction keeps its precision at long delays; taps older than `filled` (not yet written since a reset) read as silence.
+static float hermiteDelay(const std::vector<float>& buf, int writePos, double delaySamples, int filled)
 {
-    const int   bufSize = static_cast<int>(buf.size());
-    const float d       = juce::jlimit(2.0f, static_cast<float>(bufSize - 2), delaySamples);
-    const int   di      = static_cast<int>(d);
-    const float frac    = d - static_cast<float>(di);
+    const int    bufSize = static_cast<int>(buf.size());
+    const double d       = juce::jlimit(2.0, static_cast<double>(bufSize - 2), delaySamples);
+    const int    di      = static_cast<int>(d);
+    const float  frac    = static_cast<float>(d - static_cast<double>(di));
+    if (di - 1 > filled) return 0.0f;   // every tap is older than anything written since the reset
 
-    // The four taps around the read point, wrapped by compare rather than four integer divisions per read.
+    // The four taps around the read point, wrapped by compare rather than four integer divisions per read. A tap `age` samples
+    // back holds audio only if age <= filled; older ones are silence.
     auto wrap = [bufSize](int i) noexcept { return i < 0 ? i + bufSize : (i >= bufSize ? i - bufSize : i); };
-    const int r0  = wrap(writePos - di);       // x[0]
-    const int rm1 = wrap(writePos - di + 1);   // x[-1] (one newer)
-    const int r1  = wrap(writePos - di - 1);   // x[1]  (one older)
-    const int r2  = wrap(writePos - di - 2);   // x[2]  (two older)
-
-    const float xm1 = buf[rm1];
-    const float x0  = buf[r0];
-    const float x1  = buf[r1];
-    const float x2  = buf[r2];
+    auto tap  = [&](int age) noexcept { return age <= filled ? buf[(size_t) wrap(writePos - age)] : 0.0f; };
+    const float xm1 = tap(di - 1);   // x[-1] (one newer)
+    const float x0  = tap(di);       // x[0]
+    const float x1  = tap(di + 1);   // x[1]  (one older)
+    const float x2  = tap(di + 2);   // x[2]  (two older)
 
     const float c0 = x0;
     const float c1 = 0.5f * (x1 - xm1);
@@ -42,22 +41,25 @@ void DelaySlot::prepare(double sampleRate, int /*blockSize*/)
     maxDelaySamples = juce::jmax(kBaseDelaySamples, (int) std::ceil(kMinDelaySeconds * sampleRate));
     bufL.assign((size_t) maxDelaySamples, 0.0f);
     bufR.assign((size_t) maxDelaySamples, 0.0f);
-    writePosL = writePosR = 0;
-    feedL = feedR = 0.0f;
 
-    // 50 ms exponential smoothing to glide on delay time changes
-    smoothCoeff = (float)std::exp(-1.0 / (0.050 * sampleRate));
+    // 50 ms exponential smoothing to glide on delay time changes; 20 ms on Feedback and Dirt.
+    smoothCoeff = std::exp(-1.0 / (0.050 * sampleRate));
+    paramCoeff  = (float) std::exp(-1.0 / (0.020 * sampleRate));
+    dcCoeff     = 1.0f - (float) (2.0 * juce::MathConstants<double>::pi * 20.0 / sampleRate);
 
     updateDelayFromMode();
-    smoothedDelayL = targetDelayL.load(std::memory_order_relaxed);
-    smoothedDelayR = targetDelayR.load(std::memory_order_relaxed);
+    reset();
 }
 
 void DelaySlot::reset()
 {
-    std::fill(bufL.begin(), bufL.end(), 0.0f);
-    std::fill(bufR.begin(), bufR.end(), 0.0f);
+    // O(1): the lines are not cleared, only marked unwritten (see `filled`).
+    writePosL = writePosR = 0;
+    filled = 0;
     feedL = feedR = 0.0f;
+    dcInL = dcOutL = dcInR = dcOutR = 0.0f;
+    fbSmoothed   = feedback.load(std::memory_order_relaxed);
+    dirtSmoothed = dirt.load(std::memory_order_relaxed);
     smoothedDelayL = targetDelayL.load(std::memory_order_relaxed);   // a NaN that latched the glide is cleared too
     smoothedDelayR = targetDelayR.load(std::memory_order_relaxed);
 }
@@ -71,10 +73,24 @@ void DelaySlot::process(juce::AudioBuffer<float>& buffer)
 
 void DelaySlot::processReturn(juce::AudioBuffer<float>& buffer)
 {
-    // A disabled slot returns silence: the buffer arrives holding the dry send, which is already in
-    // the main bus and must not be added back through the return.
-    if (!enabled.load(std::memory_order_relaxed)) { buffer.clear(); return; }
+    // A disabled slot returns silence: the buffer arrives holding the dry send, which is already in the main bus and must not be
+    // added back through the return. Switching off plays one more block of the tail on silence, faded out, so the cut is not a
+    // click; switching on starts from an empty line, so no echoes recorded before the switch-off come back.
+    const bool on = enabled.load(std::memory_order_relaxed);
+    if (! on)
+    {
+        if (wasEnabled) { render(buffer, 0.0f, 1.0f, 0.0f); reset(); }
+        else            buffer.clear();
+        wasEnabled = false;
+        return;
+    }
+    if (! wasEnabled) reset();
+    wasEnabled = true;
+    render(buffer, 1.0f, 1.0f, 1.0f);
+}
 
+void DelaySlot::render(juce::AudioBuffer<float>& buffer, float inGain, float outGain0, float outGain1)
+{
     const int numCh      = buffer.getNumChannels();
     const int numSamples = buffer.getNumSamples();
 
@@ -85,32 +101,41 @@ void DelaySlot::processReturn(juce::AudioBuffer<float>& buffer)
     // thread only stores its setting, and no stale derivation can land after a newer one.
     updateDelayFromMode();
     // One snapshot of the targets per block; they glide through the smoothers below.
-    const float tgtL = targetDelayL.load(std::memory_order_relaxed);
-    const float tgtR = targetDelayR.load(std::memory_order_relaxed);
+    const double tgtL = targetDelayL.load(std::memory_order_relaxed);
+    const double tgtR = targetDelayR.load(std::memory_order_relaxed);
+    const float  fbTarget   = feedback.load(std::memory_order_relaxed);
+    const float  dirtTarget = dirt.load(std::memory_order_relaxed);
+    const float  outStep    = numSamples > 0 ? (outGain1 - outGain0) / (float) numSamples : 0.0f;
 
     for (int i = 0; i < numSamples; ++i)
     {
-        const float inL = (outL != nullptr) ? outL[i] : 0.0f;
-        const float inR = (outR != nullptr) ? outR[i] : 0.0f;
+        const float inL = (outL != nullptr) ? outL[i] * inGain : 0.0f;
+        const float inR = (outR != nullptr) ? outR[i] * inGain : 0.0f;
 
-        smoothedDelayL = smoothCoeff * smoothedDelayL + (1.0f - smoothCoeff) * tgtL;
-        smoothedDelayR = smoothCoeff * smoothedDelayR + (1.0f - smoothCoeff) * tgtR;
+        smoothedDelayL = smoothCoeff * smoothedDelayL + (1.0 - smoothCoeff) * tgtL;
+        smoothedDelayR = smoothCoeff * smoothedDelayR + (1.0 - smoothCoeff) * tgtR;
+        fbSmoothed   = paramCoeff * fbSmoothed   + (1.0f - paramCoeff) * fbTarget;
+        dirtSmoothed = paramCoeff * dirtSmoothed + (1.0f - paramCoeff) * dirtTarget;
 
-        const float delayedL = hermiteDelay(bufL, writePosL, smoothedDelayL);
-        const float delayedR = hermiteDelay(bufR, writePosR, smoothedDelayR);
+        const float delayedL = hermiteDelay(bufL, writePosL, smoothedDelayL, filled);
+        const float delayedR = hermiteDelay(bufR, writePosR, smoothedDelayR, filled);
 
-        const float fb = feedback.load(std::memory_order_relaxed);
-        feedL = processDirt(delayedL * fb);
-        feedR = processDirt(delayedR * fb);
+        // The repeats: scaled by Feedback, dirtied, and DC-blocked at 20 Hz (DC would otherwise build up to 1/(1-fb) in the loop).
+        const float fbL = processDirt(delayedL * fbSmoothed, dirtSmoothed);
+        const float fbR = processDirt(delayedR * fbSmoothed, dirtSmoothed);
+        feedL = fbL - dcInL + dcCoeff * dcOutL;  dcInL = fbL;  dcOutL = feedL;
+        feedR = fbR - dcInR + dcCoeff * dcOutR;  dcInR = fbR;  dcOutR = feedR;
 
         bufL[writePosL] = inL + feedL;
         bufR[writePosR] = inR + feedR;
 
         if (++writePosL >= maxDelaySamples) writePosL = 0;
         if (++writePosR >= maxDelaySamples) writePosR = 0;
+        if (filled < maxDelaySamples) ++filled;
 
-        if (outL != nullptr) outL[i] = delayedL;
-        if (outR != nullptr) outR[i] = delayedR;
+        const float g = outGain0 + outStep * (float) i;
+        if (outL != nullptr) outL[i] = delayedL * g;
+        if (outR != nullptr && outR != outL) outR[i] = delayedR * g;
     }
 }
 
@@ -161,9 +186,8 @@ void DelaySlot::setDelaySamplesLR(float sampL, float sampR)
     targetDelayR.store(juce::jlimit(1.0f, top, sampR), std::memory_order_relaxed);
 }
 
-float DelaySlot::processDirt(float x) const
+float DelaySlot::processDirt(float x, float d) noexcept
 {
-    const float d = dirt.load(std::memory_order_relaxed);
     if (d < 0.001f) return x;
     const float gain = 1.0f + d * 8.0f;
     const float sat  = std::tanh(x * gain) / gain;

@@ -30,6 +30,7 @@ public:
         fbSm.reset(sr, 0.015);
         mixSm.reset(sr, 0.015);
         fbLpCoeff = std::exp(-juce::MathConstants<float>::twoPi * 8000.0f / (float) sr);
+        dcCoeff   = 1.0f - juce::MathConstants<float>::twoPi * 20.0f / (float) sr;
         reset();
     }
 
@@ -37,6 +38,7 @@ public:
     {
         for (auto& h : hilbert) h.reset();
         fbState[0] = fbState[1] = 0.0f;
+        dcIn[0] = dcIn[1] = dcOut[0] = dcOut[1] = 0.0f;
         osc = { 1.0, 0.0 };
         primed = false;
         wasActive = true;
@@ -100,6 +102,11 @@ public:
                 const float x = sane(chans[ch][i]);
                 float in = x + g * fbState[ch];
                 in = juce::jlimit(-1.0e4f, 1.0e4f, in);
+                // A 20 Hz DC blocker before the Hilbert network (and so inside the feedback loop): below its accurate band the
+                // network's I and Q are not in quadrature, so DC came out as a tone at the shift and sub-bass could build up.
+                const float hp = in - dcIn[ch] + dcCoeff * dcOut[ch];
+                dcIn[ch] = in;  dcOut[ch] = flush(hp);
+                in = dcOut[ch];
                 float I, Q;
                 hilbert[ch].process(in, I, Q);
                 const float wet = I * c - Q * s;
@@ -123,6 +130,7 @@ private:
     HilbertIir hilbert[2];
     float  fbState[2] = {};
     float  fbLpCoeff = 0.0f;
+    float  dcCoeff = 1.0f, dcIn[2] = {}, dcOut[2] = {};
     Rot    osc;
     double stepC = 1.0, stepS = 0.0;
     int    sinceStep = 0;

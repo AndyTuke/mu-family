@@ -54,6 +54,9 @@ void ReverbSlot::prepare(double sampleRate, int blockSize)
     preDelayBufL.assign(MaxPreDelaySamples, 0.0f);
     preDelayBufR.assign(MaxPreDelaySamples, 0.0f);
     preDelayWrite = 0;
+    preDelayCoeff = (float) std::exp(-1.0 / (0.05 * sampleRate));   // 50 ms glide
+    preDelaySmoothed = -1.0f;
+    lastLevel = -1.0f;
 
     updateReverb();
 }
@@ -64,6 +67,7 @@ void ReverbSlot::reset()
     std::fill(preDelayBufL.begin(), preDelayBufL.end(), 0.0f);
     std::fill(preDelayBufR.begin(), preDelayBufR.end(), 0.0f);
     preDelayWrite = 0;
+    preDelaySmoothed = -1.0f;
 }
 
 void ReverbSlot::runPreDelay(const juce::AudioBuffer<float>& src, int numSamples)
@@ -73,19 +77,24 @@ void ReverbSlot::runPreDelay(const juce::AudioBuffer<float>& src, int numSamples
     const auto* srcR = (numCh > 1) ? src.getReadPointer(1) : srcL;
 
     const float preDelayMs = preDelay.load(std::memory_order_relaxed);
-    const int delaySamples = juce::jlimit(0, MaxPreDelaySamples - 1,
-        static_cast<int>(preDelayMs * sr / 1000.0));
+    const float target = juce::jlimit(0.0f, (float) (MaxPreDelaySamples - 2), (float) (preDelayMs * sr / 1000.0));
+    if (preDelaySmoothed < 0.0f || ! std::isfinite(preDelaySmoothed)) preDelaySmoothed = target;
 
+    // Write the input, then read it back at the gliding pre-delay, linearly interpolated (wrapped by compare).
     for (int i = 0; i < numSamples; ++i)
     {
         preDelayBufL[preDelayWrite] = srcL ? srcL[i] : 0.0f;
         preDelayBufR[preDelayWrite] = srcR ? srcR[i] : 0.0f;
 
-        const int readPos = (preDelayWrite - delaySamples + MaxPreDelaySamples) % MaxPreDelaySamples;
-        wetL[i] = preDelayBufL[readPos];
-        wetR[i] = preDelayBufR[readPos];
+        preDelaySmoothed = preDelayCoeff * preDelaySmoothed + (1.0f - preDelayCoeff) * target;
+        const int   di = (int) preDelaySmoothed;
+        const float fr = preDelaySmoothed - (float) di;
+        int r0 = preDelayWrite - di;  if (r0 < 0) r0 += MaxPreDelaySamples;
+        int r1 = r0 - 1;              if (r1 < 0) r1 += MaxPreDelaySamples;
+        wetL[i] = preDelayBufL[r0] + (preDelayBufL[r1] - preDelayBufL[r0]) * fr;
+        wetR[i] = preDelayBufR[r0] + (preDelayBufR[r1] - preDelayBufR[r0]) * fr;
 
-        preDelayWrite = (preDelayWrite + 1) % MaxPreDelaySamples;
+        if (++preDelayWrite >= MaxPreDelaySamples) preDelayWrite = 0;
     }
 }
 
@@ -100,7 +109,22 @@ void ReverbSlot::processReturn(juce::AudioBuffer<float>& buffer)
 {
     // A disabled slot returns silence: the buffer arrives holding the dry send, which is already in
     // the main bus and must not be added back through the return.
-    if (!enabled.load(std::memory_order_relaxed)) { buffer.clear(); return; }
+    // Switching off plays one more block of the tail on silence, faded out, so the cut is not a click; switching on starts from a
+    // clean reverb, so the old tail does not come back.
+    const bool on = enabled.load(std::memory_order_relaxed);
+    bool fadeOut = false;
+    if (! on)
+    {
+        if (! wasEnabled) { buffer.clear(); return; }
+        wasEnabled = false;
+        fadeOut = true;
+        buffer.clear();
+    }
+    else if (! wasEnabled)
+    {
+        reset();
+        wasEnabled = true;
+    }
 
     // apply any pending Signalsmith reverb param changes BEFORE process().
     // Single point where the reverb's public fields get mutated — message thread
@@ -127,14 +151,21 @@ void ReverbSlot::processReturn(juce::AudioBuffer<float>& buffer)
     float* outs[2] = { wetL.data(), wetR.data() };
     impl->reverb.process(ins, outs, (size_t)numSamples);
 
-    // Overwrite buffer with wet-only output (dry send is already in the main mix).
-    const float levelSnap = level.load(std::memory_order_relaxed);
+    // Overwrite buffer with wet-only output (dry send is already in the main mix), the level ramped from the last block's
+    // (and to 0 on the block that switches the slot off).
+    const float levelTarget = fadeOut ? 0.0f : level.load(std::memory_order_relaxed);
+    const float level0 = lastLevel < 0.0f ? levelTarget : lastLevel;
+    const float levelStep = numSamples > 0 ? (levelTarget - level0) / (float) numSamples : 0.0f;
+    lastLevel = fadeOut ? -1.0f : levelTarget;
     for (int ch = 0; ch < numCh; ++ch)
     {
         auto* out = buffer.getWritePointer(ch);
         const auto* wet = (ch == 0) ? wetL.data() : wetR.data();
         for (int i = 0; i < numSamples; ++i)
-            out[i] = wet[i] * levelSnap;
+            out[i] = wet[i] * (level0 + levelStep * (float) i);
+        // A buffer longer than the work buffers (not reachable: blocks are split to the prepared size) must not keep the dry send.
+        if (buffer.getNumSamples() > numSamples)
+            juce::FloatVectorOperations::clear(out + numSamples, buffer.getNumSamples() - numSamples);
     }
 }
 

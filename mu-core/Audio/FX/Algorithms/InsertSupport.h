@@ -37,4 +37,50 @@ struct Xorshift32
 
     uint32_t state = 1u;
 };
+
+// An LFO wave of a phase in turns: 0 Sine, 1 Triangle, 2 Square (rounded over about 2 ms so it does not click). All three are in
+// phase (rising through 0 at phase 0, peak at a quarter turn), and a shape change crossfades over 5 ms, so switching shape does
+// not jump the wave. One instance per wave that runs (its square rounding and fade are state).
+struct ShapedWave
+{
+    void prepare(double sampleRate) noexcept
+    {
+        sqCoeff = 1.0f - (float) std::exp(-1.0 / (0.002 * sampleRate));
+        fadeLen = (int) (0.005 * sampleRate) > 1 ? (int) (0.005 * sampleRate) : 1;
+        reset();
+    }
+    void reset() noexcept { sq = 0.0f; shape = -1; fadeLeft = 0; }
+
+    float next(double phase, int newShape) noexcept
+    {
+        const float ph = (float) (phase - std::floor(phase));
+        sq += ((ph < 0.5f ? 1.0f : -1.0f) - sq) * sqCoeff;   // the rounded square runs always, so switching to it is continuous
+        if (shape < 0) shape = newShape;
+        if (newShape != shape) { oldShape = shape; shape = newShape; fadeLeft = fadeLen; }
+        float w = value(shape, ph);
+        if (fadeLeft > 0)
+        {
+            const float t = (float) fadeLeft / (float) fadeLen;   // share of the old shape, 1 -> 0
+            w += (value(oldShape, ph) - w) * t;
+            --fadeLeft;
+        }
+        return w;
+    }
+
+private:
+    float value(int s, float ph) const noexcept
+    {
+        if (s == 1)
+        {
+            float t = ph + 0.25f;   // a quarter turn on, so the triangle rises through 0 at phase 0 as the sine does
+            if (t >= 1.0f) t -= 1.0f;
+            return t < 0.5f ? 4.0f * t - 1.0f : 3.0f - 4.0f * t;
+        }
+        if (s == 2) return sq;
+        return std::sin(6.283185307179586f * ph);
+    }
+
+    float sq = 0.0f, sqCoeff = 1.0f;
+    int   shape = -1, oldShape = 0, fadeLeft = 0, fadeLen = 1;
+};
 }  // namespace mu_audio::insert_support

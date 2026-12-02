@@ -68,7 +68,9 @@ public:
         firstBlock = false;
 
         // Cascade the three bands per channel: low → mid → high.
-        const int nChClamped = juce::jmin(nCh, buf.getNumChannels());
+        // State is kept for two channels; extra channels pass through (they shared the right channel's filters and advanced its
+        // smoothers twice a sample).
+        const int nChClamped = juce::jmin(nCh, buf.getNumChannels(), 2);
         for (int ch = 0; ch < nChClamped; ++ch)
         {
             auto*       data = buf.getWritePointer(ch);

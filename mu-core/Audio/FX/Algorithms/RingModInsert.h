@@ -59,15 +59,15 @@ public:
         {
             const float pInc = smoothedPhInc.getNextValue();
             const float m    = smoothedMix  .getNextValue();
+            // One carrier per sample, shared by every channel (the channels' phases were always equal; a third channel advanced
+            // channel 0's phase a second time).
+            const float carrier = std::sin(phase[0]);
+            phase[0] += pInc;
+            if (phase[0] >= juce::MathConstants<float>::twoPi)
+                phase[0] -= juce::MathConstants<float>::twoPi;
+            phase[1] = phase[0];
             for (int ch = 0; ch < nCh; ++ch)
-            {
-                float& ph = phase[ch < 2 ? ch : 0];
-                const float carrier = std::sin(ph);
-                ph += pInc;
-                if (ph >= juce::MathConstants<float>::twoPi)
-                    ph -= juce::MathConstants<float>::twoPi;
                 chans[ch][i] = chans[ch][i] * (1.0f - m + carrier * m);
-            }
         }
        #if JUCE_DEBUG
         inProcess.store(false, std::memory_order_relaxed);
