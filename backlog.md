@@ -1,6 +1,6 @@
 # Issues
 
-**Tally (updated 2026-12-02): Open 0 · On Hold 4 · Closed 1796 · Total 1800**
+**Tally (updated 2026-12-02): Open 1 · On Hold 4 · Closed 1796 · Total 1801**
 
 **Status key:** ✅ Closed | 🔴 Open | 🟡 On Hold (deferred, blocked, or pending external action)
 
@@ -12,6 +12,7 @@ Test pass/fail tracking lives in [tests.md](tests.md), not this backlog. Use thi
 
 | # | Description | Status | Closed Build |
 |---|---|---|---|
+| 1857 | **[mu-core/FX] Deep-dive review of every effect (mu-core/Audio/FX and InsertProcessor).** P2 · logged by Andy 2026-12-02 · Details: for each insert and send effect, check the code is good and real-time safe, the algorithm is the best available and the implementation correct, and find every place clicks or other noise artefacts can arise (parameter jumps, algorithm and mode switches, reset, delay-time changes, feedback, denormals, aliasing, DC). Four dsp-steward reviews run in parallel (distortion/dynamics; modulation/filters; delays/time; slots/host); findings go on this row and are fixed forward. Not started. · Needs: Bert (findings fixed), full test sweep. | 🔴 Open | — |
 
 ## 🟡 On Hold
 
