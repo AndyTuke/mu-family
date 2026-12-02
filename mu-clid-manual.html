@@ -473,15 +473,17 @@ footer { border-top: 1px solid var(--border); padding: 48px 0 36px; }
 <li><strong>Chorus</strong> &mdash; Rate, Depth, Voices (2 to 4), Spread. Multi-voice chorus with per-voice rate detuning.</li>
 <li><strong>Flanger</strong> &mdash; Rate, Depth, Feedback (bipolar). Through-zero flanger so the sweep can pass through unity.</li>
 <li><strong>Phaser</strong> &mdash; Rate, Depth, Stages (2 to 12), Feedback. Notches sweep logarithmically from 200 Hz to 4 kHz.</li>
-<li><strong>Echo</strong> &mdash; Time, Feedback, Spread. Free-time delay (use the Delay slot for tempo sync).</li>
+<li><strong>Echo</strong> &mdash; a second delay with the same row of controls as the Delay slot below: Time, Feedback, Tone, Dirt, Spread and Stereo Mode.</li>
 </ul>
 <h3 id="delay-slot">Delay Slot</h3>
 <p>Stereo delay, tempo-synchronised or free:</p>
 <ul>
 <li><strong>Time dropdown</strong> &mdash; Free, or a note value: 1/32, 1/16, 1/8 or 1/4. With a note value, a Straight | Dotted | Triplet switch and a Multiple knob (1 to 8, the number of note values) set the delay time. In Free mode a Time knob sets it in milliseconds (1 to 4000).</li>
 <li><strong>Feedback</strong> &mdash; number of repeats</li>
-<li><strong>Spread</strong> &mdash; slightly different left and right channel times for stereo widening</li>
+<li><strong>Tone</strong> &mdash; darkens each repeat, 500 Hz to 20 kHz (default 20 kHz). At 20 kHz the repeats are unchanged; turn it down for darker, tape-like repeats that fade into the background.</li>
 <li><strong>Dirt</strong> &mdash; soft saturation on the feedback path for tape-degraded character</li>
+<li><strong>Spread</strong> &mdash; slightly different left and right channel times for stereo widening</li>
+<li><strong>Stereo Mode</strong> &mdash; a switch at the end of the row: Stereo (the default, normal repeats) or Ping-Pong, where the repeats bounce between left and right. Spread still offsets the right side&#x27;s timing in either mode.</li>
 </ul>
 <p>Hermite cubic interpolation on the read pointer prevents zipper noise when the delay time changes (BPM nudges, LFO automation).</p>
 <h3 id="reverb-slot">Reverb Slot</h3>
