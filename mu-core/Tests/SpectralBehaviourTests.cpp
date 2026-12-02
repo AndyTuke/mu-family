@@ -136,8 +136,8 @@ public:
         beginTest("Fold: the steady value for a constant input equals the period-4 triangle fold");
         {
             // Drive 0 is a pre-gain of exactly 1 and the Output knob at 0 dB is a gain of 1, so the output is the fold itself.
-            // The fold is anti-aliased (each output averages the fold over the step from the previous input), so a fresh
-            // instance's first sample averages from 0; the second sample of a constant input has no step and is fold(x).
+            // The fold is anti-aliased and runs 2x oversampled (a half-band IIR with a few samples of delay), so a constant input
+            // is held for a block and the settled last sample is fold(x).
             struct Point { float in, expected; };
             const Point points[] = { { 0.5f, 0.5f }, { 1.0f, 1.0f }, { 1.5f, 0.5f }, { 3.0f, -1.0f },
                                      { -1.0f, -1.0f }, { -1.5f, -0.5f }, { -3.0f, 1.0f }, { 5.0f, 1.0f }, { -5.0f, -1.0f } };
@@ -149,13 +149,14 @@ public:
                 p.insertAlgo = 3;
                 setSlotActual(p, 0, 0.0f);
                 setSlotActual(p, 1, 0.0f);
-                juce::AudioBuffer<float> buf(2, 2);
-                for (int ch = 0; ch < 2; ++ch) { buf.setSample(ch, 0, pt.in); buf.setSample(ch, 1, pt.in); }
+                constexpr int n = 512;
+                juce::AudioBuffer<float> buf(2, n);
+                for (int ch = 0; ch < 2; ++ch) for (int i = 0; i < n; ++i) buf.setSample(ch, i, pt.in);
                 float gr = 0.0f;
-                fold.process(buf, 2, 2, p, gr);
-                expectWithinAbsoluteError(buf.getSample(0, 1), pt.expected, 1.0e-5f,
+                fold.process(buf, n, 2, p, gr);
+                expectWithinAbsoluteError(buf.getSample(0, n - 1), pt.expected, 1.0e-4f,
                                           "fold(" + juce::String(pt.in) + ")");
-                expectWithinAbsoluteError(buf.getSample(1, 1), pt.expected, 1.0e-5f,
+                expectWithinAbsoluteError(buf.getSample(1, n - 1), pt.expected, 1.0e-4f,
                                           "fold(" + juce::String(pt.in) + ") right channel");
             }
         }

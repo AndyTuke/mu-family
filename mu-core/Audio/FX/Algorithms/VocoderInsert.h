@@ -4,6 +4,7 @@
 #include "FxUse.h"
 #include "Audio/AudioFilters.h"
 #include "Audio/SoftLimit.h"
+#include "Audio/FX/Algorithms/InsertSupport.h"
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <array>
 #include <cmath>
@@ -50,6 +51,10 @@
 // phase-continuous accumulator (`phase += inc; phase = fmod(phase, 1)`). When
 // freq or unison count changes, only the increment value changes; the phase
 // itself keeps its position. No discontinuity, no SmoothedValue needed.
+// Bands: 20 log-spaced 4th-order band-passes (two cascaded RBJ sections, about 24 dB/oct skirts, -3 dB width matched to the
+// band spacing so the bands tile the spectrum without gaps or heavy overlap); each band's envelope follower is faster in the
+// highs (2 ms / 15 ms) than in the lows (8 ms / 60 ms), so bass does not ripple and consonants stay crisp. An unvoiced band
+// above 8 kHz drives high-passed noise from the input's own sibilance, whatever the carrier, so "s" and "t" stay intelligible.
 class VocoderInsert : public InsertAlgorithmBase
 {
 public:
@@ -61,13 +66,25 @@ public:
     {
         currentSampleRate = sampleRate;
 
-        // Log-spaced centre frequencies from 80 Hz → 10 kHz.
+        // Log-spaced centre frequencies from 80 Hz → 10 kHz; the band filters and envelope times depend on the rate only, so
+        // they are set here once (not on note changes).
+        const float sr = (float) (sampleRate > 0.0 ? sampleRate : 44100.0);
         for (int b = 0; b < kNumBands; ++b)
         {
             const float t = (float) b / (float) (kNumBands - 1);
             bandCentres[b] = kLowBandHz
                 * std::pow(kHighBandHz / kLowBandHz, t);
+            const float fc = juce::jmin(bandCentres[b], 0.45f * sr);
+            for (auto* f : { &analysisBp[b], &analysisBpL[b], &analysisBpR[b], &synthBp[b] }) f->set(fc, kBandQ, sr);
+            const float atkMs = kEnvAttackLowMs  * std::pow(kEnvAttackHighMs  / kEnvAttackLowMs,  t);
+            const float relMs = kEnvReleaseLowMs * std::pow(kEnvReleaseHighMs / kEnvReleaseLowMs, t);
+            atkAlpha[b] = 1.0f - std::exp(-1.0f / (atkMs * 0.001f * sr));
+            relAlpha[b] = 1.0f - std::exp(-1.0f / (relMs * 0.001f * sr));
         }
+        const float hfHz = juce::jmin(kHfBandHz, 0.4f * sr);
+        for (auto* f : { &hfAna[0], &hfAna[1], &hfNoise }) f->set(hfHz, sr);
+        hfAtk = 1.0f - std::exp(-1.0f / (kEnvAttackHighMs  * 0.001f * sr));
+        hfRel = 1.0f - std::exp(-1.0f / (kEnvReleaseHighMs * 0.001f * sr));
 
         reset();
     }
@@ -88,9 +105,10 @@ public:
         carrierInc.fill(0.0f);
         for (auto& s  : pinkState) s = 0.0f;
         for (auto& g  : voiceGainSmooth) g = 0.0f;
-        lastNoteIndex = -1;
-        lastOctave  = -1;
-        lastUnison  = -1;
+        for (auto& f : hfAna) f.reset();
+        hfNoise.reset();
+        hfEnv[0] = hfEnv[1] = 0.0f;
+        hfRng.seed(slotIndexSeed);
         rng.setSeed(seedFor(slotIndexSeed));   // a per-slot fixed seed keeps the noise carrier repeatable, so a reset slot equals a fresh one of the same index
     }
 
@@ -98,6 +116,7 @@ public:
     {
         slotIndexSeed = slotIndex;
         rng.setSeed(seedFor(slotIndexSeed));
+        hfRng.seed(slotIndexSeed);
     }
 
     void process(juce::AudioBuffer<float>& buf, int ns, int nCh,
@@ -119,30 +138,8 @@ public:
         const float baseFreq   = kLowestFreq * std::pow(2.0f, semitones / 12.0f);
         const float detuneCents = kUnisonSpreadCents[unisonIndex];
 
-        // ── Coefficient recompute on change (cheap path skips when nothing moved)
-        const bool needRecalc = (noteIndex != lastNoteIndex)
-                             || (octave  != lastOctave)
-                             || (unisonIndex != lastUnison);
-        if (needRecalc)
-        {
-            const float sr = (float) currentSampleRate;
-            for (int b = 0; b < kNumBands; ++b)
-            {
-                // Real band-passes: a 0 dB peak EQ is the identity filter and split nothing.
-                analysisBp [b].setBandPass(bandCentres[b], kBandQ, sr);
-                analysisBpL[b].setBandPass(bandCentres[b], kBandQ, sr);
-                analysisBpR[b].setBandPass(bandCentres[b], kBandQ, sr);
-                synthBp    [b].setBandPass(bandCentres[b], kBandQ, sr);
-            }
-            lastNoteIndex = noteIndex;
-            lastOctave  = octave;
-            lastUnison  = unisonIndex;
-        }
 
-        // Envelope follower time-constants (per-sample alphas).
         const float sr    = (float) currentSampleRate;
-        const float aAtk  = 1.0f - std::exp(-1.0f / (kEnvAttackMs * 0.001f * sr));
-        const float aRel  = 1.0f - std::exp(-1.0f / (kEnvReleaseMs * 0.001f * sr));
 
         // Unison voice frequency increments + per-voice gains.
         std::array<float, kMaxUnisonVoices> voiceInc { };
@@ -237,17 +234,18 @@ public:
                 // Stereo: separate L/R analysis, shared synthesis per band.
                 const float inL = (nChClamped > 0) ? buf.getReadPointer(0)[i] : 0.0f;
                 const float inR = (nChClamped > 1) ? buf.getReadPointer(1)[i] : inL;
-                float vocoL = 0.0f, vocoR = 0.0f;
+                const float hfN = hfNoise.process(hfRng.bipolar());
+                float vocoL = hfN * hfEnvelope(0, inL) * kHfBandGain, vocoR = hfN * hfEnvelope(1, inR) * kHfBandGain;
                 for (int b = 0; b < kNumBands; ++b)
                 {
                     const float anaL  = analysisBpL[b].process(inL);
                     const float lvlL  = std::abs(anaL);
-                    const float alpL  = lvlL > envelopeL[b] ? aAtk : aRel;
+                    const float alpL  = lvlL > envelopeL[b] ? atkAlpha[b] : relAlpha[b];
                     envelopeL[b] += alpL * (lvlL - envelopeL[b]);
 
                     const float anaR  = analysisBpR[b].process(inR);
                     const float lvlR  = std::abs(anaR);
-                    const float alpR  = lvlR > envelopeR[b] ? aAtk : aRel;
+                    const float alpR  = lvlR > envelopeR[b] ? atkAlpha[b] : relAlpha[b];
                     envelopeR[b] += alpR * (lvlR - envelopeR[b]);
 
                     const float synthOut = synthBp[b].process(carrier);
@@ -265,12 +263,12 @@ public:
                     monoIn += buf.getReadPointer(ch)[i];
                 monoIn *= (nChClamped > 0) ? (1.0f / (float) nChClamped) : 0.0f;
 
-                float vocoded = 0.0f;
+                float vocoded = hfNoise.process(hfRng.bipolar()) * hfEnvelope(0, monoIn) * kHfBandGain;
                 for (int b = 0; b < kNumBands; ++b)
                 {
                     const float analyzed = analysisBp[b].process(monoIn);
                     const float level    = std::abs(analyzed);
-                    const float alpha    = level > envelope[b] ? aAtk : aRel;
+                    const float alpha    = level > envelope[b] ? atkAlpha[b] : relAlpha[b];
                     envelope[b] += alpha * (level - envelope[b]);
 
                     const float synthOut = synthBp[b].process(carrier);
@@ -283,6 +281,31 @@ public:
     }
 
 private:
+    // A 4th-order band-pass: two identical RBJ band-pass sections in series.
+    struct Bp4
+    {
+        void set(float hz, float q, float sr) noexcept { s1.setBandPass(hz, q, sr); s2.setBandPass(hz, q, sr); }
+        void reset() noexcept { s1.reset(); s2.reset(); }
+        float process(float x) noexcept { return s2.process(s1.process(x)); }
+        BiquadFilter s1, s2;
+    };
+    // A 4th-order Butterworth high-pass: two RBJ sections at Q 0.541 and 1.307.
+    struct Hp4
+    {
+        void set(float hz, float sr) noexcept { s1.setHighPass(hz, 0.5412f, sr); s2.setHighPass(hz, 1.3066f, sr); }
+        void reset() noexcept { s1.reset(); s2.reset(); }
+        float process(float x) noexcept { return s2.process(s1.process(x)); }
+        BiquadFilter s1, s2;
+    };
+
+    // The unvoiced band's envelope for one channel: the input above kHfBandHz, rectified and followed with the fast times.
+    float hfEnvelope(int ch, float in) noexcept
+    {
+        const float lvl = std::abs(hfAna[ch].process(in));
+        hfEnv[ch] += (lvl > hfEnv[ch] ? hfAtk : hfRel) * (lvl - hfEnv[ch]);
+        return hfEnv[ch];
+    }
+
     // The two-sample polynomial band-limited step residual for a phase t in [0, 1) advancing dt per sample.
     static float polyBlep(float t, float dt) noexcept
     {
@@ -295,7 +318,8 @@ private:
     static constexpr int   kNumBands         = 20;
     static constexpr float kLowBandHz        = 80.0f;
     static constexpr float kHighBandHz       = 10000.0f;
-    static constexpr float kBandQ            = 5.0f;
+    // Q of each of a band's two sections: cascaded, the -3 dB width is 0.64 of one section's, about the 0.37-octave band spacing.
+    static constexpr float kBandQ            = 2.6f;
     // Makeup for the band split: each band keeps only ~1/20 of the carrier and of the input envelope, so the summed
     // output is ~100x (+40 dB) below the carrier x input level. A simulation (white-noise carrier, white-noise and two-sine
     // inputs) put the ratio at 93..99, so 100/20 (the old 1/kNumBands average folded in) restores that level.
@@ -306,8 +330,12 @@ private:
     // kKnee, then a tanh knee that approaches 1.0 (and saturates there in float), with unity slope at the knee.
     static constexpr float kKnee             = 0.8f;
     static float softLimit(float x) noexcept { return mu_dsp::softLimit(x, kKnee); }
-    static constexpr float kEnvAttackMs      = 5.0f;
-    static constexpr float kEnvReleaseMs     = 30.0f;
+    // Envelope follower times, log-interpolated from the lowest band to the highest.
+    static constexpr float kEnvAttackLowMs   = 8.0f,  kEnvAttackHighMs  = 2.0f;
+    static constexpr float kEnvReleaseLowMs  = 60.0f, kEnvReleaseHighMs = 15.0f;
+    // The unvoiced band: its edge, and its weight (it is about four bands wide, so its envelope and noise each carry ~2x a band's).
+    static constexpr float kHfBandHz         = 8000.0f;
+    static constexpr float kHfBandGain       = 0.25f;
     static constexpr float kLowestFreq       = 32.7f;     // SPN C1
     static constexpr int   kMaxUnisonVoices  = 13;
     // per-voice gain ramp time for Unison-up entries.
@@ -324,15 +352,20 @@ private:
 
     std::array<float,        kNumBands> bandCentres { };
     // Mono analysis path.
-    std::array<BiquadFilter, kNumBands> analysisBp;
+    std::array<Bp4,          kNumBands> analysisBp;
+    std::array<float,        kNumBands> atkAlpha { }, relAlpha { };   // each band's envelope attack / release coefficients
     std::array<float,        kNumBands> envelope { };
     // Stereo analysis path (isStereo only).
-    std::array<BiquadFilter, kNumBands> analysisBpL;
-    std::array<BiquadFilter, kNumBands> analysisBpR;
+    std::array<Bp4,          kNumBands> analysisBpL;
+    std::array<Bp4,          kNumBands> analysisBpR;
     std::array<float,        kNumBands> envelopeL { };
     std::array<float,        kNumBands> envelopeR { };
     // Shared synthesis path.
-    std::array<BiquadFilter, kNumBands> synthBp;
+    std::array<Bp4,          kNumBands> synthBp;
+    // The unvoiced band: input high-pass per channel, the noise high-pass, their envelopes and its own noise source.
+    Hp4   hfAna[2], hfNoise;
+    float hfEnv[2] = {}, hfAtk = 1.0f, hfRel = 1.0f;
+    mu_audio::insert_support::Xorshift32 hfRng;
 
     // Carrier state.
     std::array<float, kMaxUnisonVoices> phases { };
@@ -347,8 +380,4 @@ private:
     int                                  slotIndexSeed = 0;
     juce::Random                         rng { kNoiseSeed };
 
-    // Change-detection so coefficient recomputes don't run every block.
-    int lastNoteIndex = -1;
-    int lastOctave  = -1;
-    int lastUnison  = -1;
 };

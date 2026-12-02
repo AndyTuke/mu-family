@@ -86,6 +86,16 @@ struct BiquadFilter
                   1.0f + alpha, -2.0f * cw, 1.0f - alpha);
     }
 
+    // Set high-pass coefficients (RBJ cookbook, 2nd order; Q 0.707 is Butterworth).
+    void setHighPass(float cutoffHz, float q, float sampleRate) noexcept
+    {
+        const float w0    = juce::MathConstants<float>::twoPi * cutoffHz / sampleRate;
+        const float cw    = std::cos(w0);
+        const float alpha = std::sin(w0) / (2.0f * q);
+        setCoeffs(0.5f * (1.0f + cw), -(1.0f + cw), 0.5f * (1.0f + cw),
+                  1.0f + alpha, -2.0f * cw, 1.0f - alpha);
+    }
+
     // Set low-shelf coefficients. gainDb is fixed boost; Q controls shelf slope.
     void setLowShelf(float cutoffHz, float q, float gainDb, float sampleRate) noexcept
     {

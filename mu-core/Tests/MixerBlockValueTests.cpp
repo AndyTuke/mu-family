@@ -1209,7 +1209,8 @@ struct InsertLatencyTests : juce::UnitTest
                 // or compensated (an insert sits per voice), so a step may start up to 2 samples late.
                 const bool tape = algo == 10;
                 const bool lofi = algo == 29;     // Lo-Fi: Wobble is a short modulated delay (at most 2.5 ms; 0 at Wobble 0, checked in its own test)
-                const bool shaper = algo == 24;   // the Waveshaper: the same half-band, so a step starts within 4 samples
+                // The Waveshaper, Fold and Overdrive: the same half-band 2x stage, so a step starts within 4 samples.
+                const bool shaper = algo == 24 || algo == 3 || algo == 14;
                 const bool gate = algo == 23;     // the Gate: a fixed 2 ms look-ahead, so its gain is open when a hit arrives
                 const bool limiter = algo == 8;   // the Limiter: a fixed 1.5 ms look-ahead, so its gain is down before a peak arrives
                 if (limiter)
@@ -1221,7 +1222,7 @@ struct InsertLatencyTests : juce::UnitTest
                 else if (lofi)
                     expect(onset <= (int) std::ceil(0.0025 * kRate), "Lo-Fi delays a step by " + juce::String(onset) + " samples");
                 else if (shaper)
-                    expect(onset <= 4, "Waveshaper delays a step by " + juce::String(onset) + " samples");
+                    expect(onset <= 4, juce::String(mu_audio::kInsertAlgorithmNames[algo]) + " delays a step by " + juce::String(onset) + " samples");
                 else if (tape)
                     expect(onset <= 2, "Tape Sat delays a step by " + juce::String(onset) + " samples");
                 else

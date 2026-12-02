@@ -2,21 +2,30 @@
 
 #include "InsertAlgorithmBase.h"
 #include "FxUse.h"
+#include <juce_dsp/juce_dsp.h>
 #include <cmath>
+#include <memory>
 
-// insertAlgo = 3. Triangular foldback distortion — wraps the signal
-// back inside [-1, +1] by reflecting whenever |x| exceeds 1. First-order ADAA (Parker et al. 2016): each output is the
-// fold averaged over the step from the previous input, from the fold's exact antiderivative, which cuts the aliasing
-// the folds' sharp corners throw back at high drive.
+// insertAlgo = 3. Triangular foldback distortion — wraps the signal back inside [-1, +1] by reflecting whenever |x| exceeds 1.
+// Folding at up to 40 dB of drive throws energy far above Nyquist, so the fold runs at twice the rate (a half-band polyphase IIR,
+// as Tape Sat and the Waveshaper, a few samples of delay, not reported) and is first-order ADAA there (Parker et al. 2016): each
+// output is the fold averaged over the step from the previous input, from the fold's exact antiderivative.
 class FoldInsert : public InsertAlgorithmBase
 {
 public:
     static constexpr mu_audio::FxUse kUse = mu_audio::FxUse::Insert;
 
-    void prepare(double sampleRate, int) override
+    void prepare(double sampleRate, int blockSize) override
     {
-        smoothedPreGain.reset(sampleRate, 0.015);
-        smoothedOutGain.reset(sampleRate, 0.015);
+        const double sr = sampleRate > 0.0 ? sampleRate : 44100.0;
+        maxBlock = juce::jmax(1, blockSize);
+        // The Drive ramp runs once per oversampled sample, the output ramp once per sample; both keep 15 ms.
+        smoothedPreGain.reset(2.0 * sr, 0.015);
+        smoothedOutGain.reset(sr, 0.015);
+        // Allocated here, never on the audio thread: 2 channels, one 2x stage, the half-band IIR.
+        oversampling = std::make_unique<juce::dsp::Oversampling<float>>(
+            2, 1, juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true, false);
+        oversampling->initProcessing((size_t) maxBlock);
         reset();
     }
     void reset() override
@@ -24,6 +33,7 @@ public:
         // The first block after a reset starts at the knob values (a ramp from unity was a quiet, unfolded first hit).
         primed = false;
         xPrev[0] = xPrev[1] = 0.0f;
+        if (oversampling) oversampling->reset();
     }
 
     // Triangle fold with period 4, closed form (no clamp, so a hard-driven input keeps folding):
@@ -49,6 +59,8 @@ public:
     void process(juce::AudioBuffer<float>& buf, int ns, int nCh,
                  const VoiceParams& p, float& /*grOut*/) override
     {
+        const int nChState = juce::jmin(nCh, 2);   // state is kept for two channels; extra channels pass through
+        if (nChState <= 0 || ns <= 0 || oversampling == nullptr) return;
         const float drive    = insertSlot(p, 0);
         const float outputDb = insertSlot(p, 1);
         const float preGain  = std::pow(10.0f, drive / 100.0f * 2.0f);
@@ -58,29 +70,45 @@ public:
         setSmoothed(smoothedPreGain, preGain, primed);
         setSmoothed(smoothedOutGain, outGain, primed);
         primed = true;
-        const int nChState = juce::jmin(nCh, 2);   // state is kept for two channels; extra channels pass through
-        // Sample-major: each smoothed gain advances once per sample and every channel uses it, so the right
-        // channel ramps with the left (channel-major looping left the right one stepping per block).
+
         auto chans = buf.getArrayOfWritePointers();
-        for (int i = 0; i < ns; ++i)
+        // Chunks of at most the prepared block size, so the oversampler's buffers never need to grow.
+        for (int start = 0; start < ns; start += maxBlock)
         {
-            const float pg = smoothedPreGain.getNextValue();
-            const float og = smoothedOutGain.getNextValue();
+            const int n = juce::jmin(maxBlock, ns - start);
+
+            // A NaN or Inf must not reach the oversampler's filter states.
             for (int ch = 0; ch < nChState; ++ch)
+                for (int i = start; i < start + n; ++i)
+                    if (! std::isfinite(chans[ch][i])) chans[ch][i] = 0.0f;
+
+            // Phase 1: Drive and the ADAA fold at twice the rate. Sample-major: the Drive ramp advances once per oversampled
+            // sample and both channels use it.
+            juce::dsp::AudioBlock<float> io(chans, (size_t) nChState, (size_t) start, (size_t) n);
+            auto up = oversampling->processSamplesUp(io);
+            const size_t m = up.getNumSamples();
+            for (size_t i = 0; i < m; ++i)
             {
-                float& xp = xPrev[ch];
-                const float x = chans[ch][i] * pg;
-                float fx = 0.0f;
-                if (std::isfinite(x))
+                const float pg = smoothedPreGain.getNextValue();
+                for (int ch = 0; ch < nChState; ++ch)
                 {
+                    float* d = up.getChannelPointer((size_t) ch);
+                    float& xp = xPrev[ch];
+                    const float x = d[i] * pg;
                     // A tiny step divides rounding error: use the fold at the step's midpoint instead.
                     const double dx = (double) x - (double) xp;
-                    fx = (float) (std::abs(dx) < 1.0e-5 ? fold(0.5 * ((double) x + xp)) : (foldIntegral(x) - foldIntegral(xp)) / dx);
+                    d[i] = (float) (std::abs(dx) < 1.0e-5 ? fold(0.5 * ((double) x + xp)) : (foldIntegral(x) - foldIntegral(xp)) / dx);
                     xp = x;
                 }
-                else
-                    xp = 0.0f;   // a NaN / Inf burst leaves no trace
-                chans[ch][i] = fx * og;
+            }
+            oversampling->processSamplesDown(io);
+
+            // Phase 2: the Output gain at the sample rate.
+            for (int i = start; i < start + n; ++i)
+            {
+                const float og = smoothedOutGain.getNextValue();
+                for (int ch = 0; ch < nChState; ++ch)
+                    chans[ch][i] *= og;
             }
         }
     }
@@ -88,6 +116,8 @@ public:
 private:
     float xPrev[2] = {};
     bool  primed = false;
+    int   maxBlock = 512;
+    std::unique_ptr<juce::dsp::Oversampling<float>> oversampling;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> smoothedPreGain;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> smoothedOutGain;
 };
