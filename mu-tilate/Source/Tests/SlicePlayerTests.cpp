@@ -84,8 +84,18 @@ struct SlicePlayerTests : public juce::UnitTest
             p.trigger(&src, { 0, 40 }, sp);
             juce::AudioBuffer<float> out(1, 40); out.clear();
             p.render(out, 40);
-            for (int i = 0; i < 18; ++i)
+            // Above rate 1 the read is a windowed sinc reaching 4 zero crossings x speed 2 = 8 source samples each side. Where
+            // that stays inside the slice (2i - 8 >= 0 and 2i + 8 <= 39) the symmetric kernel reads a ramp exactly.
+            for (int i = 4; i <= 15; ++i)
                 expectWithinAbsoluteError(out.getSample(0, i), src.getSample(0, 2 * i), 1.0e-5f);
+            // Nearer the edges the kernel's outer taps repeat the clamped edge sample, which bends a ramp slightly: the read
+            // stays within two source steps of the ideal and inside the slice's values.
+            for (int i : { 0, 1, 2, 3, 16, 17 })
+            {
+                expectWithinAbsoluteError(out.getSample(0, i), src.getSample(0, 2 * i), 0.002f);
+                expect(out.getSample(0, i) >= src.getSample(0, 0) - 1.0e-6f && out.getSample(0, i) <= src.getSample(0, 39) + 1.0e-6f,
+                       "the edge read stays inside the slice's values");
+            }
             expectEquals(out.getSample(0, 30), 0.0f);
         }
 
@@ -150,16 +160,32 @@ struct SlicePlayerTests : public juce::UnitTest
 
 static SlicePlayerTests slicePlayerTests;
 
-// What re-pitching puts below Nyquist that is not a harmonic: a band-limited saw played at rate 1 to 4. The read is a
-// Catmull-Rom interpolation with no low-pass ahead of it, so above rate 1 the source's top octave folds. Measured and logged
-// for the decision on anti-aliasing; only finite output is asserted.
+// What re-pitching puts below Nyquist that is not a harmonic: a band-limited saw played at rate 1 to 4. Above rate 1 the
+// player reads through a windowed sinc whose cutoff falls with the speed; a plain Catmull-Rom read, computed here, folds
+// the source's top octave back. Above rate 1 the player's strongest alias below 15 kHz must sit kRepitchAliasMarginDb under
+// the plain read's.
 struct SlicePlayerAliasMeasure : public juce::UnitTest
 {
     SlicePlayerAliasMeasure() : juce::UnitTest("Slice player: re-pitch alias measure", "mu-tilate") {}
 
+    // Measured at rates 2 / 3 / 4: the player -58 / -59 / -52 dB below 15 kHz, the plain read -30 / -27 / -24 dB, so about
+    // 28 dB better; 15 dB leaves room for small kernel changes but fails if the low-pass is lost.
+    static constexpr double kRepitchAliasMarginDb = 15.0;
+
+    // A plain 4-point Catmull-Rom read of src at pos (the player's read at and below rate 1), neighbours clamped to the buffer.
+    static float catmullRom(const juce::AudioBuffer<float>& src, double pos)
+    {
+        const int n = src.getNumSamples();
+        const int i0 = (int) std::floor(pos);
+        const float f = (float) (pos - (double) i0);
+        auto at = [&](int i) { return src.getSample(0, juce::jlimit(0, n - 1, i)); };
+        const float y0 = at(i0 - 1), y1 = at(i0), y2 = at(i0 + 1), y3 = at(i0 + 2);
+        return y1 + 0.5f * f * (y2 - y0 + f * (2.0f * y0 - 5.0f * y1 + 4.0f * y2 - y3 + f * (3.0f * (y1 - y2) + y3 - y0)));
+    }
+
     void runTest() override
     {
-        beginTest("a band-limited 523 Hz saw re-pitched at rate 1, 2, 3 and 4: strongest alias and floor (logged)");
+        beginTest("a band-limited 523 Hz saw re-pitched at rate 1, 2, 3 and 4: above rate 1 it aliases well below a plain Catmull-Rom read");
         {
             constexpr int kOrder = 15, kLen = 1 << kOrder, kSettle = 2048;
             constexpr double kF0 = 523.0;   // sr / f0 is not a whole number at any of the rates, so folds fall between harmonics
@@ -196,6 +222,18 @@ struct SlicePlayerAliasMeasure : public juce::UnitTest
                            + juce::String(r.audibleDb, 1) + " dB at " + juce::String(r.audibleHz / 1000.0, 2) + " kHz, floor "
                            + juce::String(r.floorDb, 1) + " dB");
                 expect(r.finite, "the re-pitched output is finite");
+                if (rate <= 1.0f) continue;   // at rate 1 there is nothing to fold
+
+                // The reference: the same saw read plainly at the same rate, position rate x n from the slice start.
+                std::vector<float> ref(out.size());
+                for (size_t n = 0; n < ref.size(); ++n) ref[n] = catmullRom(src, (double) rate * (double) n);
+                const auto q = mu_test::alias::analyse(ref, kSettle, kOrder, kF0 * (double) rate, kSr);
+                logMessage("  plain Catmull-Rom read: below 15 kHz " + juce::String(q.audibleDb, 1) + " dB at "
+                           + juce::String(q.audibleHz / 1000.0, 2) + " kHz, floor " + juce::String(q.floorDb, 1) + " dB");
+                expect(r.audibleDb <= q.audibleDb - kRepitchAliasMarginDb,
+                       "rate " + juce::String(rate, 0) + ": the strongest alias below 15 kHz (" + juce::String(r.audibleDb, 1)
+                           + " dB) is not " + juce::String(kRepitchAliasMarginDb, 0) + " dB below the plain read's ("
+                           + juce::String(q.audibleDb, 1) + " dB)");
             }
         }
     }

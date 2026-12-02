@@ -1,6 +1,7 @@
 // Alias measurements of the voice drive stage and the wavetable oscillator: what each puts below Nyquist that is not a
-// harmonic of the tone. These are measurements, logged for the decision on anti-aliasing; only finite output is asserted.
-// Numbers (strongest alias relative to the fundamental, and the floor of all non-harmonic power) are recorded in tests.md.
+// harmonic of the tone. Mostly logged measurements (finite output asserted); the drive stage's anti-aliasing is also asserted
+// against the plain curve at drive 1.0 / 5 kHz. Numbers (strongest alias relative to the fundamental, and the floor of all
+// non-harmonic power) are recorded in tests.md.
 
 #include <juce_core/juce_core.h>
 #include <juce_audio_basics/juce_audio_basics.h>
@@ -21,6 +22,11 @@ namespace
     constexpr int    kOrder  = 15;            // 32768-sample analysis window (0.68 s at 48 kHz)
     constexpr int    kLen    = 1 << kOrder;
     constexpr int    kSettle = 4096;          // past the drive smoother's 10 ms ramp
+
+    // How far below the plain curve the product's anti-aliased drive must put its strongest alias below 15 kHz, at drive 1.0
+    // and 5 kHz (the case the anti-aliasing was added for). Measured -43.7 dB against the plain curve's -29.9 (13.8 dB better);
+    // a lost ADAA reads about level with the plain curve.
+    constexpr double kDriveAliasMarginDb = 6.0;
 
     juce::String db(double v) { return juce::String(v, 1); }
 
@@ -70,7 +76,7 @@ public:
 
     void runTest() override
     {
-        beginTest("MultiModeFilter drive, filter wide open: strongest alias and floor at drive 0.5 and 1.0 (logged)");
+        beginTest("MultiModeFilter drive, filter wide open: alias at drive 0.5 and 1.0 (logged); at 1.0 / 5 kHz below the plain curve");
         {
             // A 0.5 sine at about 2, 5 and 9 kHz (1990 Hz, not 2000: 48 kHz is a multiple of 2 kHz and its aliases would land on
             // harmonics), through the product's filter (LP12 at 20 kHz, no resonance) and through the same curve computed here
@@ -113,6 +119,10 @@ public:
                     logMessage("drive " + juce::String(drive, 1) + ", " + juce::String(hz, 0) + " Hz: product " + reportText(rp)
                                + " | plain " + reportText(rq) + " | ADAA " + reportText(ra));
                     expect(rp.finite && rq.finite && ra.finite, "the output is finite");
+                    if (drive == 1.0f && hz == 5000.0)
+                        expect(rp.audibleDb <= rq.audibleDb - kDriveAliasMarginDb,
+                               "drive 1.0, 5 kHz: the product's strongest alias below 15 kHz (" + db(rp.audibleDb) + " dB) is not "
+                                   + db(kDriveAliasMarginDb) + " dB below the plain curve's (" + db(rq.audibleDb) + " dB)");
                 }
         }
 
