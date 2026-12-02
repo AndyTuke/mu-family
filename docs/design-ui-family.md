@@ -286,6 +286,17 @@ A click on the selected segment does nothing by default. A bank whose click is a
 
 Used only for enable/disable toggles on FX/Delay/Reverb rows. Size 36×22px. State drawn by `MuLookAndFeel::drawButtonBackground`.
 
+### DelayRow: send Delay and Echo (ruled 2026-12-02)
+
+The mixer's send Delay row and the Effect slot's Echo row are one shared component, `DelayRow` (`mu-core/UI/DelayRow.h`), over the same `DelaySlot`; whatever one shows, the other shows. Per-layer insert delays are not this row and do not get these controls.
+
+- **Order, left to right:** [On + "Delay" name, Delay row only] · time column (mode dropdown, with the Straight / Dotted / Triplet segment under it in sync) · Multiple (sync) or Time (free) · **Feedback · Tone · Dirt · Spread** · **stereo mode segment**. The repeat-character knobs (Feedback, Tone, Dirt) sit together, then the stereo pair (Spread, stereo mode).
+- **Tone:** a `KnobWithLabel` labelled "Tone", colour `knobFxSend`, Size 1 (`kKnobSize1W` x `kKnobSize1H`) like its neighbours. Range 500 Hz to 20 kHz, log (skew from the geometric midpoint, 3162 Hz, matching the parameter's curve), default 20 kHz = open, today's sound. Value text is the §6.4 Hz formatter; status unit `mu_fmt::Unit::Hz`. Status bar: "Tone 4.20 kHz".
+- **Stereo mode:** a `SegmentControl`, default bar style and `ActiveStyle::General` (as the Straight / Dotted / Triplet segment), two segments **"Stereo" | "Ping-Pong"**, default Stereo = today's sound. Size `kDropdownW` x `kDropdownH`, vertically centred in the row, `kPad` after Spread. Status name `mu_ui::setStatusName(segment, "Stereo Mode")`; bar reads "Stereo Mode Ping-Pong".
+- **Spread stays live in both modes;** nothing greys out when Ping-Pong is chosen. The disabled row keeps the existing `backgroundFxRowDim` wash over every control.
+- **Fit (Medium, worst case = sync mode):** Delay row 4 + 40 + 64 + 124 + 72 + 4 x 68 + 124 = 700 in about 1028; Echo row (no header, after the 232 Effect header) 596 in about 796. Both leave well over `kPad`.
+- **Do not:** use a `TextButton` toggle for Ping-Pong (on/off text buttons are only row enables); give the segment a caption or LCD style; add the controls only to the Delay row through a per-instance flag; invent a knob size or colour.
+
 ### StatusBar
 
 One global StatusBar per plugin. All controls report to it; a tooltip never carries a parameter name or value. The only tooltips are the one-line hints allowed in §1 (icon-only buttons and a few non-obvious controls), shown by the single `juce::TooltipWindow` the editor shell owns (700 ms delay). `onStatusUpdate(name, valueString)` fires on `mouseEnter` (hover) and on value change.
@@ -1021,6 +1032,7 @@ P2 (find out whether the images are already sharp; it defines `PixelCache`), the
 
 ## Design rulings
 
+- 2026-12-02 - Send Delay Tone and Ping-Pong controls: how and where? In the shared `DelayRow`, so the Echo row gets them too (same `DelaySlot`): a Size-1 `knobFxSend` "Tone" knob (500 Hz to 20 kHz log, default 20 kHz) after Feedback, Dirt before Spread, then a "Stereo" | "Ping-Pong" `SegmentControl` (`kDropdownW` x `kDropdownH`, status name "Stereo Mode") at the right; no text-button toggle. New §6 "DelayRow: send Delay and Echo".
 - 2026-11-19 - Compact shared key / scale control for mu-Tronic (new master), mu-Toni, mu-Tant, mu-On? One LCD selector reading "C Minor" that opens a floating raised panel with a one-octave piano key keyboard over the twelve scales in two columns and stays open for both picks; `mu_ui::KeyScaleSelector` in mu-core; closed width `kTonalRootW + kTonalScaleW`, no new pixel tokens; reports Key and Scale to the status bar. Placement: mu-Tant top-left of its band, mu-Toni first Appergater control, mu-On top of the GROOVE box, mu-Tronic TransportBar. Added section 6.8; product notes in each design-ui.md.
 
 - 2026-11-15 - MIDI mapping editor and learn UI: where, layout, learn display, how a target is chosen? Opens from a "MIDI Mapping..." button in the Settings MIDI group as its own full-page extra screen (`MidiMapOverlay`, the `MidiPresetsOverlay` pattern); list of rows (source + Learn, action, target, delete), Add mapping, Clear all; learn shows "Listening...", ends on message, Esc, Close, hide, destruction or 10 s, and is always cancelled when the screen goes; v1 picks the target from lists (no last-touched hook exists); clip-write and surface actions not offered. Added section 15.
