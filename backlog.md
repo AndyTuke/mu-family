@@ -1,6 +1,6 @@
 # Issues
 
-**Tally (updated 2026-12-02): Open 1 · On Hold 4 · Closed 1795 · Total 1800**
+**Tally (updated 2026-12-02): Open 0 · On Hold 4 · Closed 1796 · Total 1800**
 
 **Status key:** ✅ Closed | 🔴 Open | 🟡 On Hold (deferred, blocked, or pending external action)
 
@@ -12,7 +12,6 @@ Test pass/fail tracking lives in [tests.md](tests.md), not this backlog. Use thi
 
 | # | Description | Status | Closed Build |
 |---|---|---|---|
-| 1856 | **[mu-core/perf] Per-sample CPU Minors in inserts, voices and the mu-Tant gate (measure).** P3 · logged by Bert (dsp-steward), DSP audit 2026-12-01 · Details: carried from closed #1852. Done so far (71a2b820, built v1.2.1502, bit-identical, mu-Clid pins and mu-core unchanged): VoiceEngine pitch ratio computed once per block while the pitch envelope is idle and modulation is not gliding; DelaySlot wraps by compare instead of six modulos per sample. · Remaining (measure first; each changes output slightly): CompressorLimiterInsert.h:85, :88 log10 + pow; PhaserCore.h:69-71 exp + tan; mu-Tant GatePattern.cpp:22-27, :179, :260 fmod + 2 pow per voice; TapeSpringEcho.h:146-147 spring runs in modes with none; mu-Tant SynthVoice.cpp:114 noise.render when noiseGain is 0 (skipping it shifts the pinned noise sequence, so the mu-Tant hash pins need a re-pin). · Needs: measure, then fix the ones that matter; Bert re-check. | 🔴 Open | — |
 
 ## 🟡 On Hold
 
