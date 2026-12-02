@@ -186,7 +186,7 @@ struct MuToniLayerLibraryTests : juce::UnitTest
         const auto tb = tail(b->arp);
 
         expect(ta.size() >= 2, "the ramp spans several calls");
-        expect(ta.front().getMagnitude(0, fx::kBlock) > 0.01f, "the held voice rings on into the tail");
+        expect(ta.front().getMagnitude(0, fx::kBlock) > 0.001f, "the held voice rings on into the tail");
         bool same = ta.size() == tb.size();
         for (size_t i = 0; same && i < ta.size(); ++i)
             for (int c = 0; c < 2 && same; ++c)

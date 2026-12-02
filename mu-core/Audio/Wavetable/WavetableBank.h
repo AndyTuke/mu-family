@@ -19,17 +19,20 @@ namespace mu_wavetable
 {
 
 // One wavetable: `frames` morph frames, each held at multiple band-limited mip
-// resolutions. mip[0] is the full 2048-sample frame; each higher level halves
-// the table size and harmonic content.
+// resolutions. mip[0] is the full 2048-sample frame; each higher level keeps
+// half an octave fewer harmonics and is stored at four or more samples per
+// harmonic (never more than the full size), so the linear read stays clean.
 struct Wavetable
 {
     juce::String                    name;
     juce::String                    sourcePath;   // empty for factory tables; file path for user imports
     int                             frames = 0;
     std::vector<int>                mipSize;   // samples per frame at each level
+    std::vector<int>                mipKeep;   // harmonics kept at each level (empty: half the size, as an unpadded table)
     std::vector<std::vector<float>> mip;       // mip[level] : frames*mipSize[level], row-major
 
     int  numMips() const noexcept { return (int) mipSize.size(); }
+    int  harmonicsAt(int L) const noexcept { return L < (int) mipKeep.size() ? mipKeep[(size_t) L] : mipSize[(size_t) L] / 2; }
     bool valid()   const noexcept { return frames > 0 && ! mip.empty(); }
 };
 
@@ -81,9 +84,16 @@ public:
     const juce::String& tableName(int t) const noexcept;
     int  numFrames(int t) const noexcept;
 
-    // Anti-aliased sample: choose the mip level from `inc` (cycles/sample), then
-    // read frame `frame` at normalised `phase01` (wrapped, linearly interpolated).
-    float frameSample(int t, double inc, int frame, float phase01) const noexcept;
+    // Which mip levels a pitch reads: the richest level whose harmonics all fit below Nyquist, blended with the next richer
+    // one just before that one fits too, so at most half an octave of top end is lost and there is no hard switch between
+    // levels. `inc` is the instantaneous step (cycles per sample; its sign is ignored).
+    struct MipBlend { int safe = 0, rich = 0; float richWeight = 0.0f; };
+    MipBlend mipBlendFor(int t, double inc) const noexcept;
+
+    // Anti-aliased sample of frame `frame` at normalised `phase01` (wrapped, linearly interpolated) through a blend.
+    float frameSample(int t, const MipBlend& blend, int frame, float phase01) const noexcept;
+    // The same with the blend worked out from `inc`.
+    float frameSample(int t, double inc, int frame, float phase01) const noexcept { return frameSample(t, mipBlendFor(t, inc), frame, phase01); }
 
     // ── Procedural factory synthesis (shared with tools/wavetable-gen) ──────────
     // Factory table kinds, indexed to match factoryTableNames().
@@ -96,6 +106,7 @@ public:
 
 private:
     static constexpr int kMinMipSize     = 8;    // smallest band-limited table
+    static constexpr int kMipOversample  = 4;    // samples per kept harmonic in a reduced level (the linear read's headroom)
     static constexpr int kFactoryFrames  = 64;   // morph frames per factory table
     static constexpr int kMaxTables      = 256;  // reserved up front: factory set plus user imports, never reallocated
 
@@ -113,7 +124,7 @@ private:
                          const juce::String& name);
     Wavetable decodeWavData(const void* wavData, size_t numBytes, const juce::String& name);
 
-    int mipForInc(const Wavetable& wt, double inc) const noexcept;
+    static float readLevel(const Wavetable& wt, int L, int frame, float phase01) noexcept;
 
     // Synthesise a factory table procedurally (fallback / no-asset path).
     void appendProceduralFactory(Factory kind, const juce::String& name);

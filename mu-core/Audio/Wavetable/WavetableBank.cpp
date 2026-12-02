@@ -182,7 +182,18 @@ Wavetable WavetableBank::buildTableData(const std::vector<float>& fullRes, int f
     Wavetable wt;
     wt.name   = name;
     wt.frames = frameCount;
-    for (int s = frameSize; s >= kMinMipSize; s /= 2) wt.mipSize.push_back(s);
+    // A level every half octave: level L keeps (frameSize / 2) / 2^(L / 2) harmonics, so a pitch never loses more than half an
+    // octave of top end. Each is stored at the power of two holding at least kMipOversample samples per harmonic (the linear
+    // read's headroom), never more than the full size.
+    for (int L = 0;; ++L)
+    {
+        const int keep = (int) std::floor((double) (frameSize / 2) * std::pow(2.0, -0.5 * (double) L) + 1.0e-9);
+        if (keep < 1 || (! wt.mipKeep.empty() && keep >= wt.mipKeep.back())) break;
+        int size = kMinMipSize;
+        while (size < keep * kMipOversample && size < frameSize) size *= 2;
+        wt.mipKeep.push_back(keep);
+        wt.mipSize.push_back(std::min(size, frameSize));
+    }
     const int numMips = wt.numMips();
     wt.mip.resize((size_t) numMips);
     for (int L = 0; L < numMips; ++L)
@@ -206,7 +217,7 @@ Wavetable WavetableBank::buildTableData(const std::vector<float>& fullRes, int f
 
         for (int L = 1; L < numMips; ++L)
         {
-            const int keep = std::min(wt.mipSize[(size_t) L] / 2, frameSize / 2);
+            const int keep = std::min(wt.mipKeep[(size_t) L], frameSize / 2);
             std::fill(inv.begin(), inv.end(), 0.0f);
             for (int k = 0; k <= keep; ++k) { inv[(size_t) (2 * k)] = fwd[(size_t) (2 * k)]; inv[(size_t) (2 * k + 1)] = fwd[(size_t) (2 * k + 1)]; }
             fft.performRealOnlyInverseTransform(inv.data());
@@ -371,27 +382,49 @@ void WavetableBank::loadFactoryBank()
 }
 
 // ── Runtime sampling ──────────────────────────────────────────────────────────
-int WavetableBank::mipForInc(const Wavetable& wt, double inc) const noexcept
+WavetableBank::MipBlend WavetableBank::mipBlendFor(int t, double inc) const noexcept
 {
+    MipBlend b;
+    if (t < 0 || t >= (int) tables.size()) return b;
+    const Wavetable& wt = tables[(size_t) t];
+    const int n = wt.numMips();
     inc = std::abs(inc);   // a negative step (through-zero FM) plays backwards at the same pitch, so it needs the same mip
-    if (inc <= 0.0) return 0;
-    const int allowed = (int) std::floor(0.5 / inc);   // harmonics below Nyquist
-    for (int L = 0; L < wt.numMips(); ++L)
-        if (wt.mipSize[(size_t) L] / 2 <= allowed) return L;
-    return wt.numMips() - 1;
+    if (n <= 0 || inc <= 0.0) return b;
+
+    // The richest level whose harmonics all fit below Nyquist. The next richer one fades in over the last stretch before it
+    // fits too (from kBlendStart of its harmonics fitting), so the switch is smooth and what folds lies just under Nyquist.
+    constexpr double kBlendStart = 0.85;
+    const double allowed = 0.5 / inc;
+    int safe = n - 1;
+    for (int L = 0; L < n; ++L)
+        if ((double) wt.harmonicsAt(L) <= allowed) { safe = L; break; }
+    b.safe = b.rich = safe;
+    if (safe > 0)
+    {
+        b.rich = safe - 1;
+        const double fit = allowed / (double) wt.harmonicsAt(b.rich);   // < 1: the richer level does not fit yet
+        b.richWeight = (float) juce::jlimit(0.0, 1.0, (fit - kBlendStart) / (1.0 - kBlendStart));
+    }
+    return b;
 }
 
-float WavetableBank::frameSample(int t, double inc, int frame, float phase01) const noexcept
+float WavetableBank::frameSample(int t, const MipBlend& blend, int frame, float phase01) const noexcept
 {
     if (t < 0 || t >= (int) tables.size()) return 0.0f;
     const Wavetable& wt = tables[(size_t) t];
     if (! wt.valid()) return 0.0f;
-
-    const int L  = mipForInc(wt, inc);
-    const int sz = wt.mipSize[(size_t) L];
     frame = juce::jlimit(0, wt.frames - 1, frame);
-
     phase01 -= std::floor(phase01);
+
+    const int safe = juce::jlimit(0, wt.numMips() - 1, blend.safe), rich = juce::jlimit(0, wt.numMips() - 1, blend.rich);
+    const float s = readLevel(wt, safe, frame, phase01);
+    if (rich == safe || blend.richWeight <= 1.0e-4f) return s;
+    return s + blend.richWeight * (readLevel(wt, rich, frame, phase01) - s);
+}
+
+float WavetableBank::readLevel(const Wavetable& wt, int L, int frame, float phase01) noexcept
+{
+    const int sz = wt.mipSize[(size_t) L];
     const float pos  = phase01 * (float) sz;
     int         i0   = (int) pos;
     if (i0 >= sz) i0 = sz - 1;

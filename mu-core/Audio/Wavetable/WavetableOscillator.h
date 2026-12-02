@@ -26,8 +26,9 @@ public:
     //   phaseOffset : added phase offset in cycles (phase-modulation / PM).
     //   incMul      : per-sample multiplier on the base increment (frequency modulation /
     //                 FM, TZFM). 1.0 = unmodulated. May be negative for through-zero FM,
-    //                 where the phase runs backwards. The mip level still keys off the base
-    //                 |inc| so anti-aliasing stays stable under modulation.
+    //                 where the phase runs backwards. The mip levels follow the instantaneous
+    //                 step |inc x incMul|, blended smoothly between neighbours, so FM does not
+    //                 fold harmonics past Nyquist and a sweep never switches tables audibly.
     // Sets the wrap flag (forward 1.0 crossing only) readable via justWrapped() for sync.
     float render(float phaseOffset = 0.0f, double incMul = 1.0) noexcept
     {
@@ -41,8 +42,9 @@ public:
         const float framePos = position * (float) (nf - 1);
         const int   f0       = (int) framePos;
         const float fFrac    = framePos - (float) f0;
-        const float s0       = bank->frameSample(tableIndex, inc, f0,     ph);
-        const float s1       = bank->frameSample(tableIndex, inc, f0 + 1, ph);
+        const auto  blend    = bank->mipBlendFor(tableIndex, inc * incMul);
+        const float s0       = bank->frameSample(tableIndex, blend, f0,     ph);
+        const float s1       = bank->frameSample(tableIndex, blend, f0 + 1, ph);
         const float out      = s0 + fFrac * (s1 - s0);
 
         phase += inc * incMul;
