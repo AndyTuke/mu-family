@@ -20,9 +20,9 @@ public:
     void prepare(double sampleRate, int) override
     {
         currentSampleRate = sampleRate;
-        smoothedPreGain.reset(sampleRate, 0.015);  smoothedPreGain.setCurrentAndTargetValue(1.0f);
-        smoothedOutGain.reset(sampleRate, 0.015);  smoothedOutGain.setCurrentAndTargetValue(1.0f);
-        smoothedBias.reset(sampleRate, 0.015);     smoothedBias.setCurrentAndTargetValue(0.0f);
+        smoothedPreGain.reset(sampleRate, 0.015);
+        smoothedOutGain.reset(sampleRate, 0.015);
+        smoothedBias.reset(sampleRate, 0.015);
         reset();
     }
     void reset() override
@@ -31,12 +31,8 @@ public:
         toneFilter[1].reset();
         dcIn [0] = dcIn [1] = 0.0f;
         dcOut[0] = dcOut[1] = 0.0f;
-        adaa[0].reset();
-        adaa[1].reset();
-        // Snap the smoothers to their prepare() values so a reset slot ramps in exactly as a fresh one.
-        smoothedPreGain.setCurrentAndTargetValue(1.0f);
-        smoothedOutGain.setCurrentAndTargetValue(1.0f);
-        smoothedBias.setCurrentAndTargetValue(0.0f);
+        // The first block after a reset starts at the knob values (a ramp from unity was a loud, undriven first hit).
+        primed = false;
     }
 
     void process(juce::AudioBuffer<float>& buf, int ns, int nCh,
@@ -52,9 +48,12 @@ public:
         // Square-root makeup, as SoftClip: full 1/preGain would make loud drive settings far quieter.
         const float outGain  = std::pow(10.0f, outputDb / 20.0f) / std::sqrt(preGain);
         const float dcCoeff  = 1.0f - (2.0f * juce::MathConstants<float>::pi * 20.0f / (float) currentSampleRate);
-        smoothedPreGain.setTargetValue(preGain);
-        smoothedOutGain.setTargetValue(outGain);
-        smoothedBias.setTargetValue(bias);
+        if (! primed)
+            for (auto& a : adaa) a.reset(bias);   // the curve starts at its resting point for this bias, so no first-sample step
+        setSmoothed(smoothedPreGain, preGain, primed);
+        setSmoothed(smoothedOutGain, outGain, primed);
+        setSmoothed(smoothedBias,    bias,    primed);
+        primed = true;
         // Tone fully open bypasses the low-pass, as the post-drive tone of the other drive inserts does.
         const bool toneOpen = toneHz >= 19000.0f;
         if (! toneOpen)
@@ -67,8 +66,9 @@ public:
         {
             const float pg = smoothedPreGain.getNextValue();
             const float og = smoothedOutGain.getNextValue();
+            const bool  biasMoving = smoothedBias.isSmoothing();
             const float b  = smoothedBias.getNextValue();
-            const float restingOffset = std::tanh(b);   // what the curve outputs for silence at this bias
+            if (biasMoving || b != lastBias) { lastBias = b; restingOffset = std::tanh(b); }   // what the curve outputs for silence at this bias
             for (int ch = 0; ch < nChState; ++ch)
             {
                 float in = chans[ch][i];
@@ -97,6 +97,8 @@ private:
     float     dcIn [2] = {};
     float     dcOut[2] = {};
     mu_audio::Adaa1Tanh adaa[2];
+    bool  primed = false;
+    float lastBias = 0.0f, restingOffset = 0.0f;   // tanh(lastBias), taken again only when the bias moves
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> smoothedPreGain;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> smoothedOutGain;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> smoothedBias;

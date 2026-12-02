@@ -2,6 +2,7 @@
 
 #include "InsertAlgorithmBase.h"
 #include "FxUse.h"
+#include "Audio/FX/Algorithms/Adaa1Tanh.h"
 #include <cmath>
 
 // insertAlgo = 5. Hard-clip at a user-set threshold + post-output gain.
@@ -14,16 +15,16 @@ public:
 
     void prepare(double sampleRate, int) override
     {
-        smoothedThresh .reset(sampleRate, 0.015);  smoothedThresh .setCurrentAndTargetValue(1.0f);
-        smoothedOutGain.reset(sampleRate, 0.015);  smoothedOutGain.setCurrentAndTargetValue(1.0f);
+        smoothedThresh .reset(sampleRate, 0.015);
+        smoothedOutGain.reset(sampleRate, 0.015);
         reset();
     }
     void reset() override
     {
-        // Snap the smoothers to their prepare() values so a reset slot ramps in exactly as a fresh one.
-        smoothedThresh .setCurrentAndTargetValue(1.0f);
-        smoothedOutGain.setCurrentAndTargetValue(1.0f);
-        uPrev[0] = uPrev[1] = 0.0f;
+        // The first block after a reset starts at the knob values (a ramp from unity let the first hit through unclipped).
+        primed = false;
+        adaa[0].reset();
+        adaa[1].reset();
     }
 
     void process(juce::AudioBuffer<float>& buf, int ns, int nCh,
@@ -33,8 +34,10 @@ public:
         const float thresh   = juce::jlimit(0.001f, 1.0f, insertSlot(p, 0) / 100.0f);
         const float outputDb = insertSlot(p, 1);
         const float outGain  = std::pow(10.0f, outputDb / 20.0f);
-        smoothedThresh .setTargetValue(thresh);
-        smoothedOutGain.setTargetValue(outGain);
+        setSmoothed(smoothedThresh,  thresh,  primed);
+        setSmoothed(smoothedOutGain, outGain, primed);
+        primed = true;
+        const int nChState = juce::jmin(nCh, 2);   // state is kept for two channels; extra channels pass through
         // Sample-major: each smoothed value advances once per sample and every channel uses it, so the
         // right channel ramps with the left (channel-major looping left the right one stepping per block).
         auto chans = buf.getArrayOfWritePointers();
@@ -43,19 +46,14 @@ public:
         {
             const float t  = smoothedThresh .getNextValue();
             const float og = smoothedOutGain.getNextValue();
-            for (int ch = 0; ch < nCh; ++ch)
+            for (int ch = 0; ch < nChState; ++ch)
             {
                 // Clip u = x / t at +-1 (averaged over the step from the last u), then scale back by t.
                 const float x = chans[ch][i];
                 const float over = std::abs(x) / t;
                 if (over > peakOver) peakOver = over;
-                float& up = uPrev[ch < 2 ? ch : 0];
-                const float u  = std::isfinite(x) ? x / t : 0.0f;
-                const float du = u - up;
-                const float y  = std::abs(du) < 1e-3f ? juce::jlimit(-1.0f, 1.0f, 0.5f * (u + up))
-                                                      : (clipIntegral(u) - clipIntegral(up)) / du;
-                up = u;
-                chans[ch][i] = y * t * og;
+                const float u = std::isfinite(x) ? x / t : 0.0f;
+                chans[ch][i] = adaa[ch].process(u) * t * og;
             }
         }
         // How hard the clip bit this block, as the Compressor's meter reads: 0..1, 1 = 24 dB of reduction.
@@ -64,15 +62,8 @@ public:
     }
 
 private:
-    // The antiderivative of a clip at +-1: x^2 / 2 inside, |x| - 1/2 outside.
-    static float clipIntegral(float x) noexcept
-    {
-        if (x >  1.0f) return  x - 0.5f;
-        if (x < -1.0f) return -x - 0.5f;
-        return 0.5f * x * x;
-    }
-
-    float uPrev[2] = {};
+    mu_audio::Adaa1Clip adaa[2];
+    bool primed = false;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> smoothedThresh;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> smoothedOutGain;
 };

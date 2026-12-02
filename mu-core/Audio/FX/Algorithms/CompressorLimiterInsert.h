@@ -4,12 +4,12 @@
 #include "FxUse.h"
 #include <cmath>
 
-// insertAlgo = 7 (Compressor) and 8 (Limiter). Same envelope-follower
-// algorithm; the differences are the ratio (4:1 vs 100:1) and, for the Limiter, a
-// brick-wall peak stage after it, both selected from p.insertAlgo at process time. Sharing one class avoids duplicating
-// ~25 lines of identical code; storing one instance at both array indices 7
-// and 8 of InsertProcessor's dispatch table is fine because the instance reads
-// the ratio per-call from its parameters.
+// insertAlgo = 7 (Compressor) and 8 (Limiter). One class at both dispatch indices: the ratio (4:1 or 100:1) and, for the
+// Limiter, a brick-wall peak stage after it are picked from p.insertAlgo at process time.
+// Feed-forward design after Giannoulis, Massberg & Reiss 2012, "Digital dynamic range compressor design — a tutorial and
+// analysis": the channels are linked (the louder one sets one gain, so the stereo image holds still), the gain computer has a
+// 6 dB soft knee (the Limiter's is hard), and the detector runs in the log domain on the gain reduction, with the smooth decoupled peak form (release
+// then attack), so bass does not ripple the gain at audio rate as a linear-level follower does.
 class CompressorLimiterInsert : public InsertAlgorithmBase
 {
 public:
@@ -18,95 +18,93 @@ public:
     void prepare(double sampleRate, int) override
     {
         currentSampleRate = sampleRate;
-        smoothedAtt   .reset(sampleRate, 0.015);  // 15 ms — eliminates att/rel knob crackle
-        smoothedRel   .reset(sampleRate, 0.015);
-        smoothedThresh.reset(sampleRate, 0.015);  // 15 ms — eliminates threshold knob crackle
-        smoothedOut   .reset(sampleRate, 0.015);  // 15 ms — same pattern, applied to output gain
-        smoothedAtt   .setCurrentAndTargetValue(1.0f);
-        smoothedRel   .setCurrentAndTargetValue(1.0f);
-        smoothedThresh.setCurrentAndTargetValue(1.0f);
-        smoothedOut   .setCurrentAndTargetValue(1.0f);
+        smoothedAtt     .reset(sampleRate, 0.015);  // 15 ms — eliminates att/rel knob crackle
+        smoothedRel     .reset(sampleRate, 0.015);
+        smoothedThreshDb.reset(sampleRate, 0.015);  // 15 ms — eliminates threshold knob crackle
+        smoothedOut     .reset(sampleRate, 0.015);  // 15 ms — same pattern, applied to output gain
         reset();
     }
     void reset() override
     {
-        envelope[0] = envelope[1] = 0.0f;
-        limGain[0] = limGain[1] = 1.0f;
-        // Snap the smoothers to their prepare() values so a reset slot ramps in exactly as a fresh one.
-        smoothedAtt   .setCurrentAndTargetValue(1.0f);
-        smoothedRel   .setCurrentAndTargetValue(1.0f);
-        smoothedThresh.setCurrentAndTargetValue(1.0f);
-        smoothedOut   .setCurrentAndTargetValue(1.0f);
+        grRelease = grSmooth = 0.0f;
+        limGain = 1.0f;
+        // The first block after a reset starts at the knob values (a ramp from defaults let the first hit through uncompressed).
+        primed = false;
     }
 
     void process(juce::AudioBuffer<float>& buf, int ns, int nCh,
                  const VoiceParams& p, float& grOut) override
     {
-        const int   nChState  = juce::jmin(nCh, 2);   // state is kept for two channels; extra channels pass through
+        const int   nChState  = juce::jmin(nCh, 2);   // two channels are linked; extra channels pass through
+        if (nChState <= 0) return;
         const float sr        = (float)currentSampleRate;
         // Slot 0 = Threshold 0..100 (mapped to 0..-40 dB), Slot 1 = Output -24..24 dB,
         // Slot 2 = Attack 0..100 ms, Slot 3 = Release 20..2000 ms (log).
-        const float threshKnob = insertSlot(p, 0);
-        const float outputDb   = insertSlot(p, 1);
-        const float attackKnob = insertSlot(p, 2);
+        const float threshDb   = -(insertSlot(p, 0) / 100.0f) * 40.0f;
+        const float outGain    = juce::Decibels::decibelsToGain(insertSlot(p, 1));
+        const float attackMs   = juce::jmax(0.1f, insertSlot(p, 2));   // the knob is in ms, as labelled
         const float relMs      = juce::jmax(1.0f, insertSlot(p, 3));
-        const float threshLin  = juce::Decibels::decibelsToGain(-(threshKnob / 100.0f) * 40.0f);
-        const float outGain    = juce::Decibels::decibelsToGain(outputDb);
-        const float attackMs   = juce::jmax(0.1f, attackKnob);   // the knob is in ms, as labelled
         const bool  isLimiter  = (p.insertAlgo == 8);
         const float ratio      = isLimiter ? 100.0f : 4.0f;
-        smoothedAtt   .setTargetValue(std::exp(-2.2f / (attackMs * 0.001f * sr)));
-        smoothedRel   .setTargetValue(std::exp(-2.2f / (relMs    * 0.001f * sr)));
-        smoothedThresh.setTargetValue(threshLin);
-        smoothedOut   .setTargetValue(outGain);
+        const float slope      = 1.0f / ratio - 1.0f;   // dB of gain change per dB over threshold (negative)
+        const float kneeDb     = isLimiter ? 0.0f : kKneeDb;   // a limiter leaves everything under its ceiling alone
+        setSmoothed(smoothedAtt,      std::exp(-2.2f / (attackMs * 0.001f * sr)), primed);
+        setSmoothed(smoothedRel,      std::exp(-2.2f / (relMs    * 0.001f * sr)), primed);
+        setSmoothed(smoothedThreshDb, threshDb, primed);
+        setSmoothed(smoothedOut,      outGain,  primed);
+        primed = true;
+        const float targetCeiling = juce::Decibels::decibelsToGain(threshDb);
 
-        // Over threshold the gain is (env / thr)^-(1 - 1/ratio), the dB law in one pow; the meter's dB is taken once per block.
-        const float slope = -(1.0f - 1.0f / ratio);
         float minGain = 1.0f;  // lowest gain this block (compressor x limiter) — fed back to the UI meter via grOut
-        // Sample-major: the four smoothed values advance once per sample and every channel uses them, so the
-        // channels' thresholds and gains ramp together (channel-major looping left the right channel stepping).
         auto chans = buf.getArrayOfWritePointers();
         for (int i = 0; i < ns; ++i)
         {
-            const float attCoeff = smoothedAtt   .getNextValue();
-            const float relCoeff = smoothedRel   .getNextValue();
-            const float thr      = smoothedThresh.getNextValue();
-            const float og       = smoothedOut   .getNextValue();
+            const float attCoeff = smoothedAtt     .getNextValue();
+            const float relCoeff = smoothedRel     .getNextValue();
+            const float thrDb    = smoothedThreshDb.getNextValue();
+            const float og       = smoothedOut     .getNextValue();
+
+            // Linked detector input: the louder channel. A NaN or inf sample is treated as silence (it would stick in the state).
+            float x[2] = { 0.0f, 0.0f };
+            float level = 0.0f;
             for (int ch = 0; ch < nChState; ++ch)
             {
-                float& env = envelope[ch];
-                // A NaN or inf sample would stick in the envelope (and inf x a zero gain is NaN): treat it as silence.
-                const float xin   = std::isfinite(chans[ch][i]) ? chans[ch][i] : 0.0f;
-                const float level = std::abs(xin);
-                env = level > env ? attCoeff * env + (1.0f - attCoeff) * level
-                                  : relCoeff * env + (1.0f - relCoeff) * level;
-
-                float gain = 1.0f;
-                if (env > thr && thr > 1e-8f)
-                    gain = std::pow(env / thr, slope);
-                float y = xin * gain;
-
-                // Limiter only: a brick-wall stage after the 100:1 envelope stage. The envelope follower cannot react
-                // inside its attack time, so a transient would pass the ceiling; this gain is set from the sample
-                // itself (instant attack) so no output sample exceeds the ceiling, and it releases over the Release
-                // time so the gain does not pump at audio rate.
-                if (isLimiter)
-                {
-                    float& lim = limGain[ch];
-                    // The lower of the smoothed and the target threshold: a threshold that drops takes effect at
-                    // once (the smoother would otherwise leave the ceiling high for its 15 ms ramp, and at the
-                    // start after prepare()); one that rises is still approached smoothly.
-                    const float ceiling = juce::jmin(thr, threshLin);
-                    const float a    = std::abs(y);
-                    const float need = (a > ceiling && a > 1e-9f) ? ceiling / a : 1.0f;
-                    lim = juce::jmin(need, lim + (1.0f - lim) * (1.0f - relCoeff));
-                    y  *= lim;
-                    gain *= lim;
-                }
-
-                if (gain < minGain) minGain = gain;
-                chans[ch][i] = y * og;
+                x[ch] = std::isfinite(chans[ch][i]) ? chans[ch][i] : 0.0f;
+                level = juce::jmax(level, std::abs(x[ch]));
             }
+
+            // Gain computer: the wanted reduction in dB, with a soft knee kKneeDb wide around the threshold.
+            float wantDb = 0.0f;
+            if (level > 1.0e-6f)
+            {
+                const float over = juce::Decibels::gainToDecibels(level) - thrDb;
+                if (over >= 0.5f * kneeDb)       wantDb = -slope * over;
+                else if (over > -0.5f * kneeDb)  { const float k = over + 0.5f * kneeDb; wantDb = -slope * k * k / (2.0f * kneeDb); }
+            }
+
+            // Smooth decoupled peak detector on the reduction (dB): release follows downward, attack smooths the result.
+            grRelease = juce::jmax(wantDb, relCoeff * grRelease + (1.0f - relCoeff) * wantDb);
+            grSmooth  = attCoeff * grSmooth + (1.0f - attCoeff) * grRelease;
+            if (grSmooth < 1.0e-9f) grSmooth = 0.0f;
+            float gain = grSmooth > 0.0f ? juce::Decibels::decibelsToGain(-grSmooth) : 1.0f;
+
+            // Limiter only: a brick-wall stage after the 100:1 stage. The detector cannot react inside its attack time, so a
+            // transient would pass the ceiling; this gain is set from the sample itself (instant attack, linked) so no output
+            // sample exceeds the ceiling, and it releases over the Release time so the gain does not pump at audio rate.
+            if (isLimiter)
+            {
+                // The lower of the smoothed and the target threshold: a threshold that drops takes effect at once; one that rises
+                // is still approached smoothly.
+                const float ceiling = juce::jmin(juce::Decibels::decibelsToGain(thrDb), targetCeiling);
+                const float a    = level * gain;
+                const float need = (a > ceiling && a > 1e-9f) ? ceiling / a : 1.0f;
+                limGain = juce::jmin(need, limGain + (1.0f - limGain) * (1.0f - relCoeff));
+                gain *= limGain;
+            }
+
+            if (gain < minGain) minGain = gain;
+            for (int ch = 0; ch < nChState; ++ch)
+                chans[ch][i] = x[ch] * gain * og;
         }
         // Normalise to 0..1 (1 ≡ 24 dB GR) for the UI meter.
         const float peakGainDb = juce::Decibels::gainToDecibels(minGain, -100.0f);
@@ -114,11 +112,14 @@ public:
     }
 
 private:
+    static constexpr float kKneeDb = 6.0f;
+
     double currentSampleRate = 44100.0;
-    float  envelope[2] = {};
-    float  limGain[2]  = { 1.0f, 1.0f };   // the limiter's instant-attack peak stage, 0..1 per channel
+    float  grRelease = 0.0f, grSmooth = 0.0f;   // the detector's two stages, dB of reduction (>= 0)
+    float  limGain   = 1.0f;                    // the limiter's instant-attack peak stage, 0..1, linked
+    bool   primed    = false;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> smoothedAtt;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> smoothedRel;
-    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> smoothedThresh;
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> smoothedThreshDb;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> smoothedOut;
 };

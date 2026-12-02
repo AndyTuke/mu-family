@@ -34,8 +34,8 @@ public:
         maxBlock = juce::jmax(1, blockSize);
         for (auto& e : emphasis) e.prepare(osRate);
         // The Drive ramp runs once per oversampled sample, the output ramp once per sample; both keep 15 ms.
-        smoothedPreGain.reset(osRate, 0.015);             smoothedPreGain.setCurrentAndTargetValue(1.0f);
-        smoothedOutGain.reset(currentSampleRate, 0.015);  smoothedOutGain.setCurrentAndTargetValue(1.0f);
+        smoothedPreGain.reset(osRate, 0.015);
+        smoothedOutGain.reset(currentSampleRate, 0.015);
         // Allocated here, never on the audio thread: 2 channels, one 2x stage, the half-band IIR (the FIR types add many samples).
         oversampling = std::make_unique<juce::dsp::Oversampling<float>>(
             2, 1, juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true, false);
@@ -56,9 +56,8 @@ public:
             dcOut[ch] = 0.0f;
         }
         if (oversampling) oversampling->reset();
-        // Snap the gain smoothers to their prepare() values so a reset slot ramps in exactly as a fresh one.
-        smoothedPreGain.setCurrentAndTargetValue(1.0f);
-        smoothedOutGain.setCurrentAndTargetValue(1.0f);
+        // The first block after a reset starts at the knob values (a ramp from unity was a loud, undriven first hit).
+        primed = false;
     }
 
     void process(juce::AudioBuffer<float>& buf, int ns, int nCh,
@@ -76,8 +75,9 @@ public:
         const float preGain  = std::pow(10.0f, drive * 0.012f);   // 0..100 -> 1..~16x (0..24 dB)
         const float outGain  = std::pow(10.0f, outputDb / 20.0f) / std::sqrt(preGain);
         const float dcCoeff  = 1.0f - (2.0f * juce::MathConstants<float>::pi * 20.0f / (float) currentSampleRate);
-        smoothedPreGain.setTargetValue(preGain);
-        smoothedOutGain.setTargetValue(outGain);
+        setSmoothed(smoothedPreGain, preGain, primed);
+        setSmoothed(smoothedOutGain, outGain, primed);
+        primed = true;
 
         // Head bump and Tone coefficients are recomputed only when the knob moved. The bump filter always runs (at 0 % its gain is
         // 0 dB, an identity), so its state is warm and a jump of the knob from or to 0 is only a coefficient step, not a click.
@@ -166,6 +166,7 @@ private:
     std::unique_ptr<juce::dsp::Oversampling<float>> oversampling;
     mu_audio::TapeEmphasis emphasis[2];
     mu_audio::Adaa1Tanh    adaa[2];
+    bool                   primed = false;
     BiquadFilter           bumpFilter[2];
     OnePoleLP              toneFilter[2];
     float     dcIn [2] = {};

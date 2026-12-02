@@ -2,12 +2,11 @@
 
 #include "InsertAlgorithmBase.h"
 #include "FxUse.h"
+#include "Audio/FX/Algorithms/Adaa1Tanh.h"
 #include <cmath>
 
-// insertAlgo = 2. Hard clipping via anti-derivative anti-aliased (ADAA)
-// at unity threshold (±1). Like SoftClipInsert but with a piecewise-quadratic
-// anti-derivative instead of log(cosh). Distinct from ClipperInsert (case 5,
-// user-set threshold, no ADAA).
+// insertAlgo = 2. Hard clipping at unity (+-1) with first-order ADAA (mu_audio::Adaa1Clip), behind a Drive knob.
+// Distinct from ClipperInsert (case 5), which clips at a user-set threshold instead.
 class HardClipInsert : public InsertAlgorithmBase
 {
 public:
@@ -15,33 +14,30 @@ public:
 
     void prepare(double sampleRate, int) override
     {
-        smoothedPreGain.reset(sampleRate, 0.015);  smoothedPreGain.setCurrentAndTargetValue(1.0f);
-        smoothedOutGain.reset(sampleRate, 0.015);  smoothedOutGain.setCurrentAndTargetValue(1.0f);
+        smoothedPreGain.reset(sampleRate, 0.015);
+        smoothedOutGain.reset(sampleRate, 0.015);
         reset();
     }
     void reset() override
     {
-        // Snap the gain smoothers to their prepare() values so a reset slot ramps in exactly as a fresh one.
-        smoothedPreGain.setCurrentAndTargetValue(1.0f);
-        smoothedOutGain.setCurrentAndTargetValue(1.0f);
-        xPrev[0] = xPrev[1] = 0.0f;
+        // The first block after a reset starts at the knob values (a ramp from unity was a loud, undriven first hit).
+        primed = false;
+        adaa[0].reset();
+        adaa[1].reset();
     }
 
     void process(juce::AudioBuffer<float>& buf, int ns, int nCh,
                  const VoiceParams& p, float& /*grOut*/) override
     {
+        const int nChState = juce::jmin(nCh, 2);   // state is kept for two channels; extra channels pass through
         const float drive    = insertSlot(p, 0);
         const float outputDb = insertSlot(p, 1);
         const float preGain  = std::pow(10.0f, drive / 100.0f * 2.0f);
         // Square-root makeup, as the filter drive stage uses: full 1/preGain made loud drive settings ~40 dB quieter.
         const float outGain  = std::pow(10.0f, outputDb / 20.0f) / std::sqrt(preGain);
-        smoothedPreGain.setTargetValue(preGain);
-        smoothedOutGain.setTargetValue(outGain);
-        auto ad1Clip = [](float x) -> float {
-            if (x >  1.0f) return  x - 0.5f;
-            if (x < -1.0f) return -x - 0.5f;
-            return x * x * 0.5f;
-        };
+        setSmoothed(smoothedPreGain, preGain, primed);
+        setSmoothed(smoothedOutGain, outGain, primed);
+        primed = true;
         // Sample-major: each smoothed gain advances once per sample and every channel uses it, so the right
         // channel ramps with the left (channel-major looping left the right one stepping per block).
         auto chans = buf.getArrayOfWritePointers();
@@ -49,22 +45,14 @@ public:
         {
             const float pg = smoothedPreGain.getNextValue();
             const float og = smoothedOutGain.getNextValue();
-            for (int ch = 0; ch < nCh; ++ch)
-            {
-                float& xp = xPrev[ch < 2 ? ch : 0];
-                const float x  = chans[ch][i] * pg;
-                const float dx = x - xp;
-                float y = std::abs(dx) < 1e-3f
-                            ? juce::jlimit(-1.0f, 1.0f, 0.5f * (x + xp))
-                            : (ad1Clip(x) - ad1Clip(xp)) / dx;
-                chans[ch][i] = y * og;
-                xp           = x;
-            }
+            for (int ch = 0; ch < nChState; ++ch)
+                chans[ch][i] = adaa[ch].process(chans[ch][i] * pg) * og;
         }
     }
 
 private:
-    float xPrev[2] = {};
+    mu_audio::Adaa1Clip adaa[2];
+    bool primed = false;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> smoothedPreGain;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> smoothedOutGain;
 };

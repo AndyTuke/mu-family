@@ -13,6 +13,15 @@ inline float insertSlot(const VoiceParams& p, int slot) noexcept
     return mu_ui::normToActual(p.insertParam[slot], p.insertAlgo, slot);
 }
 
+// Sets a smoother's target, or jumps straight to it when the algorithm has not run since its last reset (`primed` false), so the
+// first block after a reset, an algorithm switch or a stop starts at the knob values instead of ramping from a default.
+template <typename Smoothed, typename T>
+inline void setSmoothed(Smoothed& s, T target, bool primed) noexcept
+{
+    if (primed) s.setTargetValue(target);
+    else        s.setCurrentAndTargetValue(target);
+}
+
 // abstract base for per-voice insert effect algorithms. Mirrors the
 // FX-rack pattern in Source/Audio/Processing/SendFX/EffectAlgorithmBase.h but
 // stays in-place (no oversampling, no send-mode wrapping) because inserts run

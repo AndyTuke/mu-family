@@ -30,7 +30,8 @@ public:
         sr = sampleRate > 0.0 ? sampleRate : 44100.0;
         ringSize = (int) std::ceil(0.004 * sr) + 8;
         for (auto& r : ring) r.assign((size_t) ringSize, 0.0f);
-        wobbleSm.reset(sr, 0.015);
+        // Wobble scales the whole delay, so it glides slowly: a 15 ms move of the 2 ms delay was a pitch blip of up to 2.5 semitones.
+        wobbleSm.reset(sr, 0.3);
         hissCoeff = std::exp(-juce::MathConstants<float>::twoPi * 1000.0f / (float) sr);
         popDecay = std::exp(-1.0f / (0.0015f * (float) sr));
         reset();
@@ -71,8 +72,8 @@ public:
         const float noise   = juce::jlimit(0.0f, 1.0f, finiteOr(insertSlot(p, 1), 0.0f) * 0.01f);
         const float crackle = juce::jlimit(0.0f, 1.0f, finiteOr(insertSlot(p, 2), 0.0f) * 0.01f);
         const float toneHz  = juce::jlimit(500.0f, 20000.0f, finiteOr(insertSlot(p, 3), 6000.0f));
-        if (! primed) { wobbleSm.setCurrentAndTargetValue(wobble); primed = true; }
-        wobbleSm.setTargetValue(wobble);
+        setSmoothed(wobbleSm, wobble, primed);
+        primed = true;
 
         const bool toneOpen = toneHz >= 19900.0f;
         if (! toneOpen && toneHz != lastToneHz)
@@ -94,7 +95,8 @@ public:
             const float wow = 0.8f * std::sin(juce::MathConstants<float>::twoPi * wowPhase) + 0.2f * drift.next(0.3f / (float) sr, rng);
             const float flutter = std::sin(juce::MathConstants<float>::twoPi * flutterPhase) + 0.2f * jitter.next(25.0f / (float) sr, rng);
             const float delayMs = w * (2.0f + 1.2f * juce::jlimit(-1.3f, 1.3f, wow) + 0.15f * juce::jlimit(-1.5f, 1.5f, flutter));
-            const float delaySamples = juce::jlimit(1.0f, (float) (ringSize - 4), delayMs * 0.001f * (float) sr);
+            // Down to 0 samples (the read at 0 is the sample just written), so leaving Wobble 0 has no one-sample step.
+            const float delaySamples = juce::jlimit(0.0f, (float) (ringSize - 4), delayMs * 0.001f * (float) sr);
             const bool delayed = w > 0.0f;
 
             // The pop trigger and its stereo decision are drawn every sample so the sequence is fixed by the sample count.

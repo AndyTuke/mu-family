@@ -107,29 +107,28 @@ struct TapeSatTests : juce::UnitTest
 
     void runTest() override
     {
-        // The ADAA tanh is Overdrive's original inline expression, moved: the same float operations give the same bits.
-        beginTest("Adaa1Tanh: bit-identical to the expression Overdrive held inline");
+        // The ADAA tanh against a long-double reference: the antiderivative difference is taken in double, so a quiet signal's
+        // small steps no longer turn float rounding into noise (in float the error reached 1e-3 at -40 dBFS).
+        beginTest("Adaa1Tanh: matches a long-double reference, quiet signals included");
         {
-            auto ad1 = [](float x) -> float { return std::abs(x) > 12.0f ? std::abs(x) - 0.6931472f : std::log(std::cosh(x)); };
+            auto F = [](long double x) { const long double a = std::fabs(x); return a > 12.0L ? a - 0.69314718055994530942L : std::log(std::cosh(x)); };
             std::vector<float> in = noise(60000, 7u, 40.0f);                      // wide: both knees, both flat tops
             for (int i = 0; i < 200; ++i) in.push_back(20.0f);                     // a flat run past the knee
             for (int i = 0; i < 200; ++i) in.push_back(-20.0f);
             for (int i = 0; i < 4000; ++i) in.push_back(-8.0f + 16.0f * (float) i / 4000.0f);   // a slow ramp through the knee
-            for (int i = 0; i < 400; ++i)  in.push_back(0.3f + 1.0e-5f * (float) i);            // steps below the small-dx fallback
+            for (int i = 0; i < 48000; ++i)                                         // -40 and -60 dBFS 5 kHz tones at 48 kHz
+                in.push_back((i < 24000 ? 0.01f : 0.001f) * (float) std::sin(2.0 * 3.141592653589793 * 5000.0 * i / 48000.0));
             mu_audio::Adaa1Tanh a;
             float xp = 0.0f;
-            int mismatches = 0;
+            double worst = 0.0;
             for (float x : in)
             {
-                const float dx = x - xp;
-                const float ref = (x > 12.0f && xp > 12.0f)   ?  1.0f
-                                : (x < -12.0f && xp < -12.0f) ? -1.0f
-                                : std::abs(dx) < 1e-4f        ? std::tanh(0.5f * (x + xp))
-                                                              : (ad1(x) - ad1(xp)) / dx;
+                const long double dx = (long double) x - (long double) xp;
+                const long double ref = std::fabs(dx) < 1.0e-5L ? std::tanh(0.5L * ((long double) x + xp)) : (F(x) - F(xp)) / dx;
                 xp = x;
-                if (a.process(x) != ref) ++mismatches;
+                worst = std::max(worst, (double) std::fabs((long double) a.process(x) - ref));
             }
-            expectEquals(mismatches, 0, "Adaa1Tanh output differs from the original expression");
+            expect(worst < 2.0e-6, "Adaa1Tanh is off the reference by " + juce::String(worst, 9));
         }
 
         beginTest("TapeEmphasis: de() undoes pre() at every sample rate, unity at DC, about +9 dB at the top");
