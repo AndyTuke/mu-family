@@ -309,8 +309,8 @@ Bullet "Stutter  -  repeats the last slice of sound, like a glitch or beat-repea
 Bullet "Lo-Fi  -  the sound of a worn record or tape. Wobble (default 25 percent) adds the pitch drift of wow and flutter. Noise adds steady hiss. Crackle adds random vinyl pops. Tone (500 Hz to 20 kHz, default 6 kHz) rolls off the highs of the music itself, not of the added hiss and pops; at 20 kHz it is open. Each knob is an amount that is zero when turned down, so there is no Mix knob: with Wobble, Noise and Crackle at 0 and Tone at 20 kHz the sound passes through unchanged."
 
 H2 "Effects and Master"
-Bullet "Effect  -  Chorus, Flanger, Phaser or Echo. A pure send, with no Mix knob."
-Bullet "Delay  -  a Time dropdown (Free, 1/32, 1/16, 1/8 or 1/4), Feedback, Spread and Dirt."
+Bullet "Effect  -  Chorus, Flanger, Phaser or Echo. A pure send, with no Mix knob. Echo has the same controls as the Delay."
+Bullet "Delay  -  a Time dropdown (Free, 1/32, 1/16, 1/8 or 1/4), Feedback, Tone, Dirt, Spread and Stereo Mode. Tone (500 Hz to 20 kHz, default 20 kHz) darkens each repeat: at 20 kHz the repeats are unchanged; turn it down for darker, tape-like repeats that fade into the background. Stereo Mode is a switch at the end of the row: Stereo (the default) or Ping-Pong, where the repeats bounce between left and right. Spread still offsets the right side's timing in either mode."
 Bullet "Reverb  -  Room, Hall, Plate or Spring, with Size, Decay, Pre-delay, Diffusion, Damp, Mod and Dirt. A pure send."
 Bullet "Master  -  the master strip has two inserts, Insert 1 and Insert 2, that the summed output passes through in that order."
 P "A row of buttons at the top right (Peak, VU, K-12, K-14) chooses the metering standard."

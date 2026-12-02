@@ -412,14 +412,16 @@ P "Hosts one of four algorithms. The Effect is a pure send, like the Reverb, so 
 Bullet "Chorus — Rate, Depth, Voices (2 to 4), Spread. Multi-voice chorus with per-voice rate detuning."
 Bullet "Flanger — Rate, Depth, Feedback (bipolar). Through-zero flanger so the sweep can pass through unity."
 Bullet "Phaser — Rate, Depth, Stages (2 to 12), Feedback. Notches sweep logarithmically from 200 Hz to 4 kHz."
-Bullet "Echo — Time, Feedback, Spread. Free-time delay (use the Delay slot for tempo sync)."
+Bullet "Echo — a second delay with the same row of controls as the Delay slot below: Time, Feedback, Tone, Dirt, Spread and Stereo Mode."
 
 H2 "Delay Slot"
 P "Stereo delay, tempo-synchronised or free:"
 Bullet "Time dropdown — Free, or a note value: 1/32, 1/16, 1/8 or 1/4. With a note value, a Straight | Dotted | Triplet switch and a Multiple knob (1 to 8, the number of note values) set the delay time. In Free mode a Time knob sets it in milliseconds (1 to 4000)."
 Bullet "Feedback — number of repeats"
-Bullet "Spread — slightly different left and right channel times for stereo widening"
+Bullet "Tone — darkens each repeat, 500 Hz to 20 kHz (default 20 kHz). At 20 kHz the repeats are unchanged; turn it down for darker, tape-like repeats that fade into the background."
 Bullet "Dirt — soft saturation on the feedback path for tape-degraded character"
+Bullet "Spread — slightly different left and right channel times for stereo widening"
+Bullet "Stereo Mode — a switch at the end of the row: Stereo (the default, normal repeats) or Ping-Pong, where the repeats bounce between left and right. Spread still offsets the right side's timing in either mode."
 P "Hermite cubic interpolation on the read pointer prevents zipper noise when the delay time changes (BPM nudges, LFO automation)."
 
 H2 "Reverb Slot"
