@@ -79,6 +79,23 @@ void EffectSlot::processReturn(juce::AudioBuffer<float>& buffer)
     // An algorithm switch fades the old one out over this block, then the newcomer starts clean (an idle algorithm keeps the
     // state it was left with) and fades in over the next: never two algorithms in one block, and no hard cut.
     const int idx = algorithmIndex.load(std::memory_order_relaxed);
+    // After an idle stretch the old algorithm's output is silence: a newcomer chosen meanwhile starts at once, clean.
+    if (idle && idx != lastRunIdx)
+    {
+        if (idx == kEchoAlgoIndex) echoDelay.reset();
+        else if (idx >= 0 && idx < kEchoAlgoIndex && algorithms[(size_t) idx]) algorithms[(size_t) idx]->reset();
+        lastRunIdx = idx;
+        fadeInNext = false;
+    }
+    idle = false;
+    // A second switch while the last one's fade-in is pending: the previous block already ended silent, so the newest choice is
+    // reset and faded in directly (bridging the never-heard one would step from silence to full).
+    if (lastRunIdx >= 0 && idx != lastRunIdx && fadeInNext)
+    {
+        if (idx == kEchoAlgoIndex) echoDelay.reset();
+        else if (idx >= 0 && idx < kEchoAlgoIndex && algorithms[(size_t) idx]) algorithms[(size_t) idx]->reset();
+        lastRunIdx = idx;
+    }
     if (lastRunIdx >= 0 && idx != lastRunIdx)
     {
         runAlgorithm(lastRunIdx, buffer);

@@ -17,7 +17,8 @@
 //   - Wear     how old the tape is: wow and flutter depth, saturation, and a lower loop treble cut.
 // The loop: delayed -> low cut (~90 Hz, also blocks DC) -> two-pole treble cut (9 kHz fresh, 2.5 kHz worn) -> tanh
 // saturation -> back to the input. Wow (~0.6 Hz) and flutter (~7 Hz plus a little random drift) wobble the read position,
-// read with a 4-point cubic Hermite interpolator.
+// read with a 4-point cubic Hermite interpolator. As on a real machine the wobble is the tape's own motion, so its depth is a
+// fixed time (about 1 ms of wow and 0.07 ms of flutter at Wear 100 %, roughly +-0.4 % and +-0.3 % of pitch) whatever the delay.
 class TapeDelayInsert : public InsertAlgorithmBase
 {
 public:
@@ -48,6 +49,7 @@ public:
         for (int c = 0; c < 2; ++c) { hpState[c] = lp1[c] = lp2[c] = 0.0f; drift[c] = 0.0f; }
         wowPhase = 0.0f; flutterPhase = 0.0f;
         rng[0] = 0x9e3779b9u; rng[1] = 0x7f4a7c15u;
+        driftCount = 0; driftTarget[0] = driftTarget[1] = 0.0f;   // a reset slot renders as a fresh one
         started = false;   // the next block takes its Time and levels as they are, with no glide from a stale value
         fb.setCurrentAndTargetValue(0.0f);
         mix.setCurrentAndTargetValue(0.0f);
@@ -91,12 +93,10 @@ public:
         const float hpA   = 1.0f - std::exp(-twoPi * 90.0f / (float) sr);
         const float satG  = 1.0f + wear * 1.5f;
 
-        // Wow and flutter depth as a fraction of the delay, up to kWobbleCapSeconds of delay: a longer tape run wobbles more,
-        // but past that the pitch swing (which grows with the depth in samples) went to semitones at long delays.
-        const float wowDepth     = wear * 0.0035f;
-        const float flutterDepth = wear * 0.0009f;
-        const float wobbleBase   = (float) (kWobbleCapSeconds * sr);
-        const float maxWobble    = (wowDepth + 2.5f * flutterDepth) * wobbleBase;
+        // Wow and flutter depth in samples: a fixed time, as the tape's own motion (it does not grow with the delay).
+        const float wowDepth     = wear * (float) (kWowSeconds * sr);
+        const float flutterDepth = wear * (float) (kFlutterSeconds * sr);
+        const float maxWobble    = wowDepth + 2.5f * flutterDepth;
         // The longest delay leaves room for the wobble's swing, so its top is never clipped at the end of the line.
         targetDelay = juce::jmin(targetDelay, (float) (size - 8) - maxWobble);
         const float wowInc       = 0.6f / (float) sr;
@@ -108,7 +108,6 @@ public:
         for (int i = 0; i < ns; ++i)
         {
             timeSmoothed += (targetDelay - timeSmoothed) * glide;
-            const float wobbleScale = juce::jmin((float) timeSmoothed, wobbleBase);
             if (--driftCount <= 0) { driftCount = driftHoldLen; driftTarget[0] = nextNoise(0); driftTarget[1] = nextNoise(1); }
             const float f = fb.getNextValue();
             const float m = mix.getNextValue();
@@ -123,7 +122,7 @@ public:
                 const float flu = std::sin(twoPi * (flutterPhase + off * 1.7f));
                 // Slow random drift: a held random target, smoothed at 3 Hz (white noise through the same pole was ~1e-5 deep).
                 drift[ch] += (driftTarget[ch] - drift[ch]) * driftA;
-                const float wobble = wobbleScale * (wowDepth * wow + flutterDepth * (flu + 1.5f * drift[ch]));
+                const float wobble = wowDepth * wow + flutterDepth * (flu + 1.5f * drift[ch]);
                 const float d = juce::jlimit(4.0f, (float) (size - 8), (float) timeSmoothed + wobble);
 
                 // Read d samples behind the write head with a 4-point Hermite interpolator. Whole and fractional delay are split
@@ -177,7 +176,8 @@ private:
     double timeSmoothed = 0.0;   // double: a float glide stalled short of a long target
     float  driftTarget[2] = {};
     int    driftCount = 0;
-    static constexpr double kWobbleCapSeconds = 0.25;
+    static constexpr double kWowSeconds     = 0.001;     // wow depth at Wear 100 %
+    static constexpr double kFlutterSeconds = 0.00007;   // flutter depth at Wear 100 %
     unsigned int rng[2] = { 0x9e3779b9u, 0x7f4a7c15u };
     bool   started = false;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> fb, mix;

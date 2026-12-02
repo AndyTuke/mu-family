@@ -670,7 +670,9 @@ public:
                 lim0.prepare(kSr, 512);
                 const auto outL0 = renderStereo(lim0, makeParams(8, 0.0f, 200.0f), l, r, block, outR);
                 float worst = 0.0f;
-                for (size_t i = 0; i < r.size(); ++i) worst = juce::jmax(worst, std::abs(outR[i] - r[i]));
+                // Compared with the input as the Limiter's look-ahead delays it.
+                const size_t lag = (size_t) lim0.lookaheadSamples();
+                for (size_t i = lag; i < r.size(); ++i) worst = juce::jmax(worst, std::abs(outR[i] - r[i - lag]));
                 expect(worst <= 1.0e-5f, "a signal under the ceiling was changed by " + juce::String(worst, 7));
                 juce::ignoreUnused(outL0);
             }
@@ -720,12 +722,14 @@ public:
             std::vector<float> outR;
             const auto y = renderStereo(lim, makeParams(8, mu_ui::kInsertAlgoDefaults[8][0], kReleaseMs), x, x, 512, outR);
 
+            // The output is the input delayed by the look-ahead, so the windows are read that much later in y.
+            const int lag = lim.lookaheadSamples();
             // Just after the burst (first 5 ms) the gain is still pulled down.
             const int early = (int) (0.005 * kSr);
-            const double earlyDb = toDb(rmsOf(y, toneStart, toneStart + early) / rmsOf(x, toneStart, toneStart + early));
+            const double earlyDb = toDb(rmsOf(y, toneStart + lag, toneStart + lag + early) / rmsOf(x, toneStart, toneStart + early));
             // After 5 release times the output equals the unlimited level.
-            const double lateDb = toDb(rmsOf(y, toneStart + recoverLen, toneStart + recoverLen + windowLen)
-                                       / rmsOf(x, toneStart + recoverLen, toneStart + recoverLen + windowLen));
+            const double lateDb = toDb(rmsOf(y, toneStart + lag + recoverLen, toneStart + lag + recoverLen + windowLen - lag)
+                                       / rmsOf(x, toneStart + recoverLen, toneStart + recoverLen + windowLen - lag));
             logMessage("limiter recovery: " + juce::String(earlyDb, 2) + " dB just after the burst, "
                        + juce::String(lateDb, 2) + " dB after 5 release times");
             expect(earlyDb < -3.0, "the gain was not reduced after the burst (" + juce::String(earlyDb, 2) + " dB)");

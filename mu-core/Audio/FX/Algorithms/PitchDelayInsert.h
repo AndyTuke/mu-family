@@ -98,7 +98,9 @@ public:
             for (int ch = 0; ch < nChState; ++ch)
             {
                 const float in = chans[ch][i];
-                float wet = pl < 1.0f ? shifter[ch].process(line[ch].read(shiftRead), ratio) : 0.0f;
+                // The shifter always runs (centred while plain), so its buffer is current when Pitch leaves 0 st: skipping it
+                // left stale audio there, which faded back in.
+                float wet = shifter[ch].process(line[ch].read(shiftRead), ratio);
                 if (pl > 0.0f) wet += (line[ch].read(plainRead) - wet) * pl;
                 line[ch].push(in + std::tanh(wet * f));
                 chans[ch][i] = in * (1.0f - m) + wet * m;

@@ -54,14 +54,10 @@ InsertProcessor::InsertProcessor()
     dispatch[5]  = add(mu_audio::makeInsert<ClipperInsert>());
     dispatch[6]  = add(mu_audio::makeInsert<EqInsert>());
 
-    // Compressor (7) + Limiter (8) share one CompressorLimiterInsert
-    // instance. Matches the pre-refactor behaviour where both insertAlgo codes
-    // operated on the same `compEnvelope[2]` state — switching between them
-    // mid-bar carried the envelope across rather than resetting it, which is
-    // audibly less surprising than a fresh envelope at the moment of switch.
-    auto* compLim = add(mu_audio::makeInsert<CompressorLimiterInsert>());
-    dispatch[7]   = compLim;
-    dispatch[8]   = compLim;
+    // Compressor (7) and Limiter (8): one class, an instance each, so a switch between them crossfades like any other switch
+    // (the Limiter's look-ahead delays its output; a shared instance would jump in time at the switch).
+    dispatch[7] = add(mu_audio::makeInsert<CompressorLimiterInsert>());
+    dispatch[8] = add(mu_audio::makeInsert<CompressorLimiterInsert>());
 
     dispatch[9]  = add(mu_audio::makeInsert<RingModInsert>());
     dispatch[10] = add(mu_audio::makeInsert<TapeSatInsert>());
@@ -144,7 +140,9 @@ void InsertProcessor::process(juce::AudioBuffer<float>& buf, int ns, int nCh,
 
     int ran = idx;
     float gr = 0.0f;
-    if (switching && canBridge)
+    // A switch while the last one's fade-in is pending is not bridged: the previous block already ended dry, so the newest choice
+    // is reset and fades in from dry directly (bridging the never-heard one would step from dry to it).
+    if (switching && canBridge && ! fadeInPending)
     {
         // Bridge, first block: the old algorithm fades out to the dry signal; the newcomer is reset after it ran, so the old one
         // never sees memory the new one cleared.
@@ -160,7 +158,7 @@ void InsertProcessor::process(juce::AudioBuffer<float>& buf, int ns, int nCh,
         // An idle algorithm keeps the state it was left with (echoes, feedback, smoothers): selecting it again starts clean.
         if (switching)
             if (auto* algo = dispatch[(size_t) idx]) algo->reset();
-        const bool fadeIn = fadeInPending && canBridge && ! switching;
+        const bool fadeIn = fadeInPending && canBridge;
         if (fadeIn) copyDry();
         gr = runAlgorithm(idx, buf, ns, nCh, p);
         if (fadeIn) blendDry(buf, ns, nCh, 1.0f, 0.0f);   // bridge, second block: the newcomer fades in from the dry signal

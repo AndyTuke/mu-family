@@ -50,6 +50,8 @@ public:
 
     // Send-bus entry point — runs algorithm on the buffer (wet-only, no internal dry blend).
     void processReturn(juce::AudioBuffer<float>&);
+    // The chain skipped this slot for a block (nothing to process): the next run starts its algorithm directly, with no bridge.
+    void noteIdle() noexcept { idle = true; }
 
     bool isEnabled() const  { return enabled.load(std::memory_order_relaxed); }
     void setEnabled(bool e) { enabled.store(e, std::memory_order_relaxed); }
@@ -87,6 +89,7 @@ private:
     int               lastRunIdx = -1;   // audio thread: the algorithm processReturn ran last
     bool              wasEnabled = true;    // audio thread: the enabled state the last block ran with
     bool              fadeInNext = false;   // audio thread: the block after an algorithm switch fades the newcomer in
+    bool              idle       = false;   // audio thread: the chain skipped the slot since its last run
 
     // Runs algorithm `idx` (or the echo) on the buffer, from the one index snapshot the block took.
     void runAlgorithm(int idx, juce::AudioBuffer<float>& buffer);

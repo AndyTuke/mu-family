@@ -75,7 +75,7 @@ public:
         springTailSamples = (int) (2.5 * sr);                       // the tank's 2.2 s decay, and a margin
         reset();
         setParameters(params);
-        spacing = targetSpacing;
+        jumpToTarget();
     }
 
     void reset() noexcept
@@ -89,6 +89,7 @@ public:
         for (auto& s : shelfHigh) s.reset();
         spring.reset();
         springAwake = true;
+        springTailLeft = 0;
     }
 
     void setParameters(const Params& p) noexcept
@@ -107,6 +108,7 @@ public:
         targetSpacing = headSpacingSeconds(params.rate) * (float) sr;
         if (params.spacingSeconds > 0.0f)   // synced: the third head must still fit in the loop
             targetSpacing = std::min(params.spacingSeconds * (float) sr, std::max(0.0f, (float) line.size() - 24.0f) / 3.0f);
+        for (int h = 0; h < 3; ++h) headTargetG[h] = headTarget(modeHeads(params.mode), h);
         for (auto& s : shelfLow)  s.setLowShelf(sr, 110.0, 12.0 * params.bass);
         for (auto& s : shelfHigh) s.setHighShelf(sr, 3500.0, 12.0 * params.treble);
     }
@@ -144,7 +146,7 @@ public:
         float repeats = 0.0f;
         for (int h = 0; h < 3; ++h)
         {
-            headGain[h] += gainGlide * (headTarget(heads, h) - headGain[h]);
+            headGain[h] += gainGlide * (headTargetG[h] - headGain[h]);
             if (headGain[h] > 1.0e-6f) repeats += tap(spacing * (float) (h + 1) + move) * headGain[h];
         }
         echoOn      += gainGlide * ((heads != 0 ? 1.0f : 0.0f) - echoOn);
@@ -252,6 +254,7 @@ private:
     SpringReverb spring;
     bool springAwake = true;   // false while a mode without the spring runs; the tank is cleared when it wakes
     int  springTailLeft = 0, springTailSamples = 0;   // samples the tank keeps running after its send reached 0
+    float headTargetG[3] = {};   // each head's gain for the current mode, set with the parameters
     float headGain[3] = {}, echoOn = 0.0f, springGain = 0.0f, intensitySm = 0.0f, gainGlide = 1.0f;
     static float headTarget(int heads, int h) noexcept
     {

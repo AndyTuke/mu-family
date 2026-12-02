@@ -79,7 +79,13 @@ void FXChain::processSends(juce::AudioBuffer<float>& effectSend,
         addRamped(reverbSend, effectSend, lastEffToReverb, eToR);
     }
     else
-        lastEffToDelay = lastEffToReverb = 0.0f;   // the effect was idle (its output was silence): the next run ramps up from 0
+    {
+        // The effect was idle (its output is silence, so there is no step to smooth): the next run starts at the set gains, and
+        // the slot is told, so an algorithm chosen meanwhile starts directly instead of bridging from the old one.
+        lastEffToDelay = eToD;
+        lastEffToReverb = eToR;
+        effect.noteIdle();
+    }
 
     if (doDelay) runGuarded(delay, delaySend);
 

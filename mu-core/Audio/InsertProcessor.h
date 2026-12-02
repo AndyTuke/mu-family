@@ -10,8 +10,8 @@
 #include "VoiceParams.h"
 #include "Audio/FX/Algorithms/InsertAlgorithmBase.h"
 
-// Standing constraint: no insert algorithm reports latency, and none adds delay except the Gate's fixed 2 ms
-// look-ahead (accepted, not compensated; see docs/design-fx.md). The group buses (MixerEngine::BusState) sum
+// Standing constraint: no insert algorithm reports latency, and none adds delay except the Gate's fixed 2 ms and the
+// Limiter's fixed 1.5 ms look-ahead (both accepted by Andy, not compensated; see docs/design-fx.md). The group buses (MixerEngine::BusState) sum
 // channels on parallel paths without delay compensation, so any further latency would need the buses to
 // compensate (every channel path to the master delayed to the longest bus path) first.
 //
@@ -64,7 +64,7 @@ public:
 
 private:
 
-    // Ownership: 10 distinct algorithm instances (Comp + Lim share one). Held
+    // Ownership: one instance per algorithm. Held
     // in a vector reserved at construction time so the raw pointers stored in
     // `dispatch[]` below stay valid for the InsertProcessor's lifetime.
     std::vector<std::unique_ptr<InsertAlgorithmBase>> owned;
@@ -73,8 +73,7 @@ private:
     // processor never run in the same block and an idle one never touches its memory (docs/design-fx.md "Insert memory").
     std::vector<float> sharedMemory;
 
-    // Dispatch: insertAlgo value (0..10) → pointer into `owned`. Indices 7 and
-    // 8 alias the same CompressorLimiterInsert instance.
+    // Dispatch: insertAlgo value → pointer into `owned`.
     std::array<InsertAlgorithmBase*, kNumInsertAlgos> dispatch { };
 
     // kNumInsertAlgos must equal the UI slot table size and the algorithm-names count.

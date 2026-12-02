@@ -3,9 +3,10 @@
 #include "InsertAlgorithmBase.h"
 #include "FxUse.h"
 #include <cmath>
+#include <vector>
 
-// insertAlgo = 7 (Compressor) and 8 (Limiter). One class at both dispatch indices: the ratio (4:1 or 100:1) and, for the
-// Limiter, a brick-wall peak stage after it are picked from p.insertAlgo at process time.
+// insertAlgo = 7 (Compressor) and 8 (Limiter). One class, an instance at each dispatch index: the ratio (4:1 or 100:1) and, for
+// the Limiter, a look-ahead brick-wall stage after it are picked from p.insertAlgo at process time.
 // Feed-forward design after Giannoulis, Massberg & Reiss 2012, "Digital dynamic range compressor design — a tutorial and
 // analysis": the channels are linked (the louder one sets one gain, so the stereo image holds still), the gain computer has a
 // 6 dB soft knee (the Limiter's is hard), and the detector runs in the log domain on the gain reduction, with the smooth decoupled peak form (release
@@ -22,12 +23,27 @@ public:
         smoothedRel     .reset(sampleRate, 0.015);
         smoothedThreshDb.reset(sampleRate, 0.015);  // 15 ms — eliminates threshold knob crackle
         smoothedOut     .reset(sampleRate, 0.015);  // 15 ms — same pattern, applied to output gain
+        // The Limiter's look-ahead window (kLookaheadMs) and its buffers, allocated here only.
+        window = juce::jmax(1, (int) std::lround(kLookaheadMs * 0.001 * sampleRate));
+        for (auto& d : delayLine) d.assign((size_t) window, 0.0f);
+        holdVal.assign((size_t) window + 1, 1.0f);
+        holdIdx.assign((size_t) window + 1, 0);
+        boxRing.assign((size_t) window, 1.0f);
         reset();
     }
+    // The Limiter's fixed delay in samples (its look-ahead); the Compressor has none.
+    int lookaheadSamples() const noexcept { return window - 1; }
+
     void reset() override
     {
         grRelease = grSmooth = 0.0f;
         limGain = 1.0f;
+        for (auto& d : delayLine) std::fill(d.begin(), d.end(), 0.0f);
+        std::fill(boxRing.begin(), boxRing.end(), 1.0f);
+        boxSum = (double) boxRing.size();
+        holdHead = holdTail = 0;
+        sampleCount = 0;
+        linePos = 0;
         // The first block after a reset starts at the knob values (a ramp from defaults let the first hit through uncompressed).
         primed = false;
     }
@@ -88,23 +104,40 @@ public:
             if (grSmooth < 1.0e-9f) grSmooth = 0.0f;
             float gain = grSmooth > 0.0f ? juce::Decibels::decibelsToGain(-grSmooth) : 1.0f;
 
-            // Limiter only: a brick-wall stage after the 100:1 stage. The detector cannot react inside its attack time, so a
-            // transient would pass the ceiling; this gain is set from the sample itself (instant attack, linked) so no output
-            // sample exceeds the ceiling, and it releases over the Release time so the gain does not pump at audio rate.
-            if (isLimiter)
+            if (! isLimiter || window <= 1)
             {
-                // The lower of the smoothed and the target threshold: a threshold that drops takes effect at once; one that rises
-                // is still approached smoothly.
-                const float ceiling = juce::jmin(juce::Decibels::decibelsToGain(thrDb), targetCeiling);
-                const float a    = level * gain;
-                const float need = (a > ceiling && a > 1e-9f) ? ceiling / a : 1.0f;
-                limGain = juce::jmin(need, limGain + (1.0f - limGain) * (1.0f - relCoeff));
-                gain *= limGain;
+                if (gain < minGain) minGain = gain;
+                for (int ch = 0; ch < nChState; ++ch)
+                    chans[ch][i] = x[ch] * gain * og;
+                continue;
             }
 
-            if (gain < minGain) minGain = gain;
+            // Limiter: a look-ahead brick-wall stage after the 100:1 stage (the detector cannot react inside its attack time).
+            // The gain each sample needs is held at its minimum over the window, then averaged over the window, and the audio is
+            // delayed by window - 1: every averaged value is at most the need of the sample it is applied to, so no output
+            // sample passes the ceiling, and the gain ramps over the look-ahead instead of snapping in one sample (a clipped
+            // peak). It releases over the Release time.
+            // The ceiling is the lower of the smoothed and the target threshold: a drop takes effect at once, a rise glides.
+            const float ceiling = juce::jmin(thrDb == threshDb ? targetCeiling : juce::Decibels::decibelsToGain(thrDb), targetCeiling);
+            const float a    = level * gain;
+            const float need = (a > ceiling && a > 1e-9f) ? ceiling / a : 1.0f;
+            const float held = holdMin(need);
+            boxSum += (double) held - (double) boxRing[(size_t) linePos];
+            boxRing[(size_t) linePos] = held;
+            const float smoothed = juce::jmin(1.0f, (float) (boxSum / (double) window));
+            limGain = juce::jmin(smoothed, limGain + (1.0f - limGain) * (1.0f - relCoeff));
+
+            // The delay of window - 1: write this sample, read the one written window - 1 samples ago.
+            const int readPos = linePos + 1 >= window ? 0 : linePos + 1;
             for (int ch = 0; ch < nChState; ++ch)
-                chans[ch][i] = x[ch] * gain * og;
+            {
+                delayLine[ch][(size_t) linePos] = x[ch] * gain;
+                const float delayed = delayLine[ch][(size_t) (window == 1 ? linePos : readPos)];
+                chans[ch][i] = delayed * limGain * og;
+            }
+            linePos = readPos;
+            const float total = gain * limGain;
+            if (total < minGain) minGain = total;
         }
         // Normalise to 0..1 (1 ≡ 24 dB GR) for the UI meter.
         const float peakGainDb = juce::Decibels::gainToDecibels(minGain, -100.0f);
@@ -112,7 +145,32 @@ public:
     }
 
 private:
-    static constexpr float kKneeDb = 6.0f;
+    static constexpr float  kKneeDb      = 6.0f;
+    static constexpr double kLookaheadMs = 1.5;   // the Limiter's look-ahead, and so its fixed delay (about 1.5 ms)
+
+    // The minimum of `v` and the window - 1 values before it: a monotonic queue (each value enters and leaves once).
+    float holdMin(float v) noexcept
+    {
+        const int cap = (int) holdVal.size();
+        while (holdHead != holdTail)
+        {
+            const int last = holdTail == 0 ? cap - 1 : holdTail - 1;
+            if (holdVal[(size_t) last] >= v) holdTail = last; else break;
+        }
+        holdVal[(size_t) holdTail] = v;
+        holdIdx[(size_t) holdTail] = sampleCount;
+        holdTail = holdTail + 1 >= cap ? 0 : holdTail + 1;
+        while (holdIdx[(size_t) holdHead] <= sampleCount - window) holdHead = holdHead + 1 >= cap ? 0 : holdHead + 1;
+        ++sampleCount;
+        return holdVal[(size_t) holdHead];
+    }
+
+    int window = 1, linePos = 0;
+    std::vector<float> delayLine[2], holdVal, boxRing;
+    std::vector<long long> holdIdx;
+    int holdHead = 0, holdTail = 0;
+    long long sampleCount = 0;
+    double boxSum = 0.0;
 
     double currentSampleRate = 44100.0;
     float  grRelease = 0.0f, grSmooth = 0.0f;   // the detector's two stages, dB of reduction (>= 0)
