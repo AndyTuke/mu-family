@@ -33,6 +33,14 @@ Send knobs route signal between FX return channels in the mixer:
 
 UI placement: routing knobs in FX return channel strip in mixer, above pan.
 
+## Chain safety, switching and timing (DSP audit, 2026-12-02)
+
+- **On and off:** switching the Delay, Reverb or Effect slot off plays one more tail block on silence, faded out; switching it on starts clean (state reset).
+- **NaN containment:** `FXChain` runs each slot through `runGuarded`: a non-finite input is cleared, and a non-finite output clears the block and resets that slot, so one bad sample cannot latch a feedback loop. `MixerEngine::hasSignal` counts a non-finite sample as signal, so a poisoned send reaches the guard and is never skipped as silent.
+- **Send levels** (channel, bus and intra-FX) ramp from the last block's value to the new one over each block (no zipper); the intra-FX sends are atomics written by the UI and read by the audio thread.
+- **Tape Delay wow and flutter are fixed times** (Andy, 2026-12-02), as on a real tape machine: about 1 ms of wow and 0.07 ms of flutter at Wear 100 %, whatever the delay time.
+- **Spring reverb** (`Engines/SpringReverb.h`): the dispersion is designed at 48 kHz; at other rates each all-pass is stretched to A(z^K), K = round(rate / 48 kHz) (at least 1), so the chirp is the same at every rate.
+
 ## Effect Unit Algorithms (v1)
 
 All distortion algorithms (Soft Clip, Hard Clip, Foldback, Bitcrush) and filter algorithms
@@ -46,7 +54,7 @@ The Effect slot hosts modulation and time-based algorithms only:
 | Chorus | Modulation | Manual delay buffer + per-voice sine LFO | Rate, depth, voices (2–4), spread, mix | None |
 | Flanger | Modulation | Short delay line (0.5–10ms) + sine LFO + feedback | Rate, depth, feedback, mix | None |
 | Phaser | Modulation | First-order allpass chain + sine LFO + feedback | Rate, depth, stages (up to 12), feedback, mix | None |
-| Echo | Time | Stereo delay line, no sync, ping-pong spread | Time, feedback, spread, mix | None |
+| Echo | Time | Stereo delay line, no sync, R longer than L by spread | Time, feedback, spread, mix | None |
 
 **Chorus** — multi-voice: 2–4 delay taps each with their own LFO phase offset, panned across the stereo field by spread. Depth controls LFO modulation amount (± delay time). Mix is wet/dry blend.
 
@@ -54,9 +62,9 @@ The Effect slot hosts modulation and time-based algorithms only:
 
 **Phaser** — all-pass chain (2–12 stages in pairs). LFO sweeps the all-pass hinge frequency. Feedback controls resonance intensity. Mix is wet/dry blend.
 
-**Echo** — simple stereo echo without BPM sync (use the dedicated Delay slot for sync'd delay). R delay = L delay × (1 + spread × 0.1) for stereo widening via ping-pong feel. Feedback controls decay. Mix is wet/dry blend. Intended for short slapback and room-simulation echoes.
+**Echo** — simple stereo echo without BPM sync (use the dedicated Delay slot for sync'd delay). R delay = L delay × (1 + spread × 0.1) for stereo widening (no ping-pong: each channel feeds back into itself). Feedback controls decay. Mix is wet/dry blend. Intended for short slapback and room-simulation echoes.
 
-**Algorithm switch thread safety:** `EffectSlot::setAlgorithm()` calls `prepare()` internally. It must be called from the **message thread only** — calling it from the audio thread during playback is not safe.
+**Algorithm switch (2026-12-02):** every algorithm is prepared up front; `EffectSlot::setAlgorithm()` only flips an index, so it is safe from any thread. On a switch the old algorithm fades out over one block, then the newcomer fades in over the next (never two in one block). An algorithm chosen while the chain skipped the slot (`noteIdle()`: nothing to process) starts directly, with no fade.
 
 **No oversampling required:** All four Effect algorithms are linear or operate on delay-line modulation; there is no nonlinear waveshaping that generates out-of-band harmonics.
 
@@ -74,6 +82,8 @@ The Effect slot hosts modulation and time-based algorithms only:
 **Dirt implementation:** Soft saturation on the feedback path (`tanh` based), scaled by dirt amount. At dirt = 0 the feedback path is linear.
 
 **Buffer sizing:** `DelaySlot` pre-allocates `4 × 192000` samples (~4 seconds at 192kHz) for L and R. No reallocation during playback.
+
+**Reset is O(1):** `reset()` does not clear the lines; it sets `filled` (samples written since the reset) to 0, and any read older than `filled` returns silence. The feedback loop has a 20 Hz DC blocker.
 
 **BPM source:** `DelaySlot::setHostBpm()` is called each `processBlock` from `FXChain`. In DAW mode the host BPM is used; in standalone mode `PluginProcessor::internalBpm` is passed. Sync mode recalculates delay samples on each BPM change.
 
@@ -366,7 +376,7 @@ Slope 1 at `v = 0` on both sides (small signals pass at unity) while the second 
 
 **Aliasing (2x oversampled).** Same ruling as TapeSat (amended 2026-11-16): `juce::dsp::Oversampling<float>`, 1 stage, `filterHalfBandPolyphaseIIR`, owned by the insert and created in `prepare` with the block size it is given (never the FIR `OversampledProcessor`, whose latency the insert chain cannot compensate); `reset()` resets it; long blocks run in chunks; channels beyond two pass through; nothing allocated on the audio thread. Target: 9 kHz sine at Drive 100, 44.1 kHz, strongest folded component at least 6 dB below plain `tanh` at the same gain. The rational curve is less smooth than tanh, so if 2x alone misses the target, add first-order ADAA with the antiderivative above (guards as `Adaa1Tanh.h`) before considering 4x; record the margin in `tests.md`.
 
-**Latency.** Waveshaper adds the halfband group delay (about 4 samples), not reported and not compensated, exactly as TapeSat. Auto Pan adds none and keeps the zero-latency assertion. The Gate is the one insert allowed a fixed look-ahead (Andy, 2026-12-01): its output is delayed 2 ms so the detector opens the gain before a drum transient arrives and the attack is not clipped. The delay is not reported and not compensated (buses and layers are not delay-compensated), so a gated layer or bus plays 2 ms behind the others and shifts by 2 ms when the Gate is switched in or out. That is inaudible as lateness; it matters only when the same signal also reaches the output on another path (comb filtering). No other insert may add look-ahead.
+**Latency.** Waveshaper adds the halfband group delay (about 4 samples), not reported and not compensated, exactly as TapeSat. Auto Pan adds none and keeps the zero-latency assertion. The Gate is the one insert allowed a fixed look-ahead (Andy, 2026-12-01): its output is delayed 2 ms so the detector opens the gain before a drum transient arrives and the attack is not clipped. The delay is not reported and not compensated (buses and layers are not delay-compensated), so a gated layer or bus plays 2 ms behind the others and shifts by 2 ms when the Gate is switched in or out. That is inaudible as lateness; it matters only when the same signal also reaches the output on another path (comb filtering). The **Limiter** (insert 8) is the only other one (Andy, 2026-12-02): a fixed 1.5 ms look-ahead brick-wall stage after its 100:1 stage. The gain each sample needs is held at its minimum over the window, then averaged (boxcar) over the window, and the audio is delayed by window - 1 samples, so no sample passes the ceiling and the gain ramps instead of snapping. Like the Gate's, the delay is not reported and not compensated. The Compressor and Limiter are separate instances, so a switch between them does not jump in time. No other insert may add look-ahead (the standing-constraint comment in `InsertProcessor.h` says the same).
 
 ### 5. Real-time rules for all three
 - No allocation outside `prepare`; no locks; no virtual calls beyond the base-class `process`. State for two channels, fixed-size arrays, as the other inserts.
@@ -381,7 +391,7 @@ Slope 1 at `v = 0` on both sides (small signals pass at unity) while the second 
 - **Gate:** a tone 20 dB above Threshold passes within 0.1 dB once the attack has settled; a tone 20 dB below is cut by Range (+-0.5 dB); Range 0 untouched; Range -80 gives exact zeros after release; a signal between Threshold and Threshold - 4 dB does not chatter (state changes bounded); Hold keeps the gate open 20 ms after the level drops; attack and release times within 20 % of the knob on a step; a hard-panned input gets the same gain on both channels (stereo-linked).
 - **Waveshaper:** H2 above the Overdrive reference at the same Drive with Bias 0 (1 kHz sine, Drive 60) and H2 grows with Bias; odd harmonics still present; the curve alone has slope 1 at 0, is continuous across 0 and reaches the stated limits; Sag 100 pulls a loud burst's gain down and it recovers, Sag 0 is level-independent; DC after silence below 1e-4; alias margin as above; latency bound as above; level matching within 4.5 dB across Drive 0 to 100 for a 0.25-peak 1 kHz sine (family standard, as TapeSat); reset equals fresh.
 
-**Do not:** add a Pan mode or a fifth slot to Tremolo; put the new files in `Insert/`; give any of the three a Mix knob (Depth, Range and Drive are their own dry/wet); reuse Overdrive's tanh or its Tone knob in the Waveshaper; add look-ahead to any insert but the Gate, or lengthen the Gate's beyond 2 ms; rename `"AutoPan"`, `"Gate"` or `"Waveshaper"` once released (they are preset keys); add a mod-target row by hand; change a range or skew after release.
+**Do not:** add a Pan mode or a fifth slot to Tremolo; put the new files in `Insert/`; give any of the three a Mix knob (Depth, Range and Drive are their own dry/wet); reuse Overdrive's tanh or its Tone knob in the Waveshaper; add look-ahead to any insert but the Gate and the Limiter, or lengthen theirs beyond 2 ms and 1.5 ms; rename `"AutoPan"`, `"Gate"` or `"Waveshaper"` once released (they are preset keys); add a mod-target row by hand; change a range or skew after release.
 
 **Andy decides:** the preset key "Waveshaper" for the valve stage (the menu text could say "Valve" with no other change, but the key must be chosen before release); Sag as the fourth knob (ruled) versus Tone.
 
@@ -511,12 +521,13 @@ Existing lists: `NewInsertTests.cpp` count 30, loops run to `LoFi`, exemption li
 
 `InsertProcessor` builds all thirty algorithms up front and runs one per block. The long delay lines (Tape Delay and Pitch Delay 4.25 s stereo, Tape Spring 6.2 s, Stutter 2 s stereo) were each owned, so every processor held their sum (about 5 MB at 48 kHz, 21 MB at 192 kHz; mu-Tronic has 33 processors). Ruled: they share one block of memory, sized to the largest need, owned by the `InsertProcessor`. Lazy allocation on the message thread when the algorithm changes was rejected: it needs a hook in every product, a new hand-off between threads and a silent gap after a switch.
 
-- **Why it is safe:** only the selected algorithm processes in a block, and `InsertProcessor::process` already resets a newly selected algorithm, so the shared memory is cleared before its new user reads it. An idle algorithm must never touch its memory (no tails, no background work).
+- **Why it is safe:** only one algorithm processes in a block, and `InsertProcessor::process` resets a newly selected algorithm only after the old one has run its last block, so the shared memory is cleared before its new user reads it. An idle algorithm must never touch its memory (no tails, no background work).
 - **Base class:** `InsertAlgorithmBase` gains two defaulted virtuals: `size_t sharedMemoryNeeded(double sampleRate) const` (floats; default 0) and `void useSharedMemory(juce::Span<float> memory)` (default: nothing). `InsertProcessor` handles every algorithm alike through them; no list of the heavy ones in `InsertProcessor`.
 - **Owner:** a plain member `std::vector<float> sharedMemory` in `InsertProcessor`; no new class or file. If a second owner (the send slots, for example) wants the same, lift it then into one small mu-core class.
 - **Order in `InsertProcessor::prepare` (message thread):** take the largest `sharedMemoryNeeded(sr)`; `sharedMemory.assign(largest, 0.0f)`; give each algorithm with a need the first `need` floats through `useSharedMemory`; then call every `prepare`. This repeats on every prepare, so a sample-rate change re-sizes and re-binds.
 - **Which algorithms share:** any buffer of half a second or more (today Tape Delay, Pitch Delay, Tape Spring, Stutter). Short ones (Comb's 50 ms ring, the chorus / flanger lines, the pitch shifter windows) stay owned.
 - **The building blocks keep both modes:** `ModDelayLine` and `mu_core::TapeSpringEcho` get a `prepare` overload that takes a `juce::Span<float>` storage plus a static `floatsNeeded(...)`; the process code reads one `float*` and size in both modes. Given no storage (tests, a send effect, a standalone engine) they own a vector as today. An algorithm handed memory that is too small asserts; it does not quietly allocate.
-- **Kept rule for later work:** two algorithms of one `InsertProcessor` must never run in the same block. A crossfade on insert switch, or any idea that runs two at once, gives the outgoing one its own memory (or the block grows to two halves). Inserts in series are separate processors and are not affected.
+- **Kept rule for later work:** two algorithms of one `InsertProcessor` must never run in the same block. Any idea that runs two at once gives the outgoing one its own memory (or the block grows to two halves). Inserts in series are separate processors and are not affected.
+- **Switch by a dry bridge (2026-12-02), which keeps that rule:** the switch block runs only the old algorithm, on its last parameters, crossfaded to the dry input (`bridgeDry`, allocated in `prepare`); then the newcomer is reset. The next block runs only the newcomer, faded in from dry. A second switch while a fade-in is pending is not bridged: the newest choice is reset and fades in from dry directly. A block longer than the prepared size falls back to a plain switch.
 
-**Do not:** allocate on the message thread when the algorithm changes; put a per-product listener in for insert memory; have `InsertProcessor` name the heavy algorithms; let an idle algorithm keep a tail running. **Status:** ruled, not built.
+**Do not:** allocate on the message thread when the algorithm changes; put a per-product listener in for insert memory; have `InsertProcessor` name the heavy algorithms; let an idle algorithm keep a tail running; crossfade two algorithms in one block. **Status:** built.
