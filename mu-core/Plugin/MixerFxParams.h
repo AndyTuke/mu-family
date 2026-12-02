@@ -133,6 +133,11 @@ inline void addGlobalFxParams(juce::AudioProcessorValueTreeState::ParameterLayou
     addF("mst_ins2P3",  "Mst Insert2 P3",  0.0f, 1.0f, 0.0f);
     addF("mst_ins2P4",  "Mst Insert2 P4",  0.0f, 1.0f, 0.0f);
     addB("mst_ins2Sync","Mst Insert2 Sync",false);
+    // ── Delay and Echo: feedback Tone and Ping-Pong (appended here: the parameter order is saved data) ──
+    addSkewed("dly_tone",  "Delay Tone", 500.0f, 20000.0f, 20000.0f, 3162.0f, mu_fmt::Unit::Hz);
+    addB("dly_pingpong",   "Delay Ping-Pong", false);
+    addSkewed("echo_tone", "Echo Tone",  500.0f, 20000.0f, 20000.0f, 3162.0f, mu_fmt::Unit::Hz);
+    addB("echo_pingpong",  "Echo Ping-Pong",  false);
 }
 
 // IDs this helper declares — for products that want to register parameter

@@ -506,6 +506,8 @@ void MixerOverlay::wireDelayRow(DelayRow& row, const juce::String& prefix)
     row.onFeedbackChanged = [setActual](float v)  { setActual("fb",     v); };
     row.onSpreadChanged   = [setActual](float v)  { setActual("spread", v); };
     row.onDirtChanged     = [setActual](float v)  { setActual("dirt",   v); };
+    row.onToneChanged     = [setActual](float v)  { setActual("tone",   v); };
+    row.onPingPongChanged = [setActual](bool on)  { setActual("pingpong", on ? 1.0f : 0.0f); };
 }
 
 void MixerOverlay::loadDelayRow(DelayRow& row, const juce::String& prefix)
@@ -523,6 +525,8 @@ void MixerOverlay::loadDelayRow(DelayRow& row, const juce::String& prefix)
     row.setFeedback(get("fb"));
     row.setSpread  (get("spread"));
     row.setDirt    (get("dirt"));
+    row.setTone    (get("tone"));
+    row.setPingPong(get("pingpong") > 0.5f);
 }
 
 void MixerOverlay::loadEffectParams()

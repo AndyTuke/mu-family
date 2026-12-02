@@ -32,7 +32,8 @@ inline const GlobalParamDef kGlobalParamDefs[] = {
     { "dly_syncDot",   ParamKind::Bool   },
     { "dly_syncTrip",  ParamKind::Bool   },
     { "dly_count",     ParamKind::Int    },
-    { "dly_fb" }, { "dly_spread" }, { "dly_dirt" },
+    { "dly_fb" }, { "dly_spread" }, { "dly_dirt" }, { "dly_tone" },
+    { "dly_pingpong",  ParamKind::Bool   },
     // ── Reverb slot ──────────────────────────────────────────────────────
     { "rev_algo",      ParamKind::AlgorithmIndex, mu_audio::kReverbAlgorithmNames },
     { "rev_en",        ParamKind::Bool   },
@@ -48,7 +49,8 @@ inline const GlobalParamDef kGlobalParamDefs[] = {
     { "echo_syncDot",  ParamKind::Bool   },
     { "echo_syncTrip", ParamKind::Bool   },
     { "echo_count",    ParamKind::Int    },
-    { "echo_fb" }, { "echo_spread" }, { "echo_dirt" },
+    { "echo_fb" }, { "echo_spread" }, { "echo_dirt" }, { "echo_tone" },
+    { "echo_pingpong", ParamKind::Bool   },
     // ── Effect return ───────────────────────────────────────────────────
     { "ret_eff_lvl" }, { "ret_eff_pan" },
     { "ret_eff_mute",  ParamKind::Bool   },

@@ -21,6 +21,8 @@ public:
     std::function<void(float)>  onFeedbackChanged;
     std::function<void(float)>  onSpreadChanged;
     std::function<void(float)>  onDirtChanged;
+    std::function<void(float hz)> onToneChanged;     // the feedback Tone, 500..20000 Hz
+    std::function<void(bool)>   onPingPongChanged;   // the stereo mode: false Stereo, true Ping-Pong
     std::function<void(const juce::String&, const juce::String&)> onStatusUpdate;
 
     DelayRow();
@@ -37,6 +39,8 @@ public:
     void setFeedback(float v);
     void setSpread(float v);
     void setDirt(float v);
+    void setTone(float hz);
+    void setPingPong(bool on);
 
     void resized() override;
     void paint(juce::Graphics&) override;
@@ -63,6 +67,8 @@ private:
     KnobWithLabel feedbackKnob { "Feedback", LafId::knobFxSend };
     KnobWithLabel spreadKnob   { "Spread",   LafId::knobFxSend };
     KnobWithLabel dirtKnob     { "Dirt",     LafId::knobFxSend };
+    KnobWithLabel toneKnob     { "Tone",     LafId::knobFxSend };
+    SegmentControl stereoModeSegment { { "Stereo", "Ping-Pong" } };
 
     bool syncMode   = false;
     bool isEnabled  = true;

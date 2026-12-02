@@ -58,6 +58,9 @@ void DelaySlot::reset()
     filled = 0;
     feedL = feedR = 0.0f;
     dcInL = dcOutL = dcInR = dcOutR = 0.0f;
+    toneL = toneR = 0.0f;
+    toneAlpha = toneTarget();
+    pingMix   = pingPong.load(std::memory_order_relaxed) ? 1.0f : 0.0f;
     fbSmoothed   = feedback.load(std::memory_order_relaxed);
     dirtSmoothed = dirt.load(std::memory_order_relaxed);
     smoothedDelayL = targetDelayL.load(std::memory_order_relaxed);   // a NaN that latched the glide is cleared too
@@ -106,6 +109,8 @@ void DelaySlot::render(juce::AudioBuffer<float>& buffer, float inGain, float out
     const float  fbTarget   = feedback.load(std::memory_order_relaxed);
     const float  dirtTarget = dirt.load(std::memory_order_relaxed);
     const float  outStep    = numSamples > 0 ? (outGain1 - outGain0) / (float) numSamples : 0.0f;
+    const float  toneTgt    = toneTarget();
+    const float  pingTgt    = pingPong.load(std::memory_order_relaxed) ? 1.0f : 0.0f;
 
     for (int i = 0; i < numSamples; ++i)
     {
@@ -116,18 +121,27 @@ void DelaySlot::render(juce::AudioBuffer<float>& buffer, float inGain, float out
         smoothedDelayR = smoothCoeff * smoothedDelayR + (1.0 - smoothCoeff) * tgtR;
         fbSmoothed   = paramCoeff * fbSmoothed   + (1.0f - paramCoeff) * fbTarget;
         dirtSmoothed = paramCoeff * dirtSmoothed + (1.0f - paramCoeff) * dirtTarget;
+        toneAlpha    = paramCoeff * toneAlpha    + (1.0f - paramCoeff) * toneTgt;
+        pingMix      = paramCoeff * pingMix      + (1.0f - paramCoeff) * pingTgt;
 
         const float delayedL = hermiteDelay(bufL, writePosL, smoothedDelayL, filled);
         const float delayedR = hermiteDelay(bufR, writePosR, smoothedDelayR, filled);
 
-        // The repeats: scaled by Feedback, dirtied, and DC-blocked at 20 Hz (DC would otherwise build up to 1/(1-fb) in the loop).
-        const float fbL = processDirt(delayedL * fbSmoothed, dirtSmoothed);
-        const float fbR = processDirt(delayedR * fbSmoothed, dirtSmoothed);
+        // The repeats: scaled by Feedback, darkened by Tone (a one-pole low-pass; at alpha 1 it passes them unchanged), dirtied,
+        // and DC-blocked at 20 Hz (DC would otherwise build up to 1/(1-fb) in the loop).
+        toneL += toneAlpha * (delayedL * fbSmoothed - toneL);
+        toneR += toneAlpha * (delayedR * fbSmoothed - toneR);
+        const float fbL = processDirt(toneL, dirtSmoothed);
+        const float fbR = processDirt(toneR, dirtSmoothed);
         feedL = fbL - dcInL + dcCoeff * dcOutL;  dcInL = fbL;  dcOutL = feedL;
         feedR = fbR - dcInR + dcCoeff * dcOutR;  dcInR = fbR;  dcOutR = feedR;
 
-        bufL[writePosL] = inL + feedL;
-        bufR[writePosR] = inR + feedR;
+        // Stereo: each line takes its own input and feedback. Ping-pong: the mono input enters the left line and the lines feed
+        // each other, so a repeat alternates sides. A switch glides between the two (20 ms), so it does not click.
+        const float stereoL = inL + feedL, stereoR = inR + feedR;
+        const float pingL   = 0.5f * (inL + inR) + feedR, pingR = feedL;
+        bufL[writePosL] = stereoL + (pingL - stereoL) * pingMix;
+        bufR[writePosR] = stereoR + (pingR - stereoR) * pingMix;
 
         if (++writePosL >= maxDelaySamples) writePosL = 0;
         if (++writePosR >= maxDelaySamples) writePosR = 0;
@@ -184,6 +198,13 @@ void DelaySlot::setDelaySamplesLR(float sampL, float sampR)
     const float top = static_cast<float>(maxDelaySamples - 1);
     targetDelayL.store(juce::jlimit(1.0f, top, sampL), std::memory_order_relaxed);
     targetDelayR.store(juce::jlimit(1.0f, top, sampR), std::memory_order_relaxed);
+}
+
+float DelaySlot::toneTarget() const noexcept
+{
+    const float hz = tone.load(std::memory_order_relaxed);
+    if (hz >= 19900.0f) return 1.0f;   // open: the repeats pass unchanged
+    return 1.0f - (float) std::exp(-2.0 * juce::MathConstants<double>::pi * juce::jmin((double) hz, 0.45 * sr) / sr);
 }
 
 float DelaySlot::processDirt(float x, float d) noexcept

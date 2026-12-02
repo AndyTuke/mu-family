@@ -45,12 +45,17 @@ public:
     // Spread widens the right-channel delay target (derived with the others at the top of each block).
     void setSpread(float s)     { spread.store(juce::jlimit(0.0f, 1.0f, s), std::memory_order_relaxed); }
     void setDirt(float d)       { dirt.store(juce::jlimit(0.0f, 1.0f, d), std::memory_order_relaxed); }
+    // Tone: a low-pass on every repeat, 500 Hz..20 kHz (20 kHz = open, the repeats unchanged).
+    void setTone(float hz)      { tone.store(juce::jlimit(500.0f, 20000.0f, std::isfinite(hz) ? hz : 20000.0f), std::memory_order_relaxed); }
+    // Ping-pong: the input enters the left line and each line feeds the other, so the repeats alternate left and right.
+    void setPingPong(bool on)   { pingPong.store(on, std::memory_order_relaxed); }
     void setHostBpm(double bpm) { hostBpm.store(bpm, std::memory_order_relaxed); }
 
 private:
     void updateDelayFromMode();
     void setDelaySamplesLR(float sampL, float sampR);
     static float processDirt(float x, float d) noexcept;
+    float toneTarget() const noexcept;   // the Tone low-pass coefficient for the current setting (1 = open)
     // One block of the delay. `inGain` scales the input (0 = run the tail on silence); the output ramps from outGain0 to outGain1.
     void render(juce::AudioBuffer<float>& buffer, float inGain, float outGain0, float outGain1);
 
@@ -68,6 +73,8 @@ private:
     std::atomic<float>    feedback { 0.45f };
     std::atomic<float>    spread   { 0.0f };
     std::atomic<float>    dirt     { 0.0f };
+    std::atomic<float>    tone     { 20000.0f };
+    std::atomic<bool>     pingPong { false };
     double sr         = 44100.0;
     std::atomic<double> hostBpm { 120.0 };
 
@@ -90,6 +97,8 @@ private:
     float  fbSmoothed     = 0.45f, dirtSmoothed = 0.0f;
     float  dcCoeff        = 1.0f;     // the 20 Hz DC blocker in the feedback loop
     float  dcInL = 0.0f, dcOutL = 0.0f, dcInR = 0.0f, dcOutR = 0.0f;
+    float  toneAlpha = 1.0f, toneL = 0.0f, toneR = 0.0f;   // the Tone low-pass: its glided coefficient (1 = open) and states
+    float  pingMix = 0.0f;                                 // 0 = stereo, 1 = ping-pong, glided so a switch crossfades
 
     std::vector<float> bufL, bufR;
     int writePosL = 0, writePosR = 0;

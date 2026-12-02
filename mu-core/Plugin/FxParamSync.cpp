@@ -267,6 +267,8 @@ void FxParamSync::syncFxSlotParam(const juce::String& id, float v)
     else if (id == "dly_fb")     dly.setFeedback(v);
     else if (id == "dly_spread") dly.setSpread(v);
     else if (id == "dly_dirt")   dly.setDirt(v);
+    else if (id == "dly_tone")   dly.setTone(v);
+    else if (id == "dly_pingpong") dly.setPingPong(v > 0.5f);
     else if (id == "rev_algo")
     {
         rev.setAlgorithm((int) v);   // applies the algorithm's preset (size, damp, diffusion, mod, pre-delay)
@@ -302,6 +304,8 @@ void FxParamSync::syncFxSlotParam(const juce::String& id, float v)
     else if (id == "echo_fb")     eff.getEchoDelay().setFeedback(v);
     else if (id == "echo_spread") eff.getEchoDelay().setSpread(v);
     else if (id == "echo_dirt")   eff.getEchoDelay().setDirt(v);
+    else if (id == "echo_tone")   eff.getEchoDelay().setTone(v);
+    else if (id == "echo_pingpong") eff.getEchoDelay().setPingPong(v > 0.5f);
 }
 
 } // namespace mu_core

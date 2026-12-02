@@ -1,4 +1,6 @@
 #include "DelayRow.h"
+#include "UI/StatusSink.h"
+#include "ValueFormat.h"
 
 // modeDropdown IDs: 1=Free, 2=1/32, 3=1/16, 4=1/8, 5=1/4
 static int denomToDropdownId(int denom)
@@ -143,6 +145,31 @@ DelayRow::DelayRow()
     };
     addAndMakeVisible(dirtKnob);
 
+    // Tone: a low-pass on the repeats, 500 Hz..20 kHz on a log taper (centre 3.16 kHz, as the parameter); 20 kHz is open.
+    toneKnob.setRange(500.0, 20000.0, 1.0);
+    toneKnob.getSlider().setSkewFactorFromMidPoint(3162.0);
+    toneKnob.setValue(20000.0, juce::dontSendNotification);
+    toneKnob.getSlider().textFromValueFunction = [](double v) -> juce::String { return mu_fmt::freq(v, false); };
+    toneKnob.onValueChanged = [this](double v)
+    {
+        if (onToneChanged) onToneChanged(static_cast<float>(v));
+    };
+    toneKnob.setStatusUnit(mu_fmt::Unit::Hz);
+    toneKnob.onStatusUpdate = [this](const juce::String& n, const juce::String& v)
+    {
+        if (onStatusUpdate) onStatusUpdate(n, v);
+    };
+    addAndMakeVisible(toneKnob);
+
+    // Stereo mode: Stereo or Ping-Pong. It reports to the status bar through its status name (not onStatusUpdate, or it would
+    // report twice).
+    stereoModeSegment.onChange = [this](int index)
+    {
+        if (onPingPongChanged) onPingPongChanged(index == 1);
+    };
+    mu_ui::setStatusName(stereoModeSegment, "Stereo Mode");
+    addAndMakeVisible(stereoModeSegment);
+
     updateModeVisibility();
 }
 
@@ -186,6 +213,8 @@ void DelayRow::setShowHeader(bool show)
 void DelayRow::setFeedback(float v) { feedbackKnob.setValue(v * 100.0, juce::dontSendNotification); }
 void DelayRow::setSpread(float v)   { spreadKnob.setValue(v * 100.0, juce::dontSendNotification); }
 void DelayRow::setDirt(float v)     { dirtKnob.setValue(v * 100.0, juce::dontSendNotification); }
+void DelayRow::setTone(float hz)    { toneKnob.setValue(hz, juce::dontSendNotification); }
+void DelayRow::setPingPong(bool on) { stereoModeSegment.setSelectedIndex(on ? 1 : 0, false); }
 
 void DelayRow::updateModeVisibility()
 {
@@ -247,9 +276,13 @@ void DelayRow::resized()
         x += knobW + s(kPad);
     }
 
+    // Feedback, Tone, Dirt, Spread, then the stereo-mode switch (design-ui-family.md section 6, DelayRow).
     feedbackKnob.setBounds(x,             knobY, knobW, knobH);
-    spreadKnob  .setBounds(x + knobW,     knobY, knobW, knobH);
+    toneKnob    .setBounds(x + knobW,     knobY, knobW, knobH);
     dirtKnob    .setBounds(x + knobW * 2, knobY, knobW, knobH);
+    spreadKnob  .setBounds(x + knobW * 3, knobY, knobW, knobH);
+    stereoModeSegment.setBounds(x + knobW * 4 + s(kPad), (getHeight() - s(MuLookAndFeel::kDropdownH)) / 2,
+                                s(MuLookAndFeel::kDropdownW), s(MuLookAndFeel::kDropdownH));
 }
 
 void DelayRow::paint(juce::Graphics& g)
