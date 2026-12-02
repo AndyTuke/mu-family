@@ -143,6 +143,8 @@ footer { border-top: 1px solid var(--border); padding: 44px 0 36px; margin-top: 
             <li>Phrase layers: above 96 kHz, time-stretched slices use a lighter analysis setting to keep CPU use in check. <span class="ref">(1853)</span></li>
             <li>The insert effects use much less memory, which helps most with many layers: the long delay effects now share one buffer per insert slot. <span class="ref">(1852)</span></li>
             <li>The Fold and Clipper insert effects and the Vocoder&rsquo;s saw and square carriers now alias much less, so high notes and hard settings sound cleaner. Turning the Vocoder&rsquo;s Unison down now fades the dropped voices out instead of cutting them off. <span class="ref">(1851)</span></li>
+            <li>The layer filter&rsquo;s Drive (mu-Clid, mu-Tant, mu-Toni and mu-On layers) aliases much less, so heavy drive on bright, high notes sounds cleaner. <span class="ref">(1851)</span></li>
+            <li>Phrase layers: slices pitched up, playing faster than their original speed, no longer fill with harsh folded-back noise, so pitched-up hats, cymbals and bright loops sound clean. <span class="ref">(1851)</span></li>
           </ul>
         </div>
         <div class="rn-group fixed">
