@@ -97,7 +97,8 @@ struct MuToniLayerLibraryTests : juce::UnitTest
 
         logMessage("Arp layer stream hash " + juce::String::toHexString((juce::int64) hash.h));
         expect(hash.h == fx::kRecordedHash, "the layer alone renders the stream the processor records");
-        expect(hash.peak > 0.01f && hash.peak < 4.0f, "and it is a real, bounded sound");
+        // The fixture's Fold insert leaves its Output at -24 dB, so the stream peaks near 0.008; a -60 dBFS floor still fails a silent render.
+        expect(hash.peak > 0.001f && hash.peak < 4.0f, "and it is a real, bounded sound");
 
         retireTail();
     }

@@ -72,5 +72,5 @@ namespace mu_tant_fixture
     };
 
     // The stream's hash as recorded (both targets must reproduce it).
-    constexpr std::uint64_t kRecordedHash = 0x9fb9e7ed4faa12edull;
+    constexpr std::uint64_t kRecordedHash = 0x48bb0d5379f5897dull;
 }

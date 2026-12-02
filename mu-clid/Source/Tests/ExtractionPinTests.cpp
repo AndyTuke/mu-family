@@ -292,9 +292,9 @@ struct MuClidExtractionPinTests : juce::UnitTest
             }
             const auto before = rig.block(512);
             expectEquals(tailCount(p, 0), 1, "a tail is retired and ringing");
-            // Its level here depends on how the Kicks of step 0 and step 4 superpose in the Karplus loop, so it only has
-            // to be clearly audible (above -40 dBFS); the pin is that the prepare takes it to exact silence.
-            expect(peakOf(before, 0, 512) > 0.01f, "audibly");
+            // The loop's excitation is high-passed, so what rings is the note itself (no DC build-up) at a level set by how the
+            // Kicks of step 0 and step 4 superpose; it only has to ring (above -60 dBFS), the pin is that the prepare silences it.
+            expect(peakOf(before, 0, 512) > 0.001f, "audibly");
             p.prepareToPlay(kSr, 512);
             expectEquals(tailCount(p, 0), 0, "the prepare cut it");
             expect(p.retiredStateForTest(0, 0) == mu_core::RetireBin::Empty, "and freed it (nothing processes during a prepare)");
@@ -349,7 +349,9 @@ struct MuClidExtractionPinTests : juce::UnitTest
                     expect(! slotHolds(p, 1, tails[1]) && ! slotHolds(p, 2, tails[2]), "the tails of the dropped slots 1 and 2 were cut at the count store");
                     expectEquals(chPeak(p, 1), 0.0f, "slot 1's channel is silent");
                     expectEquals(chPeak(p, 2), 0.0f, "slot 2's channel is silent");
-                    expect(chPeak(p, 0) > 0.01f, "slot 0's own tail goes on ringing");
+                    logMessage("P3 slot 0's tail after the count store: channel peak " + juce::String(chPeak(p, 0), 4));
+                    // A real Karplus ring (above -60 dBFS), against the exact silence of the cut slots.
+                    expect(chPeak(p, 0) > 0.001f, "slot 0's own tail goes on ringing");
                 }
                 if (b == 400) { p.addLayer(); p.addLayer(); }
                 rig.block(512);
@@ -380,7 +382,8 @@ struct MuClidExtractionPinTests : juce::UnitTest
             expect(slotHolds(p, 0, tails[1]) && slotHolds(p, 1, tails[2]), "slot 1's and 2's tails now sit on slots 0 and 1");
             expectEquals(tailCount(p, 2), 0, "the vacated top slot holds none");
             logMessage("P3 channel peaks after removeLayer(0): " + juce::String(chPeak(p, 0), 4) + " " + juce::String(chPeak(p, 1), 4) + " " + juce::String(chPeak(p, 2), 4));
-            expect(chPeak(p, 0) > 0.01f && chPeak(p, 1) > 0.01f, "the shifted tails keep ringing in their new channels");
+            // Real Karplus rings (above -60 dBFS), against the exact silence of the vacated channel.
+            expect(chPeak(p, 0) > 0.001f && chPeak(p, 1) > 0.001f, "the shifted tails keep ringing in their new channels");
             expectEquals(chPeak(p, 2), 0.0f, "and the channel above is silent");
         }
     }
