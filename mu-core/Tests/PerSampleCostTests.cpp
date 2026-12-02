@@ -7,11 +7,20 @@
 // Each replica is a copy of the shipping loop with only the named part changed; the "now" replica is timed too, so the saving
 // is measured replica against replica and the replica's faithfulness is visible against the real class. Each line also logs
 // how far the cheaper form's output is from the real one. Nothing here can fail.
+// A second group weighs the cost the effects follow-ups added: the Vocoder's 4th-order bands (two biquads each) and unvoiced
+// band, mono and stereo, at 48 and 192 kHz, against its old one-biquad bank and a bank with one section above 4 kHz; and Fold
+// and Overdrive at Drive 100 with their 2x oversampler, against the same curves at the base rate and the oversampler alone.
 
 #include "Tests/PerfProbe.h"
 
+#include "Audio/AudioFilters.h"
+#include "Audio/FX/Algorithms/Adaa1Tanh.h"
 #include "Audio/FX/Algorithms/CompressorLimiterInsert.h"
+#include "Audio/FX/Algorithms/FoldInsert.h"
+#include "Audio/FX/Algorithms/OverdriveInsert.h"
 #include "Audio/FX/Algorithms/PhaserCore.h"
+#include "Audio/FX/Algorithms/TapeSatInsert.h"
+#include "Audio/FX/Algorithms/VocoderInsert.h"
 #include "Audio/FX/Engines/SpringReverb.h"
 #include "Audio/FX/Engines/TapeSpringEcho.h"
 #include "Audio/InsertSlotConfig.h"
@@ -204,11 +213,102 @@ namespace
         }
         bool started = false;
     };
+
+    // ── 3. Vocoder band bank ─────────────────────────────────────────────────────────────────────────────────────────
+    // A copy of VocoderInsert's stereo band loop (analysis per channel, envelope followers, one shared synthesis bank) fed a
+    // ready-made carrier, so the bank's cost is seen without the oscillators. Each band has `sections` biquads in series:
+    //   old     1 section per band (Q 5), no unvoiced band, as before the effects follow-ups;
+    //   now     2 sections per band (Q 2.6) and the unvoiced band (three 4th-order high-passes), as shipped;
+    //   hybrid  as now, but 1 section (Q 4.06, the same -3 dB width) for the bands above 4 kHz.
+    struct VocoderBankReplica
+    {
+        static constexpr int kBands = 20;
+        int   sections[kBands] = {};
+        bool  unvoiced = true;
+        BiquadFilter ana[2][kBands][2], syn[kBands][2], hfAna[2][2], hfNoise[2];
+        float env[2][kBands] = {}, atk[kBands] = {}, rel[kBands] = {}, hfEnv[2] = {}, hfAtk = 1, hfRel = 1;
+        juce::uint32 rng = 1859;
+
+        void prepare(double sampleRate, int sectionsLow, int sectionsHigh, float splitHz, bool withUnvoiced)
+        {
+            const float sr = (float) sampleRate;
+            unvoiced = withUnvoiced;
+            // The shipped band layout: log-spaced 80 Hz .. 10 kHz, envelope times from 8 / 60 ms (lows) to 2 / 15 ms (highs).
+            for (int b = 0; b < kBands; ++b)
+            {
+                const float t = (float) b / (float) (kBands - 1);
+                const float fc = juce::jmin(80.0f * std::pow(125.0f, t), 0.45f * sr);
+                sections[b] = fc >= splitHz ? sectionsHigh : sectionsLow;
+                const float q = sections[b] == 2 ? 2.6f : (sectionsLow == 1 && sectionsHigh == 1 ? 5.0f : 4.06f);
+                for (int s = 0; s < 2; ++s)
+                {
+                    ana[0][b][s].setBandPass(fc, q, sr); ana[1][b][s].setBandPass(fc, q, sr); syn[b][s].setBandPass(fc, q, sr);
+                }
+                atk[b] = 1.0f - std::exp(-1.0f / (8.0f  * std::pow(0.25f, t) * 0.001f * sr));
+                rel[b] = 1.0f - std::exp(-1.0f / (60.0f * std::pow(0.25f, t) * 0.001f * sr));
+            }
+            // The unvoiced band's 4th-order Butterworth high-passes at 8 kHz, as in VocoderInsert::Hp4.
+            for (auto* f : { hfAna[0], hfAna[1], hfNoise })
+            {
+                f[0].setHighPass(juce::jmin(8000.0f, 0.4f * sr), 0.5412f, sr);
+                f[1].setHighPass(juce::jmin(8000.0f, 0.4f * sr), 1.3066f, sr);
+            }
+            hfAtk = 1.0f - std::exp(-1.0f / (2.0f  * 0.001f * sr));
+            hfRel = 1.0f - std::exp(-1.0f / (15.0f * 0.001f * sr));
+        }
+
+        float band(BiquadFilter* f, int b, float x) noexcept
+        {
+            x = f[0].process(x);
+            return sections[b] == 2 ? f[1].process(x) : x;
+        }
+
+        void process(const float* inL, const float* inR, const float* carrier, float* outL, float* outR, int n)
+        {
+            // Every sample: the unvoiced band, then each band's two analyses and envelopes and its one shared synthesis.
+            for (int i = 0; i < n; ++i)
+            {
+                const float in[2] = { inL[i], inR[i] };
+                float out[2] = {};
+                if (unvoiced)
+                {
+                    rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
+                    const float noise = hfNoise[1].process(hfNoise[0].process((float) (juce::int32) rng * 4.656613e-10f));
+                    for (int c = 0; c < 2; ++c)
+                    {
+                        const float lvl = std::abs(hfAna[c][1].process(hfAna[c][0].process(in[c])));
+                        hfEnv[c] += (lvl > hfEnv[c] ? hfAtk : hfRel) * (lvl - hfEnv[c]);
+                        out[c] = noise * hfEnv[c] * 0.25f;
+                    }
+                }
+                for (int b = 0; b < kBands; ++b)
+                {
+                    const float s = band(syn[b], b, carrier[i]);
+                    for (int c = 0; c < 2; ++c)
+                    {
+                        const float lvl = std::abs(band(ana[c][b], b, in[c]));
+                        env[c][b] += (lvl > env[c][b] ? atk[b] : rel[b]) * (lvl - env[c][b]);
+                        out[c] += s * env[c][b];
+                    }
+                }
+                outL[i] = mu_dsp::softLimit(out[0] * 5.0f, 0.8f);
+                outR[i] = mu_dsp::softLimit(out[1] * 5.0f, 0.8f);
+            }
+        }
+    };
+
+    // One log line at any sample rate: the cost per sample and the share of a core for one instance and for `instances`.
+    juce::String costLineAt(const juce::String& label, double nsPerSample, double sampleRate, int instances)
+    {
+        const double pct = nsPerSample * sampleRate / 1.0e9 * 100.0;
+        return label + juce::String::formatted(": %.2f ns/sample, %.3f %% of a core per instance at %.0f kHz, %.2f %% for %d",
+                                               nsPerSample, pct, sampleRate / 1000.0, pct * (double) instances, instances);
+    }
 }
 
 struct PerSampleCostProbe : public juce::UnitTest
 {
-    PerSampleCostProbe() : juce::UnitTest("Per-sample cost of the compressor, phaser and tape spring (perf probe)", "mu-core-perf") {}
+    PerSampleCostProbe() : juce::UnitTest("Per-sample cost of the compressor, phaser, tape spring, vocoder and drives (perf probe)", "mu-core-perf") {}
 
     void runTest() override
     {
@@ -217,6 +317,8 @@ struct PerSampleCostProbe : public juce::UnitTest
         compressor();
         phaser();
         tapeSpring();
+        vocoder();
+        drives();
         expect(true);   // a probe: it records numbers and never fails on load
     }
 
@@ -364,6 +466,152 @@ struct PerSampleCostProbe : public juce::UnitTest
         });
         logMessage(costLine("PERF1856 tape echo: SpringReverb::process(0) alone (the cost a no-spring mode could skip)", nsSpring, kWorstInserts));
         logMessage(juce::String::formatted("PERF1856 (sink %g)", (double) (sinkL + sinkR)));   // keeps the timed loops from being optimised away
+    }
+
+    // Runs a real insert over `src` in 64-sample blocks at `sr` and returns its best ns per sample. Prepared once outside the
+    // timing (the oversamplers allocate there), reset before each round so every round starts from the same state.
+    template <typename Insert>
+    double timeInsert(Insert& ins, const VoiceParams& p, const juce::AudioBuffer<float>& src, double sr)
+    {
+        juce::AudioBuffer<float> work(2, kBlock);
+        float gr = 0.0f;
+        ins.prepare(sr, kBlock);
+        return bestNsPerSample(kLen, kRounds, [&]
+        {
+            ins.reset();
+            for (int s = 0; s < kLen; s += kBlock)
+            {
+                for (int c = 0; c < 2; ++c) work.copyFrom(c, 0, src, c, s, kBlock);
+                ins.process(work, kBlock, 2, p, gr);
+            }
+        });
+    }
+
+    static VoiceParams insertParams(int algo, std::array<float, 4> actual)
+    {
+        VoiceParams p;
+        p.insertAlgo = algo;
+        for (int s = 0; s < 4; ++s) p.insertParam[s] = mu_ui::actualToNorm(actual[(size_t) s], algo, s);
+        return p;
+    }
+
+    void vocoder()
+    {
+        constexpr int kLayers = 16;   // worst realistic case: every mu-Tronic layer on a Vocoder insert
+        const auto src = testSignal(0.3f);
+
+        // The real insert, mono (12) and stereo (13), Saw carrier at one and at 13 unison voices, at 48 and 192 kHz.
+        for (double sr : { kSr, 4.0 * kSr })
+            for (bool stereo : { false, true })
+                for (int unison : { 0, 6 })
+                {
+                    VocoderInsert voc(stereo);
+                    const auto p = insertParams(stereo ? 13 : 12, { 0.0f, (float) unison, 3.0f, 1.0f });
+                    const double ns = timeInsert(voc, p, src, sr);
+                    logMessage(costLineAt(juce::String("PERF1859 vocoder real VocoderInsert(") + (stereo ? "true" : "false") + "), Saw, "
+                                          + (unison == 0 ? "1 voice" : "13 voices"), ns, sr, kLayers));
+                }
+
+        // The band bank alone (stereo layout), old / now / hybrid, at 48 kHz, on a fixed saw carrier.
+        juce::AudioBuffer<float> carrier(1, kLen), outs[3];
+        for (auto& o : outs) o.setSize(2, kLen);
+        for (int i = 0; i < kLen; ++i) carrier.setSample(0, i, 2.0f * std::fmod((float) i * 130.8f / (float) kSr, 1.0f) - 1.0f);
+        const char* names[3] = { "old: 1 biquad per band, no unvoiced band", "now: 2 biquads per band + unvoiced band",
+                                 "hybrid: 1 biquad per band above 4 kHz + unvoiced band" };
+        double ns[3];
+        for (int m = 0; m < 3; ++m)
+        {
+            VocoderBankReplica bank;
+            ns[m] = bestNsPerSample(kLen, kRounds, [&]
+            {
+                bank = VocoderBankReplica();
+                if (m == 0) bank.prepare(kSr, 1, 1, 1.0e9f, false);
+                else        bank.prepare(kSr, 2, m == 1 ? 2 : 1, 4000.0f, true);
+                bank.process(src.getReadPointer(0), src.getReadPointer(1), carrier.getReadPointer(0),
+                             outs[m].getWritePointer(0), outs[m].getWritePointer(1), kLen);
+            });
+        }
+        for (int m = 0; m < 3; ++m)
+            logMessage(costLineAt(juce::String("PERF1859 vocoder stereo band bank replica ") + names[m], ns[m], kSr, kLayers)
+                       + (m == 2 ? juce::String::formatted(" | output vs now %.1f dB", diffDb(outs[1], outs[2])) : juce::String()));
+    }
+
+    void drives()
+    {
+        const auto src = testSignal(0.5f);
+        juce::AudioBuffer<float> work(2, kBlock);
+
+        // The real inserts at Drive 100, Output 0 (Overdrive Bias 50 %, Tone open; Tape Sat Head Bump 30 %, Tone open).
+        {
+            FoldInsert fold;
+            OverdriveInsert od;
+            TapeSatInsert tape;
+            logMessage(costLine("PERF1858 Fold Drive 100 (stereo) real FoldInsert, 2x oversampled",
+                                timeInsert(fold, insertParams(3, { 100.0f, 0.0f, 0.0f, 20000.0f }), src, kSr), kWorstInserts));
+            logMessage(costLine("PERF1858 Overdrive Drive 100 (stereo) real OverdriveInsert, 2x oversampled",
+                                timeInsert(od, insertParams(14, { 100.0f, 0.0f, 50.0f, 20000.0f }), src, kSr), kWorstInserts));
+            logMessage(costLine("PERF1858 Tape Sat Drive 100 (stereo) real TapeSatInsert, 2x oversampled (reference)",
+                                timeInsert(tape, insertParams(10, { 100.0f, 0.0f, 30.0f, 20000.0f }), src, kSr), kWorstInserts));
+        }
+
+        // The 2x half-band oversampler alone, up and down with nothing between: the fixed cost the follow-ups added to each.
+        {
+            juce::dsp::Oversampling<float> os(2, 1, juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true, false);
+            os.initProcessing((size_t) kBlock);
+            const double ns = bestNsPerSample(kLen, kRounds, [&]
+            {
+                os.reset();
+                for (int s = 0; s < kLen; s += kBlock)
+                {
+                    for (int c = 0; c < 2; ++c) work.copyFrom(c, 0, src, c, s, kBlock);
+                    juce::dsp::AudioBlock<float> io(work);
+                    os.processSamplesUp(io);
+                    os.processSamplesDown(io);
+                }
+            });
+            logMessage(costLine("PERF1858 2x half-band IIR oversampler alone, up + down (stereo)", ns, kWorstInserts));
+        }
+
+        // The old base-rate forms: the same ADAA fold and ADAA tanh (with DC block and output) at the sample rate, Drive 100.
+        {
+            constexpr float pg = 100.0f, bias = 0.3f;
+            const float restOffset = std::tanh(bias), dcCoeff = 1.0f - juce::MathConstants<float>::twoPi * 20.0f / (float) kSr;
+            float sink = 0.0f;
+            const double nsFold = bestNsPerSample(kLen, kRounds, [&]
+            {
+                float xPrev[2] = {};
+                // Every sample of both channels: the fold averaged over the step from the previous input.
+                for (int c = 0; c < 2; ++c)
+                    for (int i = 0; i < kLen; ++i)
+                    {
+                        const float x = src.getSample(c, i) * pg;
+                        const double dx = (double) x - (double) xPrev[c];
+                        sink += (float) (std::abs(dx) < 1.0e-5 ? FoldInsert::fold(0.5 * ((double) x + xPrev[c]))
+                                                               : (FoldInsert::foldIntegral(x) - FoldInsert::foldIntegral(xPrev[c])) / dx);
+                        xPrev[c] = x;
+                    }
+            });
+            const double nsOd = bestNsPerSample(kLen, kRounds, [&]
+            {
+                mu_audio::Adaa1Tanh adaa[2];
+                float dcIn[2] = {}, dcOut[2] = {};
+                // Every sample of both channels: biased ADAA tanh, the resting offset off, then the DC block.
+                for (int c = 0; c < 2; ++c)
+                {
+                    adaa[c].reset(bias);
+                    for (int i = 0; i < kLen; ++i)
+                    {
+                        const float y = adaa[c].process(src.getSample(c, i) * pg + bias) - restOffset;
+                        const float dc = y - dcIn[c] + dcCoeff * dcOut[c];
+                        dcIn[c] = y; dcOut[c] = dc;
+                        sink += dc;
+                    }
+                }
+            });
+            logMessage(costLine("PERF1858 Fold Drive 100 (stereo) replica old: ADAA fold at the base rate", nsFold, kWorstInserts));
+            logMessage(costLine("PERF1858 Overdrive Drive 100 (stereo) replica old: ADAA tanh + DC block at the base rate", nsOd, kWorstInserts));
+            logMessage(juce::String::formatted("PERF1858 (sink %g)", (double) sink));
+        }
     }
 };
 
