@@ -122,6 +122,7 @@ void DelaySlot::render(juce::AudioBuffer<float>& buffer, float inGain, float out
         fbSmoothed   = paramCoeff * fbSmoothed   + (1.0f - paramCoeff) * fbTarget;
         dirtSmoothed = paramCoeff * dirtSmoothed + (1.0f - paramCoeff) * dirtTarget;
         toneAlpha    = paramCoeff * toneAlpha    + (1.0f - paramCoeff) * toneTgt;
+        if (toneTgt >= 1.0f && toneAlpha > 0.99999f) toneAlpha = 1.0f;   // the glide lands exactly on open
         pingMix      = paramCoeff * pingMix      + (1.0f - paramCoeff) * pingTgt;
 
         const float delayedL = hermiteDelay(bufL, writePosL, smoothedDelayL, filled);
@@ -202,9 +203,12 @@ void DelaySlot::setDelaySamplesLR(float sampL, float sampR)
 
 float DelaySlot::toneTarget() const noexcept
 {
-    const float hz = tone.load(std::memory_order_relaxed);
-    if (hz >= 19900.0f) return 1.0f;   // open: the repeats pass unchanged
-    return 1.0f - (float) std::exp(-2.0 * juce::MathConstants<double>::pi * juce::jmin((double) hz, 0.45 * sr) / sr);
+    // The one-pole coefficient for the Tone corner, blended to 1 (open: the repeats pass unchanged) over 15..20 kHz, so the top of
+    // the knob reaches open smoothly instead of jumping from about -1.3 dB at Nyquist per repeat to nothing.
+    const double hz = tone.load(std::memory_order_relaxed);
+    const double a  = 1.0 - std::exp(-2.0 * juce::MathConstants<double>::pi * juce::jmin(hz, 0.45 * sr) / sr);
+    const double t  = juce::jlimit(0.0, 1.0, (hz - 15000.0) / 5000.0);
+    return (float) (a + (1.0 - a) * t);
 }
 
 float DelaySlot::processDirt(float x, float d) noexcept
