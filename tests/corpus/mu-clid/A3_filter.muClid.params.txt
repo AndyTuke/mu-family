@@ -2,8 +2,8 @@
 layers=1
 load_errors=1
 load_error=Sample 'Hat 01.wav' missing from content folder — rhythm loaded without audio.
-resave_bytes=5481
-resave_sha256=69240dbb5ee47c33d99d09cb925d223a9130e2f8ca818ee1dd0281214d78d681
+resave_bytes=5563
+resave_sha256=86a101828ffc03cc17953ea25828cc3f322017b54c2432bf468d10899eddc294
 --- parameters differing from default (id=plain value)
 ch0_lvl=0.85
 r0_aEnvAtk=0.001

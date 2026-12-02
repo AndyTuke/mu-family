@@ -1,8 +1,8 @@
 # frozen load result for fixture: Glass Garden 3.muTant
 layers=3
 load_errors=0
-resave_bytes=35969
-resave_sha256=f73497e6f55e10f787da4dd5db14f5d2743608ea2c1ff4f4a635857fbfff11fe
+resave_bytes=36123
+resave_sha256=86c14ad0bd18b23f08f2424a86c25f6f77bade1486d0fe007e592549459bc630
 --- parameters differing from default (id=plain value)
 ch0_lvl=0.804
 ch0_pan=-0.6

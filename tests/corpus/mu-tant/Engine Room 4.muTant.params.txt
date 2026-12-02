@@ -1,8 +1,8 @@
 # frozen load result for fixture: Engine Room 4.muTant
 layers=3
 load_errors=0
-resave_bytes=34822
-resave_sha256=0c99f34e3fa8e7def8d1ac01f10436b1d808fbe3d7a01a21d8742c399f7161c7
+resave_bytes=34976
+resave_sha256=2aa25b04395cd0633cd3ab2d77eb1186197c752d6aa43c09dad9ede2b029865f
 --- parameters differing from default (id=plain value)
 ch0_lvl=0.916
 ch0_pan=-0.6

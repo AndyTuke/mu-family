@@ -1,8 +1,8 @@
 # frozen load result for fixture: Lighthouse 2.muTant
 layers=3
 load_errors=0
-resave_bytes=35325
-resave_sha256=14cb85666627a84e0db28ca2c9019f62ca2e9a817a26b800ef783b44c65b07b0
+resave_bytes=35479
+resave_sha256=4930d7773ba07f6cb7e155c2f24fc03434ad3d7fb4c3a054a5d784cd7674fc28
 --- parameters differing from default (id=plain value)
 ch0_lvl=0.794
 ch0_pan=-0.6

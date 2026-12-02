@@ -1,8 +1,8 @@
 # frozen load result for fixture: Event Horizon.muTant
 layers=3
 load_errors=0
-resave_bytes=36591
-resave_sha256=d33b1bf93b3f38cfaed3260c4191e4e2ec0c1aa6750567b47555bd5012dfecc6
+resave_bytes=36745
+resave_sha256=db2c865e25f99b0a18f9a2a2e856a5b50f71be692678f624039bc73e403e2bfd
 --- parameters differing from default (id=plain value)
 ch0_lvl=0.761
 ch0_pan=-0.6

@@ -1,6 +1,6 @@
 # frozen load result for fixture: FACTORY_STATE.muTant
 layers=1
 load_errors=0
-resave_bytes=32778
-resave_sha256=8e2098614d2e577548ecd4e80a939b65451b9b2a41107581b43b25b7ddae8903
+resave_bytes=32932
+resave_sha256=c902bbe7a741aa26104c22670c8439b5f3193f70494618adbd834b20bb5990b7
 --- parameters differing from default (id=plain value)

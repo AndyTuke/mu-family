@@ -1,6 +1,6 @@
 # frozen load result for fixture: FACTORY_STATE.muToni
 layers=1
 load_errors=0
-resave_bytes=36486
-resave_sha256=a041e9f0b42c1d5788cee3db42897473b12fa44d86d2b9713a17b852be527188
+resave_bytes=36640
+resave_sha256=865bd01f4e63d59b26dc6be8de3416688d09716c0eb93dacf26111f9c6329bc8
 --- parameters differing from default (id=plain value)

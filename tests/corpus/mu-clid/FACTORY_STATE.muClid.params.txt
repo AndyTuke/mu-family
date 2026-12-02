@@ -1,8 +1,8 @@
 # frozen load result for fixture: FACTORY_STATE.muClid
 layers=1
 load_errors=0
-resave_bytes=4853
-resave_sha256=d7083dbf74c22f04d431b21ae7ece68ac87e834da70358dba6251e4f7799688c
+resave_bytes=4951
+resave_sha256=bee551c8cd5f59dd00fff4cf95931b9adb9ce23005523fbcad849c71f042c7ee
 --- parameters differing from default (id=plain value)
 r0_fEnvAtk=0.01
 r0_fEnvDec=0.3

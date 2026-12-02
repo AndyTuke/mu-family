@@ -1,8 +1,8 @@
 # frozen load result for fixture: Suspended 5.muTant
 layers=4
 load_errors=0
-resave_bytes=37448
-resave_sha256=ee9ee7176483fe8d20bb2fab52607cd318576b26de7fa22f4a9eddce1ee47692
+resave_bytes=37602
+resave_sha256=1bc34e9cd9b46341e50031f408444b965d364259b13d356e3323acbdf5d11224
 --- parameters differing from default (id=plain value)
 ch0_lvl=0.734
 ch0_pan=-0.6

@@ -445,6 +445,40 @@ public:
             expect(diffDb >= 10.0, "energy near 1 kHz is only " + juce::String(diffDb, 1) + " dB above 5 kHz (limit 10)");
         }
 
+        beginTest("the bands tile the spectrum: a tone between two band centres is at most 3 dB below a tone on a centre");
+        {
+            // The vocoder's band layout (VocoderInsert: 20 log-spaced bands, 80 Hz to 10 kHz), repeated here to place the tones.
+            static constexpr int kBands = 20;
+            auto centre = [](double b) { return 80.0 * std::pow(10000.0 / 80.0, b / (double) (kBands - 1)); };
+            // The output level (RMS of the settled second half) for a 0.3 sine at `freq`, white-noise carrier, slot 0.
+            auto level = [&](double freq)
+            {
+                constexpr int kLen = 48000;
+                VocoderInsert v(false);
+                v.prepare(kSr, 512);
+                v.setSlotIndex(0);
+                VoiceParams p;
+                p.insertAlgo = 12;
+                setSlotActual(p, 0, 2.0f);   // Wave: White noise
+                setSlotActual(p, 1, 0.0f);
+                setSlotActual(p, 2, 1.0f);
+                setSlotActual(p, 3, 1.0f);
+                const auto y = renderSine(v, p, kSr, freq, 0.3f, kLen, 512);
+                return rmsOf(y, kLen / 2, kLen);
+            };
+            // Check a low, a middle and an upper band against the geometric midpoint to the next band up.
+            for (const int b : { 4, 10, 15 })
+            {
+                const double on = level(centre(b)), between = level(centre(b + 0.5));
+                const double dipDb = toDb(between / juce::jmax(1.0e-12, on));
+                logMessage("vocoder band " + juce::String(b) + " (" + juce::String(centre(b), 0) + " Hz): on-centre RMS "
+                           + juce::String(on, 5) + ", between bands " + juce::String(dipDb, 2) + " dB");
+                expect(on > 1.0e-3, "a tone on band " + juce::String(b) + "'s centre did not come through (RMS " + juce::String(on, 6) + ")");
+                expect(dipDb >= -3.0, "a tone between bands " + juce::String(b) + " and " + juce::String(b + 1) + " is "
+                       + juce::String(-dipDb, 2) + " dB down (limit 3)");
+            }
+        }
+
         beginTest("a full-scale input stays inside 1.0 once the envelopes have settled (saw carrier, 13 unison voices)");
         {
             // The vocoder's makeup gain (kOutputGain) was fitted by simulation on broadband input. A float64 port of

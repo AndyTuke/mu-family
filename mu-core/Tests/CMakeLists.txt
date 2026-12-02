@@ -95,6 +95,7 @@ set(MU_CORE_TEST_SOURCES
     ModulationMatrixTests.cpp
     Mp3FormatTests.cpp
     SendFXSmokeTests.cpp
+    DelaySlotTests.cpp              # send Delay / Echo feedback Tone and Ping-Pong: open Tone unchanged, darkening, alternation, switch glide
     SidechainRemapTests.cpp
     TransportResolverTests.cpp
     UIScalingConsistencyTests.cpp

@@ -1,8 +1,8 @@
 # frozen load result for fixture: Sub Cathedral 3.muTant
 layers=4
 load_errors=0
-resave_bytes=35871
-resave_sha256=aa34df33ad6bee8bc17b9b64fab25301401879cfabe50626d6f8b9afee1e46fd
+resave_bytes=36025
+resave_sha256=52647c4120ae3a27ff95b34ad17b0e347767dc025f0919ff293794feafda46ad
 --- parameters differing from default (id=plain value)
 ch0_lvl=0.83
 ch0_pan=-0.6

@@ -1,8 +1,8 @@
 # frozen load result for fixture: Deep Current 4.muTant
 layers=3
 load_errors=0
-resave_bytes=35174
-resave_sha256=45fb1a714257d1807ccd6a3b968f95f46141fb97768c1f83a1f1ee9453d96f66
+resave_bytes=35328
+resave_sha256=7378c559b856195cfb3cfbc418fed8a39059e14345d39bb6e8b3958637f2aa8e
 --- parameters differing from default (id=plain value)
 ch0_lvl=0.736
 ch0_pan=-0.6

@@ -3,7 +3,7 @@
 product=mu-on
 layers_at_start=1
 max_layers=8
-param_count=1043
+param_count=1047
 ---
 ch0_lvl | float | 0 | 1 | 0.001 | 1 | 1 | 1
 ch0_mute | bool | 0 | 1 | 1 | 1 | 0 | 0
@@ -108,20 +108,24 @@ dly_en | bool | 0 | 1 | 1 | 1 | 1 | 1
 dly_fb | float | 0 | 0.98 | 0 | 1 | 0.3 | 0.306122
 dly_mode | bool | 0 | 1 | 1 | 1 | 1 | 1
 dly_ms | float | 1 | 4000 | 0 | 0.249662 | 250 | 0.5
+dly_pingpong | bool | 0 | 1 | 1 | 1 | 0 | 0
 dly_spread | float | 0 | 1 | 0 | 1 | 0 | 0
 dly_syncDenom | int | 0 | 3 | 1 | 1 | 2 | 0.666667
 dly_syncDot | bool | 0 | 1 | 1 | 1 | 1 | 1
 dly_syncTrip | bool | 0 | 1 | 1 | 1 | 0 | 0
+dly_tone | float | 500 | 20000 | 0 | 0.348081 | 20000 | 1
 echo_count | int | 1 | 8 | 1 | 1 | 1 | 0
 echo_dirt | float | 0 | 1 | 0 | 1 | 0 | 0
 echo_en | bool | 0 | 1 | 1 | 1 | 1 | 1
 echo_fb | float | 0 | 1 | 0 | 1 | 0.45 | 0.45
 echo_mode | float | 0 | 1 | 0 | 1 | 0 | 0
 echo_ms | float | 1 | 4000 | 0 | 0.249662 | 250 | 0.5
+echo_pingpong | bool | 0 | 1 | 1 | 1 | 0 | 0
 echo_spread | float | 0 | 1 | 0 | 1 | 0 | 0
 echo_syncDenom | int | 0 | 3 | 1 | 1 | 2 | 0.666667
 echo_syncDot | bool | 0 | 1 | 1 | 1 | 0 | 0
 echo_syncTrip | bool | 0 | 1 | 1 | 1 | 0 | 0
+echo_tone | float | 500 | 20000 | 0 | 0.348081 | 20000 | 1
 eff2dly | float | 0 | 1 | 0 | 1 | 0 | 0
 eff2rev | float | 0 | 1 | 0 | 1 | 0 | 0
 eff_algo | int | 0 | 7 | 1 | 1 | 0 | 0
@@ -1058,8 +1062,8 @@ ch4=12
 ch5=12
 ch6=12
 ch7=12
-dly=10
-echo=10
+dly=12
+echo=12
 eff=7
 mst=12
 mstr=3

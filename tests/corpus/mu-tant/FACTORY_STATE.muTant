@@ -181,6 +181,10 @@
       <p id="mst_ins2P3" x="0.0"/>
       <p id="mst_ins2P4" x="0.0"/>
       <p id="mst_ins2Sync" x="0.0"/>
+      <p id="dly_tone" x="20000.0"/>
+      <p id="dly_pingpong" x="0.0"/>
+      <p id="echo_tone" x="20000.0"/>
+      <p id="echo_pingpong" x="0.0"/>
     </Globals>
     <Slots>
       <Slot idx="0">

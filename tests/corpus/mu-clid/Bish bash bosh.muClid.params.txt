@@ -2,8 +2,8 @@
 layers=1
 load_errors=1
 load_error=One or more samples originated from embedded data; saving with embed forced on.
-resave_bytes=63552
-resave_sha256=11e228cf12c214f56ffc4c090d64cdcffc27da2d897e23fd647d3a840724cea6
+resave_bytes=63650
+resave_sha256=f28d3a4cea20b905326e98d7fbdd20ac7a8c8864523260ded9739de61ece768d
 --- parameters differing from default (id=plain value)
 ch0_lvl=0.752
 ch0_sendDly=0.64

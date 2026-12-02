@@ -1,8 +1,8 @@
 # frozen load result for fixture: Mechanism 4.muTant
 layers=3
 load_errors=0
-resave_bytes=35478
-resave_sha256=0713d73682c043fb28eb57670eed553af4bbc2ef05af053baf96450268d12b77
+resave_bytes=35632
+resave_sha256=79392c1b7f68cf217b07c1e482c5a9e9ddcaed6104e6a877089eaf3f8758dfdf
 --- parameters differing from default (id=plain value)
 ch0_lvl=0.774
 ch0_pan=-0.6

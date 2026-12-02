@@ -1,8 +1,8 @@
 # frozen load result for fixture: Cavern 3.muTant
 layers=3
 load_errors=0
-resave_bytes=35583
-resave_sha256=14b3e465f7c849be26fdb17d75b4cff261cb7b1f971522fca0f1d5e503e72cf3
+resave_bytes=35737
+resave_sha256=d6101052a17fd96c93531b4c0242edeb828de56df867cc14bd4232a6959003f5
 --- parameters differing from default (id=plain value)
 ch0_lvl=0.893
 ch0_pan=-0.6

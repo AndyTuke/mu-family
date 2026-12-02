@@ -1,8 +1,8 @@
 # frozen load result for fixture: TONI_silent.muToni
 layers=4
 load_errors=0
-resave_bytes=36498
-resave_sha256=adc1591d2840d63cf64e8bbece27cbebbbabdadd6622793c56cb2c897ecec859
+resave_bytes=36652
+resave_sha256=9156d4f237c02a9f19d89df96d9c08f4ad8b86762399d55979caaa09614ade49
 --- parameters differing from default (id=plain value)
 mstr_lvl=0
 rev_decay=7.5

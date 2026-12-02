@@ -1,6 +1,6 @@
 # frozen load result for fixture: FACTORY_STATE.muOn
 layers=1
 load_errors=0
-resave_bytes=54864
-resave_sha256=8f7b82a7c79412b9ded2e28076b03c86615d01d213813a728171947e7695ebad
+resave_bytes=55018
+resave_sha256=b9df3bb449f1e5ee6da1bc56325a2c1ec57ddd8b758ef2be5d88856898f301cc
 --- parameters differing from default (id=plain value)

@@ -1,8 +1,8 @@
 # frozen load result for fixture: To and Fro.muTant
 layers=2
 load_errors=0
-resave_bytes=46047
-resave_sha256=2c41ba137df09c7c7fe6dc72ee30427f6d9613c1b4ca0f911fe4aea310a5f3f9
+resave_bytes=46201
+resave_sha256=99d8f05b2ab3e1b569dbfefa3502fe4d9d24f0eb3b3e56b8d0d2e16d18874b65
 --- parameters differing from default (id=plain value)
 ch0_scAtk=1
 ch0_scRel=10
