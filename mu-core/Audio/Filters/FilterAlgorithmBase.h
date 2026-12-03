@@ -11,8 +11,7 @@ namespace mu_filter
 // treats the normalized value directly as its Q, so the default 0.2 gave Q=0.2 — an
 // over-damped lowpass that guts the passband and sounds very quiet/dull. Shared by all
 // four SVF algorithms (Lp12/Hp12/Bp12/Notch12) so the mapping lives in one place. The
-// Ladder algorithms keep using the raw 0..1 value (LadderFilter expects normalized
-// resonance, not Q).
+// ladder algorithms map the raw 0..1 value to their own feedback gain.
 inline float svfResonanceToQ(float resonance) noexcept
 {
     const float r = juce::jlimit(0.0f, 1.0f, resonance);
@@ -27,21 +26,21 @@ inline float svfResonanceToQ(float resonance) noexcept
 //   1  Hp12Filter         (SVF 12 dB/oct HP)
 //   2  Bp12Filter         (SVF 12 dB/oct BP)
 //   3  Notch12Filter      (SVF BP, dry − BP)
-//   4  Lp24Filter         (Ladder 24 dB/oct LP)
-//   5  Hp24Filter         (Ladder 24 dB/oct HP)
-//   6  Bp24Filter         (Ladder 24 dB/oct BP)
+//   4  Lp24Filter         (ZDF ladder 24 dB/oct LP)
+//   5  Hp24Filter         (ZDF ladder 24 dB/oct HP)
+//   6  Bp24Filter         (ZDF ladder 24 dB/oct BP)
 //   7  Lp6Filter          (1-pole 6 dB/oct LP)
 //   8  CombPlusFilter     (feedback comb, positive feedback)
-//   9  Ap12Filter         (biquad all-pass)
+//   9  Ap12Filter         (SVF all-pass)
 //  10  Notch24Filter      (two cascaded Notch12 stages)
 //  11  Hp6Filter          (1-pole 6 dB/oct HP)
-//  12  PeakFilter         (biquad peak / bell, +12 dB)
-//  13  LowShelfFilter     (biquad low shelf, +12 dB)
-//  14  HighShelfFilter    (biquad high shelf, +12 dB)
+//  12  PeakFilter         (SVF peak / bell, +12 dB)
+//  13  LowShelfFilter     (SVF low shelf, +12 dB)
+//  14  HighShelfFilter    (SVF high shelf, +12 dB)
 //  15  CombMinusFilter    (feedback comb, negative feedback — Karplus feel)
 //
 // Each algorithm owns its own DSP state (SVF instance, Ladder instance,
-// biquad, comb buffer, etc.). MultiModeFilter pre-allocates one of each and
+// SVF core, comb buffer, etc.). MultiModeFilter pre-allocates one of each and
 // dispatches via a fixed-index table. Only one algorithm is active per voice
 // per block; the inactive ones hold state but consume no CPU.
 //

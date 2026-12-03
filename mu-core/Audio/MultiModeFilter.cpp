@@ -49,20 +49,26 @@ void MultiModeFilter::prepare(double sampleRate, int blockSize, int numChannels)
     for (auto& a : algorithms)
         if (a) a->prepare(sampleRate, blockSize, numChannels);
 
-    lowCutFilter.prepare(sampleRate, blockSize, numChannels);
+    for (auto& lc : lowCut) lc.setTap(mu_core::TptSvf::Tap::highpass);
+    fadeSamples = juce::jmax(16, (int) std::lround(0.005 * currentSampleRate));
+    fadeScratch.setSize(MaxChannels, kStep, false, true, false);
 
     smoothedDrive.reset(sampleRate, 0.01);
     smoothedDrive.setCurrentAndTargetValue(0.0f);
     smoothedLowCutHz.reset(sampleRate, 0.015);
     smoothedLowCutHz.setCurrentAndTargetValue(0.0f);
+    reset();
 }
 
 void MultiModeFilter::reset()
 {
     for (auto& a : algorithms)
         if (a) a->reset();
-    lowCutFilter.reset();
+    for (auto& lc : lowCut) lc.reset();
+    lowCutOn   = false;
     driveWasOn = false;
+    fadeLeft   = 0;
+    primed     = false;
 }
 
 namespace
@@ -83,7 +89,9 @@ void MultiModeFilter::resetSmoothers() noexcept
 {
     smoothedDrive.setCurrentAndTargetValue(0.0f);
     smoothedLowCutHz.setCurrentAndTargetValue(0.0f);
-    lowCutFilter.resetToPrepared();   // the low-cut ladder keeps its own 50 ms cutoff ramp
+    for (auto& lc : lowCut) lc.reset();
+    lowCutOn = false;
+    primed   = false;
 }
 
 void MultiModeFilter::process(juce::AudioBuffer<float>& buffer,
@@ -142,21 +150,98 @@ void MultiModeFilter::process(juce::AudioBuffer<float>& buffer,
     // Clamp cutoff against the real Nyquist before any algorithm sees it. The
     // APVTS ceiling is 20 kHz, which exceeds Nyquist at sample rates ≤ 40 kHz —
     // the SVF/Ladder would assert (debug) or go unstable (release) above fs/2.
-    const float maxCut  = 0.45f * (float) currentSampleRate;
-    const float safeCut = juce::jlimit(20.0f, maxCut, cutoffHz);
+    const float maxCut    = 0.45f * (float) currentSampleRate;
+    const float targetCut = std::isfinite(cutoffHz) ? juce::jlimit(20.0f, maxCut, cutoffHz) : 1000.0f;
+    const float targetRes = std::isfinite(resonance) ? juce::jlimit(0.0f, 1.0f, resonance) : 0.0f;
 
-    // Main filter algorithm.
+    // A type change starts the new algorithm clean (an idle one keeps the state it was left with, a ringing comb at 0.99)
+    // and fades the old one out, so the switch is not a step.
     const int idx = juce::jlimit(0, kNumFilterAlgos - 1, typeCodeValue);
-    if (auto* algo = algorithms[(size_t) idx].get())
+    if (idx != lastIdx)
     {
-        // An idle filter keeps the state it was left with (a ringing comb at 0.99): selecting it again starts clean.
-        if (idx != lastIdx && lastIdx >= 0) algo->reset();
-        algo->process(buffer, ns, nCh, safeCut, resonance);
+        if (lastIdx >= 0 && primed) { fadeFromIdx = lastIdx; fadeLeft = fadeSamples; }
+        if (auto* a = algorithms[(size_t) idx].get()) a->reset();
     }
     lastIdx = idx;
+    if (! primed) { curCutoffHz = targetCut; curResonance = targetRes; primed = true; }
 
-    // Post-filter 4-pole high-pass (lo-cut). Per-block smoothed; bypassed at 0.
-    const float loHz = smoothedLowCutHz.skip(ns);
-    if (loHz > 0.5f)
-        lowCutFilter.process(buffer, ns, nCh, juce::jmin(loHz, maxCut), 0.0f);
+    // The main filter and the low cut in kStep pieces, the cutoff gliding geometrically and the resonance linearly
+    // from where the last call ended to this call's values (each piece takes the value at its end).
+    const bool cutMoves = curCutoffHz != targetCut;
+    const bool resMoves = curResonance != targetRes;
+    const float cutRatio = cutMoves ? targetCut / curCutoffHz : 1.0f;
+    for (int start = 0; start < ns; start += kStep)
+    {
+        const int   n = juce::jmin(kStep, ns - start);
+        const float f = (float) (start + n) / (float) ns;
+        const float cut = cutMoves ? curCutoffHz * std::pow(cutRatio, f) : targetCut;
+        const float res = resMoves ? curResonance + (targetRes - curResonance) * f : targetRes;
+        processStep(buffer, start, n, nCh, cut, res);
+    }
+    curCutoffHz  = targetCut;
+    curResonance = targetRes;
+
+    // A NaN or Inf anywhere in the block (a sum of the samples is non-finite if any is) would reach the mixer, or stay in a
+    // filter's state and keep it silent: reset everything and drop the block. One add per sample.
+    float sum = 0.0f;
+    for (int ch = 0; ch < nCh; ++ch)
+    {
+        const float* d = buffer.getReadPointer(ch);
+        for (int i = 0; i < ns; ++i) sum += d[i] * 0.0f;   // 0 x finite is 0; 0 x NaN or Inf is NaN, and a loud block cannot overflow
+    }
+    if (! std::isfinite(sum))
+    {
+        reset();
+        driveYPrev[0] = driveYPrev[1] = 0.0;
+        for (int c = 0; c < nCh; ++c) buffer.clear(c, 0, ns);
+    }
+}
+
+void MultiModeFilter::processStep(juce::AudioBuffer<float>& buffer, int start, int n, int nCh, float cut, float res)
+{
+    juce::AudioBuffer<float> piece(buffer.getArrayOfWritePointers(), nCh, start, n);   // a view: no allocation
+    auto* algo = algorithms[(size_t) lastIdx].get();
+
+    if (fadeLeft > 0 && fadeFromIdx >= 0 && algorithms[(size_t) fadeFromIdx] != nullptr)
+    {
+        // The old algorithm on a copy of the input, the new one in place, then a linear crossfade between them.
+        for (int ch = 0; ch < nCh; ++ch) fadeScratch.copyFrom(ch, 0, buffer, ch, start, n);
+        algorithms[(size_t) fadeFromIdx]->process(fadeScratch, n, nCh, cut, res);
+        if (algo != nullptr) algo->process(piece, n, nCh, cut, res);
+        const float inv = 1.0f / (float) fadeSamples;
+        for (int ch = 0; ch < nCh; ++ch)
+        {
+            float* d = piece.getWritePointer(ch);
+            const float* o = fadeScratch.getReadPointer(ch);
+            for (int i = 0; i < n; ++i)
+            {
+                const float wNew = juce::jmin(1.0f, (float) (fadeSamples - fadeLeft + i + 1) * inv);
+                d[i] = o[i] + (d[i] - o[i]) * wNew;
+            }
+        }
+        fadeLeft = juce::jmax(0, fadeLeft - n);
+        if (fadeLeft == 0) fadeFromIdx = -1;
+    }
+    else if (algo != nullptr)
+        algo->process(piece, n, nCh, cut, res);
+
+    // Post-filter 4-pole Butterworth high-pass (low cut), its cutoff smoothed per piece; bypassed at 0. Switching in, it
+    // starts from a clean state (one left from long ago would be a step), at the bottom of its glide from 0, so it fades in.
+    const float loHz = smoothedLowCutHz.skip(n);
+    if (loHz <= 0.5f) { lowCutOn = false; return; }
+    if (! lowCutOn) { for (auto& lc : lowCut) lc.reset(); lowCutOn = true; lowCutHzNow = -1.0f; }
+    const float hz = juce::jmin(loHz, 0.45f * (float) currentSampleRate);
+    if (hz != lowCutHzNow)
+    {
+        const float g = (float) std::tan(juce::MathConstants<double>::pi * (double) hz / currentSampleRate);
+        lowCut[0].setGK(g, 1.0f / 0.5411961f);   // 4th-order Butterworth: Q = 1 / (2 cos(pi/8)) and 1 / (2 cos(3 pi/8))
+        lowCut[1].setGK(g, 1.0f / 1.3065630f);
+        lowCutHzNow = hz;
+    }
+    for (int ch = 0; ch < nCh; ++ch)
+    {
+        float* d = piece.getWritePointer(ch);
+        for (int i = 0; i < n; ++i)
+            d[i] = lowCut[1].process(lowCut[0].process(d[i], ch), ch);
+    }
 }

@@ -314,6 +314,7 @@ void SlicePlayer::trigger(const juce::AudioBuffer<float>* src, SliceRange range,
     v.hitLen     = std::max(1, (int) std::lround((double) range.length() / std::fabs(v.step)));
     v.envInExp   = envCurveExponent(p.own.envInCurve);
     v.envOutExp  = envCurveExponent(p.own.envOutCurve);
+    if (v.own.filterType > 0) updateFilter(v);   // the filter is set from the first sample, not from the first update step
     v.active     = true;
 
     // A stretched slice: rate 1, forwards, a ratio that is not 1, and a stretcher free to take (one is always free unless

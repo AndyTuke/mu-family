@@ -29,14 +29,32 @@ public:
         a3 = g * a2;
     }
 
-    float process(float in, int channel) noexcept
+    // The raw form, for callers that mix the taps themselves (bells, shelves, all-pass, Butterworth sections):
+    // g = tan(pi fc / sr) (pre-warped by the caller), k = 1 / Q.
+    void setGK(float g, float damping) noexcept
+    {
+        k  = damping;
+        a1 = 1.0f / (1.0f + g * (g + k));
+        a2 = g * a1;
+        a3 = g * a2;
+    }
+
+    // One sample through the filter core: `band` and `low` are the band-pass (centre gain 1/k) and low-pass outputs, from
+    // which every other response is a mix (Simper: high = in - k band - low).
+    void tick(float in, int channel, float& band, float& low) noexcept
     {
         const int c = channel & 1;
         const float v3 = in - ic2[c];
-        const float v1 = a1 * ic1[c] + a2 * v3;
-        const float v2 = ic2[c] + a2 * ic1[c] + a3 * v3;
-        ic1[c] = 2.0f * v1 - ic1[c];
-        ic2[c] = 2.0f * v2 - ic2[c];
+        band = a1 * ic1[c] + a2 * v3;
+        low  = ic2[c] + a2 * ic1[c] + a3 * v3;
+        ic1[c] = 2.0f * band - ic1[c];
+        ic2[c] = 2.0f * low  - ic2[c];
+    }
+
+    float process(float in, int channel) noexcept
+    {
+        float v1, v2;
+        tick(in, channel, v1, v2);
         return tap == Tap::lowpass ? v2 : (tap == Tap::highpass ? in - k * v1 - v2 : v1 * k);
     }
 

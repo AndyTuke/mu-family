@@ -2,8 +2,6 @@
 
 #include "FilterFamilies.h"
 
-// type 12 — biquad peak / bell filter, fixed +12 dB gain. Centre
+// type 12 — peak / bell filter, fixed +12 dB gain, on the state-variable core (see SvfEqFilter). Centre
 // frequency is the cutoff knob; Q scales from resonance.
-inline void setPeakCoefficients(BiquadFilter& f, float hz, float q, float sr) { f.setPeak(hz, q, 12.0f, sr); }
-
-class PeakFilter : public StereoBiquadFilter<setPeakCoefficients> {};
+class PeakFilter : public SvfEqFilter<SvfEqKind::peak> {};
