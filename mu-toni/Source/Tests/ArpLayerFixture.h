@@ -65,6 +65,7 @@ namespace mu_toni_fixture
         }
     };
 
-    // The stream's hash as recorded (both targets must reproduce it).
-    constexpr std::uint64_t kRecordedHash = 0x4c6e6aa7f6342435ull;
+    // The stream's hash as recorded (both targets must reproduce it). Re-recorded when the shared voice filters were
+    // rebuilt (zero-delay-feedback ladder, cutoff glide inside each block).
+    constexpr std::uint64_t kRecordedHash = 0x507ebce3159f6755ull;
 }

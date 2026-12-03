@@ -193,8 +193,7 @@ public:
             used.reset();
             used.resetSmoothers();
 
-            // The new tenant's settings (low-cut off: the low-cut ladder keeps its own internal smoothing,
-            // which this does not reset); the fresh filter starts from the prepared state.
+            // The new tenant's settings (low-cut off); the fresh filter starts from the prepared state.
             MultiModeFilter fresh; fresh.prepare(sr, ns, 1);
             configure(used, 0.3f, 0.0f);
             configure(fresh, 0.3f, 0.0f);
@@ -228,13 +227,13 @@ public:
             used.reset();
             used.resetSmoothers();
 
-            // The new tenant also uses the low-cut, so the ladder's own cutoff ramp (50 ms) is audible.
+            // The new tenant also uses the low-cut, so any state or cutoff ramp the old one left would be audible.
             MultiModeFilter fresh; fresh.prepare(sr, ns, 1);
             configure(used, 0.3f, 150.0f);
             configure(fresh, 0.3f, 150.0f);
 
             float maxDiff = 0.0f;
-            for (int b = 0; b < 8; ++b)   // 8 x 512 samples = 85 ms, past the ladder's ramp
+            for (int b = 0; b < 8; ++b)   // 8 x 512 samples = 85 ms, well past the low cut's 15 ms glide
             {
                 juce::AudioBuffer<float> a(in), c(in);
                 used.process(a, ns, 1);
@@ -242,7 +241,7 @@ public:
                 for (int i = 0; i < ns; ++i) maxDiff = juce::jmax(maxDiff, std::abs(a.getSample(0, i) - c.getSample(0, i)));
             }
             logMessage("low-cut reused-vs-fresh max difference: " + juce::String(maxDiff));
-            expectLessThan(maxDiff, 1.0e-6f, "a reused filter must not carry the old low-cut ladder cutoff ramp");
+            expectLessThan(maxDiff, 1.0e-6f, "a reused filter must not carry the old low-cut state or cutoff");
         }
 
         beginTest ("Lp12Filter: low cutoff (20 Hz) - no crash, no NaN");

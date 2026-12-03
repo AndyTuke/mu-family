@@ -76,6 +76,7 @@ set(MU_CORE_TEST_SOURCES
     HotSwapTests.cpp
     DeferredWorkTests.cpp
     FilterDSPSmokeTests.cpp
+    FilterResponseTests.cpp         # measured filter responses: LP24 peak at cutoff, passbands, RBJ match, glide, type crossfade, NaN recovery
     InsertDSPSmokeTests.cpp
     PerSampleCostTests.cpp          # perf probe (mu-core-perf, run by name): compressor, phaser and tape-spring per-sample costs
     PerfProbe.h
