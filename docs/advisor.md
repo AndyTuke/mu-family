@@ -109,3 +109,4 @@ The advisor routines append a dated entry here for every suggestion they make, s
 2026-11-16: publish-site check gate (.github/workflows/publish-site.yml): run check-latest-json.ps1 before copying site/ to gh-pages so a bad latest.json cannot go live to every installed app; reported in the 2026-11-16 issue.
 2026-11-23: missing check-release-set.ps1 (tests/scripts/check-release-set.ps1): CLAUDE.md requires it to PASS after Release builds but the script is not on main; draft supplied; reported in issue #11.
 2026-11-23: release.yml static-check gate (.github/workflows/release.yml): run the check-*.ps1 set before the 20-target Windows build and check-release-set after it, as ci.yml already does; reported in issue #11.
+2026-12-04: JUCE 9.0.6 available (juce-version.txt): pin is 9.0.4; 9.0.6 adds Windows plug-in scaling, WASAPI, UNC path fixes on top of 9.0.5; bump straight to 9.0.6 via documented procedure; reported in issue #12.
