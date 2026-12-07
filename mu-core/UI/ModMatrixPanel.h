@@ -75,5 +75,5 @@ private:
 
     int  rowsPerPage() const;
     void updateMatPager();
-    void rebuildRows();
+    void rebuildRows(bool keepPage = false);
 };

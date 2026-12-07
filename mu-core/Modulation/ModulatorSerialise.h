@@ -1,6 +1,8 @@
 #pragma once
 
 #include <juce_data_structures/juce_data_structures.h>
+#include <algorithm>
+#include <cmath>
 #include <functional>
 #include <string>
 #include <thread>
@@ -50,6 +52,28 @@ inline int readEnumIndex(const juce::ValueTree& tree,
     return (int) v;
 }
 
+// A saved number held to [lo, hi]; a missing, NaN or infinite one becomes `fallback`.
+inline float finiteOr(float v, float lo, float hi, float fallback) noexcept
+{
+    return std::isfinite(v) ? juce::jlimit(lo, hi, v) : fallback;
+}
+
+// Holds a loaded sequence's loop and step timing inside what the editors offer, so a damaged or hand-edited
+// state cannot leave an enum out of range (it indexes the editors' tables) or a multiplier that makes the loop empty.
+inline void sanitiseTiming(ControlSequence& cs) noexcept
+{
+    auto noteValue = [](NoteValue v) { return (int) v >= 0 && (int) v <= (int) NoteValue::ThirtySecond ? v : NoteValue::Whole; };
+    auto noteMod   = [](NoteMod v)   { return (int) v >= 0 && (int) v <= (int) NoteMod::Dotted ? v : NoteMod::None; };
+    cs.mode           = (int) cs.mode     == 0 || (int) cs.mode     == 1 ? cs.mode     : ControlSequence::Mode::Stepped;
+    cs.polarity       = (int) cs.polarity == 0 || (int) cs.polarity == 1 ? cs.polarity : ControlSequence::Polarity::Unipolar;
+    cs.loopNoteValue  = noteValue(cs.loopNoteValue);
+    cs.loopNoteMod    = noteMod(cs.loopNoteMod);
+    cs.stepNoteValue  = noteValue(cs.stepNoteValue);
+    cs.stepNoteMod    = noteMod(cs.stepNoteMod);
+    cs.loopMultiplier = juce::jlimit(1, 16, cs.loopMultiplier);   // NoteLengthControl::kMaxMultiplier
+    cs.stepMultiplier = juce::jlimit(1, 16, cs.stepMultiplier);
+}
+
 // Serialise all ControlSequences + ModulationMatrix assignments for `slot` into
 // a <Modulators> ValueTree subtree.
 // Marks modulator data saved under the family depth standard (depth = % of the target knob's
@@ -63,7 +87,17 @@ inline juce::ValueTree serialiseModulators(const Layer& slot)
     juce::ValueTree mods("Modulators");
     mods.setProperty(kDepthUnitsProperty, kDepthUnitsRange, nullptr);
 
-    for (const auto& cs : slot.controlSequences)
+    // Copy the modulators under the lock, then write from the copies: a host may ask for the state from a thread
+    // other than the one editing them (an autosave while an LFO is being drawn), and the editors resize these vectors.
+    std::vector<ControlSequence>      sequences;
+    std::vector<ModulationAssignment> assignments;
+    {
+        mu_core::ScopedSpinLock hold(slot.modLock);
+        sequences   = slot.controlSequences;
+        assignments = slot.modulationMatrix.getAssignments();
+    }
+
+    for (const auto& cs : sequences)
     {
         juce::ValueTree seq("Seq");
         seq.setProperty("id",       juce::String(cs.id),                                               nullptr);
@@ -96,7 +130,7 @@ inline juce::ValueTree serialiseModulators(const Layer& slot)
         mods.addChild(seq, -1, nullptr);
     }
 
-    for (const auto& a : slot.modulationMatrix.getAssignments())
+    for (const auto& a : assignments)
     {
         juce::ValueTree asgn("Asgn");
         asgn.setProperty("id",    juce::String(a.id),            nullptr);
@@ -143,6 +177,7 @@ inline juce::StringArray deserialiseModulators(const juce::ValueTree& mods, Laye
                 cs.stepNoteValue = (NoteValue)                 readEnumIndex(node, "stepNV",   mu_audio::kNoteValueNames,         (int)cs.stepNoteValue);
                 cs.stepNoteMod   = (NoteMod)                   readEnumIndex(node, "stepMod",  mu_audio::kNoteModNames,           (int)cs.stepNoteMod);
                 cs.stepMultiplier =                            (int)node.getProperty("stepMult", cs.stepMultiplier);
+                sanitiseTiming(cs);
 
                 cs.stepValues.clear();
                 cs.curvePoints.clear();
@@ -151,7 +186,7 @@ inline juce::StringArray deserialiseModulators(const juce::ValueTree& mods, Laye
                     auto child = node.getChild(j);
                     if (child.getType() == juce::Identifier("Step"))
                     {
-                        cs.stepValues.push_back((float)(double)child.getProperty("v", 0.0));
+                        cs.stepValues.push_back(finiteOr((float)(double)child.getProperty("v", 0.0), -100.0f, 100.0f, 0.0f));
                     }
                     else if (child.getType() == juce::Identifier("Point"))
                     {
@@ -161,9 +196,16 @@ inline juce::StringArray deserialiseModulators(const juce::ValueTree& mods, Laye
                         pt.hasBezierHandle = (int)child.getProperty("bez", 0) != 0;
                         pt.handleX         = (float)(double)child.getProperty("hx", 0.0);
                         pt.handleY         = (float)(double)child.getProperty("hy", 0.0);
+                        pt.x       = finiteOr(pt.x, 0.0f, 1.0f, 0.0f);
+                        pt.y       = finiteOr(pt.y, -1.0f, 1.0f, 0.0f);
+                        pt.handleX = finiteOr(pt.handleX, -1.0f, 1.0f, 0.0f);
+                        pt.handleY = finiteOr(pt.handleY, -2.0f, 2.0f, 0.0f);
                         cs.curvePoints.push_back(pt);
                     }
                 }
+                // The evaluator and the editor assume anchors sorted by x; a hand-edited preset may not be.
+                std::stable_sort(cs.curvePoints.begin(), cs.curvePoints.end(),
+                                 [](const ControlSequence::CurvePoint& a, const ControlSequence::CurvePoint& b) { return a.x < b.x; });
 
                 // Self-heal: a mode/data mismatch — a preset with mode="Smooth" but
                 // only <Step>s (or mode="Stepped" with only <Point>s) — would load
@@ -193,6 +235,8 @@ inline juce::StringArray deserialiseModulators(const juce::ValueTree& mods, Laye
             a.destinationId = node.getProperty("dest").toString().toStdString();
             a.depth         = (float)(double)node.getProperty("depth", 0.0);
             a.curve         = (float)(double)node.getProperty("curve", 0.0);
+            a.depth         = finiteOr(a.depth, -100.0f, 100.0f, 0.0f);   // the matrix contract: -100..+100
+            a.curve         = finiteOr(a.curve, -100.0f, 100.0f, 0.0f);
 
             if (isValidSource && ! isValidSource(a.sourceId))
             {
@@ -221,8 +265,7 @@ inline void clearModulators(Layer& slot)
     while (slot.modLock.exchange(true, std::memory_order_acquire))
         std::this_thread::yield();
 
-    while (!slot.modulationMatrix.getAssignments().empty())
-        slot.modulationMatrix.removeAssignment(slot.modulationMatrix.getAssignments().front().id);
+    slot.modulationMatrix.clearAssignments();   // one cache rebuild, so the lock is held briefly
 
     for (auto& cs : slot.controlSequences)
     {

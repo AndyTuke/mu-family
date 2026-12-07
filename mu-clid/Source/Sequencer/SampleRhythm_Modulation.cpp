@@ -389,8 +389,6 @@ void SampleRhythm::applyModulation(double beatPos, MixerEngine::ChannelState& st
     {
         return;
     }
-    prevMatrixHadAssignments = matrixHasAssignments;
-
     bool modulationRan = false;
     if (runModulationPass)
     {
@@ -405,6 +403,11 @@ void SampleRhythm::applyModulation(double beatPos, MixerEngine::ChannelState& st
             writeBackModulation(modParams);                                            // phase 5
         }
     }
+
+    // The transition pass (the block after the last assignment went) counts as done only once it resolved: the matrix
+    // publishes its count while the message thread still holds the lock, so a pass that missed it must run again, or
+    // the Euclid overrides and the voice would stay on their last modulated values.
+    prevMatrixHadAssignments = matrixHasAssignments || (prevMatrixHadAssignments && ! modulationRan);
 
     // No modulation this block: the mixer uses the strip's own pan / sends.
     if (! runModulationPass)

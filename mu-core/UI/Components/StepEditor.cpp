@@ -106,7 +106,7 @@ int StepEditor::hitStepIndex(int x) const
 
 float StepEditor::yToValue(int y) const
 {
-    const float norm = 1.0f - (float)y / (float)getHeight(); // 0=bottom, 1=top
+    const float norm = getHeight() > 0 ? 1.0f - (float)y / (float)getHeight() : 0.0f; // 0=bottom, 1=top
     float v;
     if (unipolar)
         v = juce::jlimit(0.0f, 100.0f, norm * 100.0f);

@@ -206,11 +206,12 @@ void ModMatrixPanel::updateMatPager()
     }
 }
 
-void ModMatrixPanel::rebuildRows()
+void ModMatrixPanel::rebuildRows(bool keepPage)
 {
     for (auto& row : matrixRows) removeChildComponent(row.get());
     matrixRows.clear();
-    matPage = 0;
+    // A rebuild after an edit (a row removed or retargeted) stays on the page being worked on; updateMatPager clamps it.
+    if (! keepPage) matPage = 0;
     if (!layer) return;
 
     // Snapshot under the layer's modulation lock: a state restore may rebuild the assignment list off this thread.
@@ -247,7 +248,7 @@ void ModMatrixPanel::rebuildRows()
             juce::MessageManager::callAsync([safe]
             {
                 if (auto* p = safe.getComponent())
-                    { p->rebuildRows(); p->resized(); p->repaint(); }
+                    { p->rebuildRows(true); p->resized(); p->repaint(); }
             });
         };
         row->onDestChange = [this, rowId](const std::string& dest)
@@ -263,7 +264,7 @@ void ModMatrixPanel::rebuildRows()
             juce::MessageManager::callAsync([safe]
             {
                 if (auto* p = safe.getComponent())
-                    { p->rebuildRows(); p->resized(); p->repaint(); }
+                    { p->rebuildRows(true); p->resized(); p->repaint(); }
             });
         };
         row->onDepthChange = [this, rowId](float d)

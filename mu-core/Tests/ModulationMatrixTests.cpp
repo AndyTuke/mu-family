@@ -6,9 +6,11 @@
 
 #include <juce_core/juce_core.h>
 #include "Modulation/ModulationMatrix.h"
+#include "Modulation/ModulatorSerialise.h"
 #include "Sequencer/ControlSequence.h"
 #include "AllocationProbe.h"   // the counting operators are in MidiControlTests.cpp (one TU per executable)
 
+#include <limits>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
@@ -208,6 +210,73 @@ public:
             const float longId  = modulatedValue(std::string(130, 'x'), true);
             expect (std::abs(shortId - 0.5f) > 1.0e-3f, "the reference id modulates");
             expectWithinAbsoluteError (longId, shortId, 1.0e-6f);
+        }
+
+        beginTest ("clearAssignments empties the list and republishes it");
+        {
+            ModulationMatrix m;
+            m.addAssignment(makeAssign("a1", "cs0_output", "filter.cutoff"));
+            m.addAssignment(makeAssign("a2", "cs1_output", "amp.level"));
+            const int before = m.assignedSnapshot()->revision;
+            m.clearAssignments();
+            expectEquals ((int) m.getAssignments().size(), 0);
+            expect (! m.hasAssignments());
+            expect (m.assignedSnapshot()->revision != before && m.assignedSnapshot()->destinations.empty());
+        }
+
+        beginTest ("Loading damaged modulator data is held to what the evaluator and editors accept");
+        {
+            juce::ValueTree mods("Modulators");
+            juce::ValueTree seq("Seq");
+            seq.setProperty("id", "cs0", nullptr);
+            seq.setProperty("mode", 7, nullptr);
+            seq.setProperty("loopNV", 42, nullptr);
+            seq.setProperty("loopMult", 99, nullptr);
+            seq.setProperty("stepMult", -3, nullptr);
+            for (double x : { 0.9, 0.1, 0.5 })
+            {
+                juce::ValueTree p("Point");
+                p.setProperty("x", x, nullptr);
+                p.setProperty("y", x < 0.2 ? 5.0 : 0.25, nullptr);
+                seq.addChild(p, -1, nullptr);
+            }
+            mods.addChild(seq, -1, nullptr);
+            juce::ValueTree asg("Asgn");
+            asg.setProperty("id", "a1", nullptr);
+            asg.setProperty("src", "cs0_output", nullptr);
+            asg.setProperty("dest", "filter.cutoff", nullptr);
+            asg.setProperty("depth", 5000.0, nullptr);
+            asg.setProperty("curve", std::numeric_limits<double>::quiet_NaN(), nullptr);
+            mods.addChild(asg, -1, nullptr);
+
+            Layer layer;
+            mu_pp::deserialiseModulators(mods, layer);
+            const auto& cs = layer.controlSequences[0];
+            expect ((int) cs.loopNoteValue >= 0 && (int) cs.loopNoteValue <= (int) NoteValue::ThirtySecond, "note value in range");
+            expectEquals (cs.loopMultiplier, 16);
+            expectEquals (cs.stepMultiplier, 1);
+            expect (cs.curvePoints.size() == 3 && cs.curvePoints[0].x < cs.curvePoints[1].x && cs.curvePoints[1].x < cs.curvePoints[2].x,
+                    "anchors sorted by x");
+            expectEquals (cs.curvePoints[0].y, 1.0f);   // y 5 held to 1
+            expectEquals ((int) layer.modulationMatrix.getAssignments().size(), 1);
+            expectEquals (layer.modulationMatrix.getAssignments()[0].depth, 100.0f);
+            expectEquals (layer.modulationMatrix.getAssignments()[0].curve, 0.0f);
+        }
+
+        beginTest ("A NaN depth does not poison the destination");
+        {
+            ModulationMatrix m;
+            ControlSequence cs;
+            cs.id = "cs0";
+            cs.stepValues = { 100.0f };
+            auto bad = makeAssign("bad", "cs0_output", "filter.cutoff");
+            bad.depth = std::numeric_limits<float>::quiet_NaN();
+            m.addAssignment(bad);
+            const std::vector<ControlSequence> sequences { cs };
+            std::unordered_map<std::string_view, float> values;
+            values["filter.cutoff"] = 0.5f;
+            m.process(sequences, 0.0, values);
+            expectWithinAbsoluteError (values["filter.cutoff"], 0.5f, 1.0e-6f);
         }
     }
 };

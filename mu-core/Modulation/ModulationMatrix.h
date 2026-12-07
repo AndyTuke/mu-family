@@ -42,6 +42,9 @@ public:
     // Removes the assignment with the given ID. No-op if not found.
     void removeAssignment(const std::string& id);
 
+    // Removes every assignment with one rebuild of the caches (a preset load or reset), instead of one per row.
+    void clearAssignments();
+
     // Updates the depth of an existing assignment. No-op if not found.
     void setDepth(const std::string& id, float depth);
 

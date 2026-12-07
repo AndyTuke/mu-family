@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <string_view>
 #include <unordered_map>
 
@@ -70,7 +71,8 @@ inline bool resolveLaneSeeded(Layer* slot, double beat, int count,
     for (int i = 0; i < count; ++i)
     {
         const float* v = slotOf(ids[i]);
-        out[i] = v != nullptr ? ranges[i].convertFrom0to1(juce::jlimit(0.0f, 1.0f, *v)) : actualOf(i);
+        // A non-finite proportion (a NaN knob value or range) falls back to the unmodulated value: jlimit passes NaN through.
+        out[i] = (v != nullptr && std::isfinite(*v)) ? ranges[i].convertFrom0to1(juce::jlimit(0.0f, 1.0f, *v)) : actualOf(i);
     }
     return resolved;
 }

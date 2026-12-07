@@ -1,5 +1,6 @@
 #include "Audio/SpinLock.h"   // mu-core: spin lock helpers
 #include "ModulatorEditor.h"
+#include <cmath>
 
 
 
@@ -98,7 +99,10 @@ void ModulatorEditor::setPlayheadBeat(double beat)
     if (!cs) return;
     const double loopBeatsRaw = cs->getLoopLengthBeats();
     const double loopBeats    = loopBeatsRaw > 0.0 ? loopBeatsRaw : 1.0;
-    const float  phase        = static_cast<float>(std::fmod(beat / loopBeats, 1.0));
+    double phaseD = std::fmod(beat / loopBeats, 1.0);
+    if (! std::isfinite(phaseD)) phaseD = 0.0;      // a NaN beat from the host must not reach the editors' playhead
+    if (phaseD < 0.0) phaseD += 1.0;                // a negative beat (count-in) wraps like the audio evaluator
+    const float  phase        = static_cast<float>(phaseD);
     if (cs->mode == ControlSequence::Mode::Smooth)
         lfoEditor.setPlayheadPhase(phase);
     else
@@ -251,8 +255,11 @@ void ModulatorEditor::wireHeader()
         const bool smooth = (cs->mode == ControlSequence::Mode::Smooth);
         lfoEditor.setVisible(smooth);
         stepEditor.setVisible(!smooth);
+        // Both branches resize or seed the sequence's vectors, which the audio thread reads: under the lock.
+        lockMod();
         if (!smooth) syncStepValues();
-        else { lockMod(); loadFromCS(); unlockMod(); }
+        else         loadFromCS();
+        unlockMod();
         updateStepQuantization();
         rebuildRows();   // refresh destination dropdowns — Smooth hides stepped-only dests (octave)
         resized();

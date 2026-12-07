@@ -84,6 +84,15 @@ void ModulationMatrix::removeAssignment(const std::string& id)
     rebuildCache();
 }
 
+// rt-ok-fn: message-thread assignment editing; allocation is deliberate here so process() stays allocation-free
+void ModulationMatrix::clearAssignments()
+{
+    if (assignments.empty())
+        return;
+    assignments.clear();
+    rebuildCache();
+}
+
 void ModulationMatrix::setDepth(const std::string& id, float depth)
 {
     for (auto& a : assignments)
@@ -197,7 +206,11 @@ void ModulationMatrix::process(const std::vector<ControlSequence>& sequences,
                 srcVal = (srcVal < 0.0f ? -bent : bent) * 100.0f;
             }
             // Proportion of the knob's range: depth=100% × src=100% adds 1.0 (the whole range).
-            dstIt->second += srcVal * a.depth * 0.0001f;
+            // A non-finite result (a NaN depth from a damaged state) is dropped, so one bad row cannot poison the
+            // destination and every knob value derived from it.
+            const float add = srcVal * a.depth * 0.0001f;
+            if (std::isfinite(add))
+                dstIt->second += add;
         }
     }
 }

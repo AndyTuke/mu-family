@@ -362,12 +362,19 @@ void LFOEditor::mouseDown(const juce::MouseEvent& e)
 
 void LFOEditor::mouseDrag(const juce::MouseEvent& e)
 {
+    // A drag whose segment vanished (the points were replaced by a dice roll or a mode switch mid-gesture) is dropped.
+    if (isDraggingSegment && (segDragSegment < 0 || segDragSegment + 1 >= (int) points.size()))
+    {
+        isDraggingSegment = false;
+        segDragSegment = -1;
+        return;
+    }
     if (isDraggingSegment)
     {
         // Free drag — no snap. Clamp X to stay between the two flanking points.
         auto logPos = fromScreen(e.position.x, e.position.y);
         const float xMin = points[(size_t)segDragSegment].x + 0.001f;
-        const float xMax = points[(size_t)segDragSegment + 1].x - 0.001f;
+        const float xMax = juce::jmax(xMin, points[(size_t)segDragSegment + 1].x - 0.001f);
         logPos.x = juce::jlimit(xMin, xMax, logPos.x);
         segDragLogical = logPos;
         repaint();
@@ -387,8 +394,9 @@ void LFOEditor::mouseDrag(const juce::MouseEvent& e)
         logPos.x = 1.0f;
     else
     {
-        float xMin = points[(size_t)(dragIndex - 1)].x + 0.001f;
-        float xMax = points[(size_t)(dragIndex + 1)].x - 0.001f;
+        // Neighbours closer than the margin (snapped points share a column) would make the range empty.
+        const float xMin = points[(size_t)(dragIndex - 1)].x + 0.001f;
+        const float xMax = juce::jmax(xMin, points[(size_t)(dragIndex + 1)].x - 0.001f);
         logPos.x = juce::jlimit(xMin, xMax, logPos.x);
     }
 
@@ -399,6 +407,12 @@ void LFOEditor::mouseDrag(const juce::MouseEvent& e)
 
 void LFOEditor::mouseUp(const juce::MouseEvent&)
 {
+    if (isDraggingSegment && (segDragSegment < 0 || segDragSegment + 1 >= (int) points.size()))
+    {
+        isDraggingSegment = false;
+        segDragSegment = -1;
+        return;
+    }
     if (isDraggingSegment)
     {
         // Bake the bend into bezier handles on the flanking points.
