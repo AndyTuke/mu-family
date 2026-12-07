@@ -1,6 +1,6 @@
 # Issues
 
-**Tally (updated 2026-12-03): Open 1 · On Hold 4 · Closed 1800 · Total 1805**
+**Tally (updated 2026-12-07): Open 2 · On Hold 4 · Closed 1800 · Total 1806**
 
 **Status key:** ✅ Closed | 🔴 Open | 🟡 On Hold (deferred, blocked, or pending external action)
 
@@ -12,6 +12,7 @@ Test pass/fail tracking lives in [tests.md](tests.md), not this backlog. Use thi
 
 | # | Description | Status | Closed Build |
 |---|---|---|---|
+| 1862 | **[mu-core/Modulation + products] Modulation deep dive: audit every app's modulation sections.** P2 · logged by Andy 2026-12-07 · Details: ModulationMatrix, ControlSequence / LFO / envelope sources, per-product mod destinations and snapshots, modulator persistence, mod UI panels and editors. Look for audio-thread problems, races, state / persistence faults and UI / graphics faults; log each finding on this row and fix them all (Andy asked for log + fix in one go; mirrors #1857 effects deep dive and #1861 filters deep dive). · Findings: none logged yet. · Updates: 2026-12-07 audit started (in progress). · Sign-off still needed: Bert, Fred, Sid, Frank. | 🔴 Open | — |
 | 1860 | **[mu-core/FX + UI] Delay send: feedback Tone and Ping-pong.** P2 · logged by Andy · Details: a one-pole low-pass Tone in the Delay and Echo sends' feedback loops and true ping-pong cross-feedback (Stereo Mode switch) on the send panels only. · Done so far: code 9a011df4 and c0f81558 (Bert's Tone notes), Sid's ruling 8c4f7f07, Bert Pass, Fred's tests and re-recorded baselines 0c85ce9d, Frank's manuals e38110f8 (old Echo text corrected too), UI audit PASS on all nine apps; build 1505. · Test gaps (Fred): Echo wiring through FxParamSync, Ping-Pong with Spread above 0, Tone at other sample rates. · Needs: recapture mixer.png in the mu-Clid, mu-On, mu-Tant, mu-Tilate, mu-Toni and mu-Tronic manuals to show Tone and Stereo Mode; needs Andy to free the desktop (capture drives the mouse). | 🔴 Open | — |
 
 ## 🟡 On Hold
