@@ -6,6 +6,10 @@
 // choices (an engine, a mode) is stepped through them, and the controls each choice brings are audited too. Anything that changed
 // a control and left the bar empty is listed. Exit 0 = every control reported, 1 = some did not.
 //
+// It also runs a layout pass on the same real editor (LayoutAudit below): controls that overlap, are clipped by their parent, collapsed
+// to nothing or have text wider than their box, at the normal and the Large UI scale and after each engine / mode choice. Those are
+// printed as LAYOUT lines for a human to triage and do not change the exit code.
+//
 // Test-only: EXCLUDE_FROM_ALL, never part of a release. Built by mu_add_ui_audit (cmake/UiAudit.cmake).
 
 #include <juce_audio_utils/juce_audio_utils.h>
@@ -14,6 +18,7 @@
 #include "UI/Components/DropdownSelect.h"
 #include "UI/Components/NudgeInput.h"
 #include "UI/Components/StatusBar.h"
+#include "UI/Components/MuLookAndFeel.h"
 #include "UI/LayerContent.h"
 #include "UI/StatusSink.h"
 #include "Plugin/ProcessorBase.h"
@@ -23,6 +28,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstdio>
+#include <map>
 #include <set>
 #include <typeinfo>
 #include <vector>
@@ -75,6 +81,234 @@ juce::String where(const juce::Component* c)
         chain.add(typeName(*c));
     return chain.joinIntoString(" < ");
 }
+
+
+// -- Layout audit ---------------------------------------------------------------------------------------------------------------
+// Walks the visible controls of the real editor and looks for what a person sees as a glitch: two controls drawn over each other,
+// a control cut off by its parent (or by the window), a control collapsed to no size, and text wider than the box it is drawn in.
+// A knob, a drop-down and a nudge box are one control each (their parts overlap by design); a Viewport's content is allowed to run
+// past the Viewport (it scrolls). Findings are listed, never failed on: they are a to-do list for a person.
+struct LayoutAudit
+{
+    juce::Component* root = nullptr;
+    std::vector<Finding>* out = nullptr;
+    juce::String state;     // "x1.00 Kick": the scale and engine this pass looks at
+    juce::String shotDir, shotName;   // UIAUDIT_SHOT: a picture of the editor each time a pass finds something new
+    juce::String context;   // the drop-down choice just made, shown beside a finding so its engine / mode can be found
+
+    struct Item { juce::Component* c; juce::Rectangle<int> full, shown; bool inViewport; };
+
+    static bool atomic(juce::Component& c)
+    {
+        return dynamic_cast<KnobWithLabel*>(&c) || dynamic_cast<DropdownSelect*>(&c) || dynamic_cast<NudgeInput*>(&c);
+    }
+    static bool leafControl(juce::Component& c)
+    {
+        if (auto* l = dynamic_cast<juce::Label*>(&c)) return l->getText().isNotEmpty();
+        return dynamic_cast<juce::Button*>(&c) || dynamic_cast<juce::Slider*>(&c) || dynamic_cast<juce::ComboBox*>(&c)
+            || dynamic_cast<juce::TextEditor*>(&c);
+    }
+    // A custom-drawn leaf that takes the mouse (a step grid, a waveform): worth checking for overlap too.
+    static bool customLeaf(juce::Component& c)
+    {
+        bool onThis = false, onKids = false;
+        c.getInterceptsMouseClicks(onThis, onKids);
+        return c.getNumChildComponents() == 0 && onThis && c.getWidth() >= 6 && c.getHeight() >= 6;
+    }
+
+    // What a control actually draws: a knob / drop-down / nudge box is the union of its visible parts (an empty label or a padding
+    // margin inside its bounds is not something a person sees), anything else is its whole bounds.
+    static juce::Rectangle<int> drawnBounds(juce::Component& c)
+    {
+        if (! atomic(c)) return c.getLocalBounds();
+        juce::Rectangle<int> drawn;
+        for (auto* part : c.getChildren())
+        {
+            if (! part->isVisible() || part->getBounds().isEmpty()) continue;
+            if (auto* l = dynamic_cast<juce::Label*>(part)) if (l->getText().isEmpty()) continue;
+            drawn = drawn.getUnion(part->getBounds());
+        }
+        return drawn.isEmpty() ? c.getLocalBounds() : drawn;
+    }
+
+    static float textWidth(const juce::Font& f, const juce::String& t)
+    {
+        juce::GlyphArrangement ga;
+        ga.addLineOfText(f, t, 0.0f, 0.0f);
+        return ga.getBoundingBox(0, -1, true).getWidth();
+    }
+
+    static juce::String describe(juce::Component& c)
+    {
+        juce::String label;
+        if (auto* k = dynamic_cast<KnobWithLabel*>(&c))       label = k->getLabel();
+        else if (auto* d = dynamic_cast<DropdownSelect*>(&c)) label = d->getText();
+        else if (auto* l = dynamic_cast<juce::Label*>(&c))    label = l->getText();
+        else if (auto* b = dynamic_cast<juce::Button*>(&c))   label = b->getButtonText().isNotEmpty() ? b->getButtonText() : b->getName();
+        else label = c.getName();
+        return typeName(c).fromLastOccurrenceOf("::", false, false) + (label.isNotEmpty() ? " '" + label.substring(0, 28) + "'" : juce::String());
+    }
+
+    static juce::String box(const juce::Rectangle<int>& r)
+    {
+        return juce::String(r.getX()) + "," + juce::String(r.getY()) + " " + juce::String(r.getWidth()) + "x" + juce::String(r.getHeight());
+    }
+
+    // One finding per place: `detail` names the place (type + rectangle), so a drop-down stepped through its choices is listed once,
+    // with the worst case (`severity`: the widest text, the biggest overlap) as its description.
+    void report(const juce::String& kind, const juce::String& what, juce::Component& at, const juce::String& detail, float severity = 0.0f)
+    {
+        const auto key = state + "|" + kind + "|" + detail + "|" + where(&at);
+        const auto found = index.find(key);
+        if (found == index.end())
+        {
+            index[key] = out->size();
+            worst[key] = severity;
+            out->push_back({ kind, what, state + (context.isNotEmpty() ? " (" + context + ")" : juce::String()) + ": " + where(&at) });
+        }
+        else if (severity > worst[key])
+        {
+            worst[key] = severity;
+            (*out)[found->second].label = what;
+        }
+    }
+    std::map<juce::String, size_t> index;
+    std::map<juce::String, float> worst;
+
+    void gather(juce::Component& c, std::vector<Item>& items)
+    {
+        for (auto* ch : c.getChildren())
+        {
+            if (! ch->isVisible()) continue;
+            if (typeName(*ch).contains("KeyScaleSelector::Panel")) continue;   // the popup a probe left open: not part of the layout
+            if (atomic(*ch) || leafControl(*ch) || customLeaf(*ch))
+            {
+                Item it { ch, root->getLocalArea(ch, drawnBounds(*ch)), {}, false };
+                it.shown = it.full;
+                for (auto* p = ch->getParentComponent(); p != nullptr; p = p->getParentComponent())
+                {
+                    it.shown = it.shown.getIntersection(root->getLocalArea(p, p->getLocalBounds()));
+                    if (dynamic_cast<juce::Viewport*>(p)) it.inViewport = true;
+                    if (p == root) break;
+                }
+                items.push_back(it);
+                continue;
+            }
+            gather(*ch, items);
+        }
+    }
+
+    // Text drawn into a box: MuLookAndFeel draws a label inside its bounds reduced by 2px each side, and a drop-down's value inside
+    // the inner label that positionComboBoxText sizes (width - 24); text wider than that is cut short with an ellipsis.
+    void checkText(const Item& it)
+    {
+        auto& c = *it.c;
+        auto tooWide = [&](const juce::Font& f, const juce::String& t, float have)
+        {
+            const float need = textWidth(f, t);
+            if (need > have + 1.0f)
+                report("text too wide", describe(c) + " needs " + juce::String((int) std::ceil(need)) + "px, box has " + juce::String((int) have), c,
+                       typeName(c) + box(it.full), need);
+        };
+        if (auto* l = dynamic_cast<juce::Label*>(&c))
+        {
+            const auto t = l->getText();
+            if (t.containsAnyOf("\n\r")) return;
+            tooWide(l->getFont(), t, (float) (c.getWidth() - 4));
+            if (l->getFont().getHeight() > (float) c.getHeight() + 2.0f)
+                report("text too tall", describe(c) + " font " + juce::String((int) l->getFont().getHeight()) + "px, box is " + juce::String(c.getHeight()) + " high", c,
+                       typeName(c) + box(it.full));
+        }
+        else if (auto* tb = dynamic_cast<juce::TextButton*>(&c))
+        {
+            if (tb->getButtonText().isNotEmpty())
+                tooWide(tb->getLookAndFeel().getTextButtonFont(*tb, c.getHeight()), tb->getButtonText(), (float) c.getWidth() - 6.0f);
+        }
+        else if (auto* k = dynamic_cast<KnobWithLabel*>(&c))
+        {
+            // The knob draws its own name across its full width (KnobWithLabel::paint), cutting it short with an ellipsis if too long.
+            if (k->getLabel().isNotEmpty() && ! k->getLabel().containsAnyOf("\n\r"))
+            {
+                const float need = textWidth(MuLookAndFeel::uiFont(mu_ui::sf(MuLookAndFeel::kKnobLabelFont)), k->getLabel());
+                if (need > (float) c.getWidth() - 3.0f)
+                    report("text too wide", describe(c) + " (knob name) needs " + juce::String((int) std::ceil(need)) + "px, knob is " + juce::String(c.getWidth()) + " wide", c,
+                           typeName(c) + box(it.full), need);
+            }
+        }
+        else if (auto* d = dynamic_cast<DropdownSelect*>(&c))
+        {
+            auto& combo = d->getComboBox();
+            if (combo.getText().isEmpty()) return;
+            for (auto* child : combo.getChildren())
+                if (auto* inner = dynamic_cast<juce::Label*>(child))
+                {
+                    tooWide(inner->getFont(), combo.getText(), (float) (inner->getWidth() - 4));
+                    break;
+                }
+        }
+    }
+
+    void check()
+    {
+        const size_t before = out->size();
+        checkAll();
+        if (out->size() > before && shotDir.isNotEmpty())
+        {
+            juce::File dir(shotDir);
+            dir.createDirectory();
+            const auto img = root->createComponentSnapshot(root->getLocalBounds(), true, 1.0f);
+            auto file = dir.getChildFile(shotName + "-" + state.replaceCharacter(' ', '_') + "-" + juce::File::createLegalFileName(context) + ".png");
+            if (auto stream = file.createOutputStream()) { stream->setPosition(0); stream->truncate(); juce::PNGImageFormat().writeImageToStream(img, *stream); }
+        }
+    }
+
+    void checkAll()
+    {
+        std::vector<Item> items;
+        gather(*root, items);
+
+        for (const auto& it : items)
+        {
+            auto& c = *it.c;
+            if (it.full.isEmpty()) { report("collapsed", describe(c) + " is " + box(it.full), c, typeName(c) + box(it.full)); continue; }
+            if (! it.inViewport)
+            {
+                const int lostW = it.full.getWidth() - it.shown.getWidth(), lostH = it.full.getHeight() - it.shown.getHeight();
+                if (it.shown.isEmpty())            report("outside", describe(c) + " at " + box(it.full) + " is entirely cut off", c, typeName(c) + box(it.full));
+                else if (lostW >= 2 || lostH >= 2) report("clipped", describe(c) + " at " + box(it.full) + " loses " + juce::String(lostW) + "x" + juce::String(lostH) + "px", c,
+                                                                   typeName(c) + box(it.full), (float) (lostW + lostH));
+            }
+            checkText(it);
+        }
+
+        // Overlap: two controls whose visible rectangles share more than a hairline. A control wholly inside a custom-drawn
+        // background (a panel) is normal; one that straddles the panel's edge is reported as "straddles".
+        for (size_t i = 0; i < items.size(); ++i)
+            for (size_t j = i + 1; j < items.size(); ++j)
+            {
+                auto &a = items[i], &b = items[j];
+                if (a.c->isParentOf(b.c) || b.c->isParentOf(a.c)) continue;
+                const auto both = a.shown.getIntersection(b.shown);
+                if (both.getWidth() < 4 || both.getHeight() < 4) continue;
+                const bool aBack = customLeaf(*a.c) && ! atomic(*a.c) && ! leafControl(*a.c);
+                const bool bBack = customLeaf(*b.c) && ! atomic(*b.c) && ! leafControl(*b.c);
+                const bool backdrop = (aBack && ! bBack) || (bBack && ! aBack);
+                if (backdrop)
+                {
+                    const auto& back = aBack ? a : b;
+                    const auto& front = aBack ? b : a;
+                    if (back.shown.contains(front.shown)) continue;
+                }
+                report(backdrop ? "straddles" : "overlap",
+                       describe(*a.c) + " [" + box(a.shown) + "] " + (backdrop ? "straddles the edge of " : "over ") + describe(*b.c) + " [" + box(b.shown)
+                           + "] by " + juce::String(both.getWidth()) + "x" + juce::String(both.getHeight()),
+                       *a.c, typeName(*a.c) + box(a.shown) + typeName(*b.c) + box(b.shown), (float) (both.getWidth() * both.getHeight()));
+            }
+    }
+};
+
+std::vector<Finding> gLayoutFindings;
+LayoutAudit* gLayout = nullptr;   // the pass for the editor being audited; dropdown picks call it after the layout changed
 
 struct Audit
 {
@@ -287,12 +521,14 @@ void Audit::auditDropdown(DropdownSelect& d, bool stepThroughChoices)
     if (silent())
         missing.push_back({ "dropdown", combo.getText().isNotEmpty() ? combo.getText() : juce::String("(item ") + juce::String(ids.front()) + ")", where(&d) });
     pump(150);
+    if (gLayout != nullptr) { gLayout->context = combo.getText(); gLayout->check(); }
     sweep(false);
     if (stepThroughChoices)
         for (size_t i = 1; i < ids.size(); ++i)
         {
             pick(combo, ids[i]);
             pump(150);
+            if (gLayout != nullptr) { gLayout->context = combo.getText(); gLayout->check(); }
             sweep(false);
         }
     pick(combo, original);
@@ -322,6 +558,16 @@ int auditOne(const juce::String& product, const juce::String& tag, const std::fu
         if (auto out = file.createOutputStream()) juce::PNGImageFormat().writeImageToStream(img, *out);
     }
 
+    // Layout pass: the editor as opened, then (below, after the status sweep) at the Large UI scale.
+    LayoutAudit layout;
+    layout.root = editor.get();
+    layout.out = &gLayoutFindings;
+    layout.shotDir = juce::SystemStats::getEnvironmentVariable("UIAUDIT_LAYOUTSHOT", {});
+    layout.shotName = product;
+    layout.state = "x1.00" + (tag.isNotEmpty() ? " " + tag : juce::String());
+    gLayout = &layout;
+    layout.check();
+
     Audit audit;
     audit.root = editor.get();
     std::vector<StatusBar*> bars;
@@ -335,6 +581,21 @@ int auditOne(const juce::String& product, const juce::String& tag, const std::fu
         for (auto* c : contents) std::printf("  content %s: onStatusUpdate %s\n", typeName(*c).toRawUTF8(), c->onStatusUpdate ? "set" : "NULL");
     }
     audit.sweep(true);
+
+    // The Large UI scale: the window and every constant scale up (the same steps ShellChrome takes on a scale change).
+    {
+        const int w0 = editor->getWidth(), h0 = editor->getHeight();
+        mu_ui::scale = 1.25f;
+        editor->setSize(juce::roundToInt((float) w0 * 1.25f), juce::roundToInt((float) h0 * 1.25f));
+        editor->sendLookAndFeelChange();
+        editor->resized();
+        pump(300);
+        layout.state = "x1.25" + (tag.isNotEmpty() ? " " + tag : juce::String());
+        layout.context = {};
+        layout.check();
+        mu_ui::scale = 1.0f;
+    }
+    gLayout = nullptr;
     for (auto f : audit.missing) { if (tag.isNotEmpty()) f.where = tag + ": " + f.where; all.push_back(f); }
 
     editor.reset();
@@ -374,5 +635,10 @@ int main(int argc, char** argv)
     std::printf("%s: %d controls changed, %d left the status bar silent\n", product.toRawUTF8(), checked, (int) missing.size());
     for (const auto& f : missing)
         std::printf("  SILENT %-9s %-24s in %s\n", f.kind.toRawUTF8(), f.label.toRawUTF8(), f.where.toRawUTF8());
+
+    // The layout findings: a list for a person, not a failure.
+    std::printf("%s: %d layout finding(s)\n", product.toRawUTF8(), (int) gLayoutFindings.size());
+    for (const auto& f : gLayoutFindings)
+        std::printf("  LAYOUT %-13s %s  [%s]\n", f.kind.toRawUTF8(), f.label.toRawUTF8(), f.where.toRawUTF8());
     return missing.empty() ? 0 : 1;
 }
