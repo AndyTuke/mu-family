@@ -2,8 +2,8 @@
 layers=1
 load_errors=1
 load_error=Sample 'Perc 17.wav' missing from content folder — rhythm loaded without audio.
-capture_bytes=4924
-capture_sha256=c8ea88c7be51754dfd529b154c6c9da86f069a36158dcaf062f6761096638cf5
+capture_bytes=4923
+capture_sha256=6d52c7cc7a92b4892abc2854ded1e986002195603887d5351c53d7aee5deecb3
 --- parameters differing from default (id=plain value)
 r0_aEnvAtk=0
 r0_aEnvDec=0.12
