@@ -24,6 +24,11 @@ $ErrorActionPreference = 'Stop'
 
 if (-not $NoBuild) {
     $targets = $Products | ForEach-Object { "$_-ui-audit" }
+    # The shared library first, on its own: built in the same call as the audits, one audit could link while it is
+    # still being written and fail with LNK1235 (corrupt COFF symbol table).
+    Write-Host 'Building: mu-core-static'
+    & cmake --build $BuildDir --config $Config --target mu-core-static
+    if ($LASTEXITCODE -ne 0) { throw 'build failed' }
     Write-Host "Building: $($targets -join ' ')"
     & cmake --build $BuildDir --config $Config --target @targets
     if ($LASTEXITCODE -ne 0) { throw 'build failed' }
