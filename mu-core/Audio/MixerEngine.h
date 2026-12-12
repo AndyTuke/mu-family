@@ -10,6 +10,7 @@
 #include "MuLimits.h"
 #include "Audio/FlatArray.h"
 #include "SidechainRemap.h"
+#include "MeterHold.h"
 
 class VoiceEngine;
 class FXChain;
@@ -228,6 +229,8 @@ public:
     // A change crossfades old to new across the block.
     static constexpr int kBusUnset = -2;
     mu_core::FlatArray<int> channelLastBus;
+    // The output each channel went to last block (0 = the master path, 1..8 = a DAW direct out); kBusUnset until its first block.
+    mu_core::FlatArray<int> channelLastOut;
 
     // Peak levels written from the audio thread, read by the UI at 30 Hz.
     // The combined peak (larger of left and right) plus the left / right peaks behind the stereo VU
@@ -238,20 +241,9 @@ public:
     mu_core::FlatArray<std::atomic<float>> channelPeaksL, channelPeaksR;
     std::atomic<float> returnPeaksL[3], returnPeaksR[3];
     std::atomic<float> masterPeakL, masterPeakR;
-    // The largest left / right peak since the meter last looked: the audio thread raises it every block and the meter takes
-    // it (exchange to 0) at its own frame rate, so a transient or an over between two meter frames still shows. The per-block
-    // peaks above are unchanged (tests and diagnostics read them).
-    struct MeterHold
-    {
-        std::atomic<float> l { 0.0f }, r { 0.0f };
-        void raise(float pl, float pr) noexcept
-        {
-            if (! (pl <= l.load(std::memory_order_relaxed))) l.store(pl, std::memory_order_relaxed);
-            if (! (pr <= r.load(std::memory_order_relaxed))) r.store(pr, std::memory_order_relaxed);
-        }
-        float takeL() noexcept { return l.exchange(0.0f, std::memory_order_relaxed); }
-        float takeR() noexcept { return r.exchange(0.0f, std::memory_order_relaxed); }
-    };
+    // What each meter reads: the largest peak since its last frame (Audio/MeterHold.h). The per-block peaks above are
+    // unchanged (tests and diagnostics read them).
+    using MeterHold = mu_audio::MeterHold;
     mu_core::FlatArray<MeterHold> channelHold, busHold;
     MeterHold returnHold[3], masterHold;
     // Per-channel peak gain-reduction (0 = no duck, 1 = full duck), written each block.
@@ -363,6 +355,7 @@ public:
         std::swap(scEnv[i], scEnv[j]);   // the ducking follower belongs to the strip and moves with it
         std::swap(channelRamp[i], channelRamp[j]);   // so does the gain it ended its last block on, and its bus routing
         std::swap(channelLastBus[i], channelLastBus[j]);
+        std::swap(channelLastOut[i], channelLastOut[j]);
         // The meters and the ducking read-out belong to the strip too, and so does a follower reset still waiting for
         // the audio thread (consumed at its next block start, so the bit is plain data while the audio thread is excluded).
         swapF(channelPeaks[i],  channelPeaks[j]);
@@ -415,12 +408,20 @@ public:
     // Carry one strip's sidechain follower to another slot (a remove shifts the strips down).
     void moveSidechainEnv(int from, int to) noexcept { scEnv[to] = scEnv[from]; }
 
-    // Carry one strip's gain ramp and bus routing to another slot (a remove shifts the strips down), so the
-    // shifted strip continues from what it was playing instead of the old slot's gain and bus.
+    // Carry one strip's gain ramp, bus routing and meter read-outs to another slot (a remove shifts the strips down), so the
+    // shifted strip continues from what it was playing instead of the old slot's gain and bus, and its meters do not jump.
     void moveStripRamp(int from, int to) noexcept
     {
         channelRamp[to]    = channelRamp[from];
         channelLastBus[to] = channelLastBus[from];
+        channelLastOut[to] = channelLastOut[from];
+        auto move = [](std::atomic<float>& dst, const std::atomic<float>& src) noexcept { dst.store(src.load(std::memory_order_relaxed), std::memory_order_relaxed); };
+        move(channelPeaks[to],  channelPeaks[from]);
+        move(channelPeaksL[to], channelPeaksL[from]);
+        move(channelPeaksR[to], channelPeaksR[from]);
+        move(sidechainGR[to],   sidechainGR[from]);
+        move(channelHold[to].l, channelHold[from].l);
+        move(channelHold[to].r, channelHold[from].r);
     }
 
     // A slot got a fresh strip (add, reset, the vacated top slot after a remove): its next block starts at its
@@ -431,6 +432,7 @@ public:
         {
             channelRamp[channelIndex]    = GainRamp {};
             channelLastBus[channelIndex] = kBusUnset;
+            channelLastOut[channelIndex] = kBusUnset;
         }
     }
 
@@ -484,6 +486,7 @@ public:
 private:
     double sampleRate = 44100.0;
     mu_core::FlatArray<float> scEnv;     // per-channel sidechain envelope state
+    juce::AudioBuffer<float> scGain;     // one row per channel: this block's ducking gain, worked out before any is applied
     mu_core::FlatArray<std::atomic<bool>> scEnvResetRequest;   // set by requestSidechainEnvReset, cleared by the next block
     float  scRetEnv[3] {};            // per-return sidechain envelope state
     mu_core::FlatArray<float> scBusEnv;   // per-bus sidechain envelope state

@@ -102,6 +102,8 @@ public:
     const std::atomic<float>& clientPeakMeterR(int slot) const noexcept { return engine.clientPeakMeterR(slot); }
     const std::atomic<float>& masterPeakMeterL() const noexcept { return engine.masterPeakMeterL(); }
     const std::atomic<float>& masterPeakMeterR() const noexcept { return engine.masterPeakMeterR(); }
+    mu_audio::MeterHold& clientMeterHold(int slot) noexcept { return engine.clientMeterHold(slot); }
+    mu_audio::MeterHold& masterMeterHold() noexcept { return engine.masterMeterHold(); }
 
     // Per-client mixer strip + master, driven by the GUI.
     void setClientGain(int slot, float g) noexcept { engine.setClientGain(slot, g); }

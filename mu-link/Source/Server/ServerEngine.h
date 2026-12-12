@@ -8,6 +8,7 @@
 #include "../Clock/MidiClockEstimator.h"
 #include "Audio/FX/Algorithms/EqInsert.h"   // mu-core: shared 3-band EQ insert (per-client strip)
 #include "Audio/InsertProcessor.h"      // mu-core: full insert-FX rack (two master-bus inserts)
+#include "Audio/MeterHold.h"           // mu-core: the largest peak since a meter last looked
 
 #include <algorithm>
 #include <cassert>
@@ -178,6 +179,8 @@ public:
         masterPeakLevel.store(0.0f, std::memory_order_relaxed);
         masterPeakLevelL.store(0.0f, std::memory_order_relaxed);
         masterPeakLevelR.store(0.0f, std::memory_order_relaxed);
+        for (auto& h : clientHold) h.clear();
+        masterHold.clear();
 
         // A live client bumps its heartbeat every render-loop pass (sub-millisecond); if a
         // slot's heartbeat is frozen for this many frames it has died without detaching and
@@ -234,6 +237,9 @@ public:
     const std::atomic<float>& clientPeakMeterR(int slot) const noexcept { assert(validSlot(slot)); return clientPeakLevelR[slot]; }
     const std::atomic<float>& masterPeakMeterL() const noexcept { return masterPeakLevelL; }
     const std::atomic<float>& masterPeakMeterR() const noexcept { return masterPeakLevelR; }
+    // What the mixer strips' meters read: the largest peak since their last frame, so nothing between two frames is missed.
+    mu_audio::MeterHold& clientMeterHold(int slot) noexcept { assert(validSlot(slot)); return clientHold[slot]; }
+    mu_audio::MeterHold& masterMeterHold() noexcept { return masterHold; }
 
     // The hardware device's output latency in frames (any thread; published to every client in the
     // transport so MIDI can be timed to land with the audio). 0 = unknown.
@@ -441,6 +447,7 @@ public:
                     clientPeakLevel[slot].store(0.0f, std::memory_order_relaxed);   // freed slot meter falls
                     clientPeakLevelL[slot].store(0.0f, std::memory_order_relaxed);
                     clientPeakLevelR[slot].store(0.0f, std::memory_order_relaxed);
+                    clientHold[slot].clear();
                     lastHeartbeat[slot] = 0;
                     staleFrames[slot]   = 0;
                     clientEqWasOn[slot] = false;   // the next tenant's first armed block resets the EQ state
@@ -473,6 +480,7 @@ public:
                         clientPeakLevel[slot].store(0.0f, std::memory_order_relaxed);
                         clientPeakLevelL[slot].store(0.0f, std::memory_order_relaxed);
                         clientPeakLevelR[slot].store(0.0f, std::memory_order_relaxed);
+                        clientHold[slot].clear();
                         lastHeartbeat[slot] = 0;
                         staleFrames[slot]   = 0;
                         ++stats.reapedClients;
@@ -565,6 +573,7 @@ public:
                 clientPeakLevel[slot] .store(std::max(chPk[0], chPk[1]), std::memory_order_relaxed);
                 clientPeakLevelL[slot].store(chPk[0], std::memory_order_relaxed);
                 clientPeakLevelR[slot].store(chPk[1], std::memory_order_relaxed);
+                clientHold[slot].raise(chPk[0], chPk[1]);
             }
         }
 
@@ -601,6 +610,7 @@ public:
         masterPeakLevel .store(std::max(masterPkCh[0], masterPkCh[1]), std::memory_order_relaxed);
         masterPeakLevelL.store(masterPkCh[0], std::memory_order_relaxed);
         masterPeakLevelR.store(masterPkCh[1], std::memory_order_relaxed);
+        masterHold.raise(masterPkCh[0], masterPkCh[1]);
 
         // Advance the master by this block and report how many MIDI-clock pulses it crossed, and
         // where: the beat runs linearly across the block, so pulse k lands at the first frame whose
@@ -682,6 +692,8 @@ private:
     std::atomic<float>  clientPeakLevelR[kMaxClients];  // and right
     std::atomic<float>  masterPeakLevelL { 0.0f };
     std::atomic<float>  masterPeakLevelR { 0.0f };
+    mu_audio::MeterHold clientHold[kMaxClients];        // the largest peak since the meter last looked, per slot
+    mu_audio::MeterHold masterHold;
 
     // Liveness tracking (audio-thread only). A frozen heartbeat for reapThresholdFrames
     // means the client died without detaching → reap its slot.

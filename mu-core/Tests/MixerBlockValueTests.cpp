@@ -58,6 +58,7 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <limits>
 #include <thread>
 #include <type_traits>
 #include <utility>
@@ -208,6 +209,205 @@ struct MixerBlockValueTests : juce::UnitTest
         sidechainOrder();
         sidechainEnvelope();
         sidechainLevelFollow();
+        meterHold();
+        directOutMoves();
+        nonFiniteOuts();
+    }
+
+    // The meter hold: the audio thread raises it every block and the meter takes it at its own frame rate, so a loud
+    // block between two meter frames still shows. Checked on a strip, the delay return and the master, against the
+    // largest per-block peak seen since the last take (a delay return can overshoot its steady level while the
+    // Hermite taps fill, so the expected value is tracked rather than computed).
+    void meterHold()
+    {
+        beginTest("meter hold: a take returns the largest peak since the last take; the per-block peaks hold the last block only");
+        {
+            constexpr int n = 64;
+            Rig r(false, true);
+            r.src[0] = { 0.5f, true, 0.5f };                 // right side half the left, so a swapped side shows
+            r.mixer.channels[0].sendDelay.store(1.0f);
+            r.mixer.returns[1].level.store(1.0f);
+
+            // Largest per-block peak since the last take, per meter and side: strip 0, the delay return, the master.
+            struct Max { float chL = 0, chR = 0, retL = 0, retR = 0, mL = 0, mR = 0; } seen;
+
+            // Plays blocks at the given source scale without taking the holds, tracking the per-block peaks.
+            auto play = [&](float scale, int blocks)
+            {
+                r.src[0].scale = scale;
+                for (int b = 0; b < blocks; ++b)
+                {
+                    r.run(1, n);
+                    seen.chL  = std::max(seen.chL,  r.mixer.channelPeaksL[0].load());
+                    seen.chR  = std::max(seen.chR,  r.mixer.channelPeaksR[0].load());
+                    seen.retL = std::max(seen.retL, r.mixer.returnPeaksL[1].load());
+                    seen.retR = std::max(seen.retR, r.mixer.returnPeaksR[1].load());
+                    seen.mL   = std::max(seen.mL,   r.mixer.masterPeakL.load());
+                    seen.mR   = std::max(seen.mR,   r.mixer.masterPeakR.load());
+                }
+            };
+
+            // Takes every hold and compares it bit for bit with the tracked maxima, then starts a new tracking window.
+            auto takeAndCheck = [&](const juce::String& phase)
+            {
+                expectEquals(r.mixer.channelHold[0].takeL(), seen.chL,  phase + ": strip hold L");
+                expectEquals(r.mixer.channelHold[0].takeR(), seen.chR,  phase + ": strip hold R");
+                expectEquals(r.mixer.returnHold[1].takeL(),  seen.retL, phase + ": return hold L");
+                expectEquals(r.mixer.returnHold[1].takeR(),  seen.retR, phase + ": return hold R");
+                expectEquals(r.mixer.masterHold.takeL(),     seen.mL,   phase + ": master hold L");
+                expectEquals(r.mixer.masterHold.takeR(),     seen.mR,   phase + ": master hold R");
+                seen = {};
+            };
+
+            // Phase 1: loud blocks (the delay line fills to a steady return), then quiet blocks, with no take between.
+            play(0.5f, 8);
+            play(0.0625f, 4);
+            // The per-block strip peak is the last (quiet) block only; the steady quiet block is exact.
+            expectEquals(r.mixer.channelPeaksL[0].load(), trimmed(0.0625f), "per-block strip peak L is the last block");
+            expectEquals(r.mixer.channelPeaksR[0].load(), trimmed(0.0625f) * 0.5f, "per-block strip peak R is the last block");
+            // The strip's loud peak is exact, and the return and master really were louder before than in the last block.
+            expectEquals(seen.chL, trimmed(0.5f), "the loud strip peak (precondition)");
+            expectEquals(seen.chR, trimmed(0.5f) * 0.5f, "the loud strip peak R (precondition)");
+            expect(seen.retL > 4.0f * r.mixer.returnPeaksL[1].load(), "the return was loud before the last block (precondition)");
+            expect(seen.mL   > 4.0f * r.mixer.masterPeakL.load(),     "the master was loud before the last block (precondition)");
+            takeAndCheck("after loud then quiet");
+
+            // An immediate second take returns zero: the take cleared the hold.
+            expectEquals(r.mixer.channelHold[0].takeL(), 0.0f, "second take with no block between: strip");
+            expectEquals(r.mixer.returnHold[1].takeL(),  0.0f, "second take with no block between: return");
+            expectEquals(r.mixer.masterHold.takeL(),     0.0f, "second take with no block between: master");
+
+            // Phase 2: only quiet blocks since the take, so the hold is the quiet level, not the earlier loud one.
+            play(0.0625f, 2);
+            expectEquals(seen.chL, trimmed(0.0625f), "quiet strip peak (precondition)");
+            takeAndCheck("quiet only since the take");
+
+            // Phase 3: silence. The first silent blocks still carry the delay tail; once it has passed, a take reads zero.
+            play(0.0f, 4);
+            takeAndCheck("silence with the delay tail");
+            play(0.0f, 2);
+            expectEquals(seen.chL + seen.chR + seen.retL + seen.retR + seen.mL + seen.mR, 0.0f, "fully silent (precondition)");
+            takeAndCheck("silence only since the take");
+        }
+    }
+
+    // A strip moved between the master path and a DAW direct out crossfades over one block (the direct-out gain ramps
+    // 0 -> 1 while the master's ramps 1 -> 0, or back), so neither output steps. Constant source, so any step is a gain step.
+    void directOutMoves()
+    {
+        constexpr int n = 64;
+        const float level = trimmed(0.5f);
+
+        for (bool toDirect : { true, false })
+        {
+            beginTest(toDirect ? "a strip moved from the master to a direct out crossfades over one block, then sits on the direct out"
+                               : "a strip moved from a direct out back to the master crossfades over one block, then sits on the master");
+            Rig r;
+            r.src[0] = { 0.5f, true };
+            juce::AudioBuffer<float> bus(2, kPrepared);
+            MixerEngine::DirectOuts outs {};
+            outs[0] = &bus;
+            r.mixer.channels[0].outputBus.store(toDirect ? 0 : 1);
+            bus.clear();
+            r.run(1, n, &outs);                              // the first block sets the strip's last output
+
+            r.mixer.channels[0].outputBus.store(toDirect ? 1 : 0);
+            bus.clear();
+            r.run(1, n, &outs);
+            const auto& rising  = toDirect ? bus : r.out;
+            const auto& falling = toDirect ? r.out : bus;
+            expectEquals(rising.getSample(0, 0),  0.0f,  "the new output starts from silence");
+            expectEquals(falling.getSample(0, 0), level, "the old output starts at full level");
+            float worstStep = 0.0f, worstSum = 0.0f;
+            for (int i = 1; i < n; ++i)
+            {
+                worstStep = std::max({ worstStep, std::abs(rising.getSample(0, i)  - rising.getSample(0, i - 1)),
+                                                  std::abs(falling.getSample(0, i) - falling.getSample(0, i - 1)) });
+                worstSum  = std::max(worstSum, std::abs(rising.getSample(0, i) + falling.getSample(0, i) - level));
+            }
+            expectLessThan(worstStep, level / 8.0f, "a step inside the crossfade block");
+            expectLessThan(worstSum, 1.0e-6f, "the two outputs sum to the strip's level across the crossfade");
+            expect(falling.getSample(0, n - 1) < level / 8.0f, "the old output has nearly reached zero by the block end");
+
+            // The block after: the strip sits on the new output only, exactly.
+            bus.clear();
+            r.run(1, n, &outs);
+            expectChannel(rising,  0, n, [&](int) { return level; }, "settled on the new output");
+            expectChannel(falling, 0, n, [](int) { return 0.0f; }, "the old output is silent");
+        }
+    }
+
+    // A non-finite strip or return must not reach a DAW output the master's NaN containment cannot see: a direct
+    // out (outputBus 1..8) or the FX-returns bus. The poisoned block is dropped there; finite blocks still arrive.
+    void nonFiniteOuts()
+    {
+        const float nan = std::numeric_limits<float>::quiet_NaN();
+        const float inf = std::numeric_limits<float>::infinity();
+
+        auto allFinite = [](const juce::AudioBuffer<float>& b, int n)
+        {
+            for (int c = 0; c < b.getNumChannels(); ++c)
+                for (int i = 0; i < n; ++i)
+                    if (! std::isfinite(b.getSample(c, i))) return false;
+            return true;
+        };
+
+        beginTest("a NaN or infinite strip on a direct out is dropped there; a finite strip on the same out still arrives");
+        for (float poison : { nan, inf })
+        {
+            for (int n : kSizes)
+            {
+                Rig r;
+                r.src[0] = { poison, true };
+                r.src[1] = { 0.5f, false };
+                r.src[2] = { 0.25f, true };                  // stays on the master
+                r.mixer.channels[0].outputBus.store(1);
+                r.mixer.channels[1].outputBus.store(1);
+                juce::AudioBuffer<float> bus(2, kPrepared);
+                bus.clear();
+                MixerEngine::DirectOuts outs {};
+                outs[0] = &bus;
+                r.run(3, n, &outs);
+                const juce::String tag = juce::String(poison) + " block " + juce::String(n);
+                expect(allFinite(bus, n), tag + ": the direct out stays finite");
+                expectChannel(bus, 0, n, [&](int i) { return trimmed(r.src[1].left(i)); },  tag + ": direct out L is the finite strip");
+                expectChannel(bus, 1, n, [&](int i) { return trimmed(r.src[1].right(i)); }, tag + ": direct out R is the finite strip");
+                // The master never saw the poisoned strip, so it was not silenced.
+                expectEquals(r.mixer.nonFiniteBlocks.load(), 0, tag + ": master containment not triggered");
+                expectChannel(r.out, 0, n, [&](int) { return trimmed(0.25f); }, tag + ": master L");
+            }
+        }
+
+        beginTest("a NaN in one FX return is kept off the FX-returns bus; a finite return beside it still arrives there");
+        {
+            // The FX chain already silences a slot whose input or output goes non-finite, so the NaN is put in after
+            // it: the delay return's fader. The effect return stays finite. Both are exact 1 ms delays of a constant
+            // send (see Rig), so after settling the bus must hold exactly the effect return.
+            constexpr int n = 64;
+            Rig r(true, true);
+            r.src[0] = { 0.5f, true };
+            r.mixer.channels[0].sendEffect.store(0.5f);
+            r.mixer.channels[0].sendDelay.store(1.0f);
+            r.mixer.returns[0].level.store(1.0f);
+            r.mixer.returns[1].level.store(1.0f);
+            r.settle(1, n);
+
+            // Control: both returns finite, both on the bus.
+            juce::AudioBuffer<float> fxOut(2, kPrepared);
+            fxOut.clear();
+            r.run(1, n, nullptr, &fxOut);
+            expectChannel(fxOut, 0, n, [&](int) { return trimmed(0.5f) * 0.5f + trimmed(0.5f); }, "control: both returns on the bus");
+            expectEquals(r.mixer.nonFiniteBlocks.load(), 0, "control: no containment");
+
+            r.mixer.returns[1].level.store(nan);
+            fxOut.clear();
+            r.run(1, n, nullptr, &fxOut);
+            // The return's own meter shows the poison (the master insert, not the master probe, then silences the sum).
+            expect(! std::isfinite(r.mixer.returnPeaksL[1].load()), "the delay return held the NaN (precondition)");
+            expect(allFinite(fxOut, n), "the FX-returns bus stays finite");
+            expectChannel(fxOut, 0, n, [&](int) { return trimmed(0.5f) * 0.5f; }, "only the finite effect return is on the bus, L");
+            expectChannel(fxOut, 1, n, [&](int) { return trimmed(0.5f) * 0.5f; }, "only the finite effect return is on the bus, R");
+        }
     }
 
     // Fader, pan law, headroom trim and pan modulation, for every block size.
@@ -892,11 +1092,9 @@ struct MixerBlockValueTests : juce::UnitTest
         }
     }
 
-    // PINS TODAY'S ORDER. The mixer ducks strips in index order, IN PLACE, in channelBufs. A strip whose
-    // source has a lower index than its own therefore reads a source that was already ducked this block;
-    // a source with a higher index is read un-ducked. Mutual ducking (A ducks B and B ducks A) is order
-    // dependent. If a later change takes the tap from a pre-duck snapshot, the "strip 1" expectations below
-    // change deliberately (strip 1 would then duck too): update them in a signed golden-style commit.
+    // Ducking is order independent: the mixer works out every ducked strip's gain from its source as the source
+    // sounds BEFORE any duck, then applies them all. So a strip reads its source un-ducked whatever their indices,
+    // and mutual ducking (A ducks B and B ducks A) gives the same result whichever strip comes first.
     void sidechainOrder()
     {
         constexpr float kQuiet = 0.00390625f;   // 2^-8
@@ -917,29 +1115,29 @@ struct MixerBlockValueTests : juce::UnitTest
 
         // All amplitudes below are powers of two, so every follower target and gain is exact and a follower held at
         // its target stays bit-exact (rel x e + (1 - rel) x e = e when e is a power of two).
-        beginTest("mutual ducking, quiet strip first: strip 1 reads strip 0 AFTER it was ducked, so it ducks only slightly");
+        beginTest("mutual ducking, quiet strip first: strip 1 reads strip 0 before its duck, not after it");
         {
             Rig r;
             mutual(r, kQuiet, 0.5f);
             r.run(2, 64);
-            // Strip 0 (post-trim 2^-9) ducks from strip 1 (post-trim 1/4 = kFullDuck, full): 2^-10. Strip 1 then
-            // reads strip 0 at 2^-10, a follower target of 2^-10 / 2^-2 = 2^-8 and a GR of 2^-9. A pre-duck
-            // snapshot would read 2^-9 and duck strip 1 twice as deep (2^-8).
+            // Strip 0 (post-trim 2^-9) ducks from strip 1 (post-trim 1/4 = kFullDuck, full): 2^-10. Strip 1 reads
+            // strip 0 un-ducked at 2^-9, a follower target of 2^-9 / 2^-2 = 2^-7 and a GR of 2^-8. Reading the
+            // already ducked 2^-10 (the old in-place order) would give half that, 2^-9.
             const float s0  = trimmed(kQuiet) * (1.0f - depth);
-            const float gr1 = depth * duckTarget(s0);
+            const float gr1 = depth * duckTarget(trimmed(kQuiet));
             expectChannel(r.out, 0, 64, [&](int) { return s0 + trimmed(0.5f) * (1.0f - gr1); }, "mix");
             expectEquals(r.mixer.sidechainGR[0].load(), depth, "strip 0 GR");
-            expectEquals(r.mixer.sidechainGR[1].load(), gr1, "strip 1 GR (order dependent)");
-            expectEquals(gr1, 0.001953125f, "the arithmetic above: 2^-9");
+            expectEquals(r.mixer.sidechainGR[1].load(), gr1, "strip 1 GR (reads strip 0 before its duck)");
+            expectEquals(gr1, 0.00390625f, "the arithmetic above: 2^-8");
         }
 
-        beginTest("mutual ducking, loud strip first: both are ducked (the source stays at full-duck level after its own duck)");
+        beginTest("mutual ducking, loud strip first: both are ducked, each from the other's pre-duck level");
         {
             Rig r;
             mutual(r, 1.0f, kQuiet);
             r.run(2, 64);
-            // Strip 0 (post-trim 1/2) ducks from strip 1 (post-trim 2^-9): follower 2^-7, GR 2^-8, so strip 0 is
-            // 1/2 x (1 - 2^-8), still well above kFullDuck. Strip 1 reads that: follower 1, GR = depth.
+            // Strip 0 (post-trim 1/2) ducks from strip 1 (post-trim 2^-9): follower 2^-7, GR 2^-8. Strip 1 reads strip 0
+            // before that duck, at 1/2, above kFullDuck: follower 1, GR = depth.
             const float gr0 = depth * duckTarget(trimmed(kQuiet));
             const float s0  = trimmed(1.0f) * (1.0f - gr0);
             expectChannel(r.out, 0, 64, [&](int) { return s0 + trimmed(kQuiet) * (1.0f - depth); }, "mix");
@@ -948,10 +1146,10 @@ struct MixerBlockValueTests : juce::UnitTest
             expectEquals(gr0, 0.00390625f, "the arithmetic above: 2^-8");
         }
 
-        beginTest("a source with a higher index is read un-ducked; one with a lower index is read already ducked");
+        beginTest("a source is read un-ducked whether its index is higher or lower than the strip it ducks");
         {
-            // Strip 0 ducks from 2 (higher: un-ducked) and strip 2 ducks from 0 (lower: already ducked). Both
-            // are quiet-then-loud so the lower strip's duck decides how deep the higher strip's duck is.
+            // Strip 0 ducks from 2 (higher index) and strip 2 ducks from 0 (lower index). Quiet-then-loud, so if the
+            // lower strip's own duck leaked into the read, the higher strip's duck would be half as deep.
             Rig r;
             r.src[0] = { kQuiet, true };
             r.src[1] = { 0.0f, true };
@@ -964,10 +1162,10 @@ struct MixerBlockValueTests : juce::UnitTest
                 r.mixer.channels[(size_t) c].sidechainReleaseMs.store(0.0f);
             }
             r.run(3, 64);
-            // Strip 0 reads strip 2 at post-trim 1/4 (full): GR = depth, strip 0 becomes 2^-10. Strip 2 reads that:
-            // follower 2^-8, GR 2^-9 (a read of the un-ducked 2^-9 would give GR 2^-8).
+            // Strip 0 reads strip 2 at post-trim 1/4 (full): GR = depth. Strip 2 reads strip 0 before its duck, at 2^-9:
+            // follower 2^-7, GR 2^-8 (the already ducked 2^-10 would give GR 2^-9).
             expectEquals(r.mixer.sidechainGR[0].load(), depth, "strip 0 (reads strip 2 un-ducked)");
-            expectEquals(r.mixer.sidechainGR[2].load(), 0.001953125f, "strip 2 (reads strip 0 already ducked)");
+            expectEquals(r.mixer.sidechainGR[2].load(), 0.00390625f, "strip 2 (reads strip 0 un-ducked too)");
         }
 
         beginTest("a muted or un-soloed source in a mutual pair leaves both unducked; a muted target is silent but its source still ducks nothing");
@@ -990,7 +1188,7 @@ struct MixerBlockValueTests : juce::UnitTest
             mutual(r, kQuiet, 0.5f);
             r.run(2, n);
             const float s0  = trimmed(kQuiet) * (1.0f - depth);
-            const float gr1 = depth * duckTarget(s0);
+            const float gr1 = depth * duckTarget(trimmed(kQuiet));
             expectChannel(r.out, 0, n, [&](int) { return s0 + trimmed(0.5f) * (1.0f - gr1); }, "mix");
         }
     }

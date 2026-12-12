@@ -14,6 +14,7 @@ MixerEngine::MixerEngine(const mu_limits::ProcessorLimits& limits)
     channels.reset(numChannels);
     channelRamp.reset(numChannels);
     channelLastBus.reset(numChannels);
+    channelLastOut.reset(numChannels);
     channelPeaks.reset(numChannels);
     channelPeaksL.reset(numChannels);
     channelPeaksR.reset(numChannels);
@@ -30,6 +31,7 @@ MixerEngine::MixerEngine(const mu_limits::ProcessorLimits& limits)
     busBufs.reset(numBuses);   busTap.reset(numBuses);     busScSource.reset(numBuses);
 
     for (auto& b : channelLastBus)    b = kBusUnset;
+    for (auto& o : channelLastOut)    o = kBusUnset;
     for (auto& p : channelPeaks)       p.store(0.0f);
     for (auto& p : returnPeaks)        p.store(0.0f);
     masterPeak.store(0.0f);
@@ -66,6 +68,7 @@ void MixerEngine::prepare(double sr, int blockSize)
     for (auto& g : returnRamp)  g = GainRamp{};
     masterRamp = GainRamp{};
     for (auto& b : channelLastBus) b = kBusUnset;
+    for (auto& o : channelLastOut) o = kBusUnset;
     for (auto& buf : channelBufs)
         buf.setSize(2, blockSize, false, true, true);
     effectSendBuf.setSize(2, blockSize, false, true, true);
@@ -74,6 +77,7 @@ void MixerEngine::prepare(double sr, int blockSize)
     for (auto& b : returnScSource)
         b.setSize(2, blockSize, false, true, true);
     extScCapture .setSize(2, blockSize, false, true, true);
+    scGain.setSize(juce::jmax(1, numChannels), blockSize, false, true, true);
     masterInsert.prepare(sr, blockSize);
     masterInsert2.prepare(sr, blockSize);
     // Everything a bus needs is sized here, so the audio thread never allocates for one.
@@ -189,10 +193,12 @@ namespace
 // full depth for as long as a decaying source stayed above -60 dBFS (a kick's tail lasts about a
 // second), so the target never recovered between hits. The release has a floor so the follower
 // rides over the source's own audio-rate ripple (a bass note's rectified waveform).
-// Returns the peak reduction.
+// Returns the peak reduction. With `gainOut` the per-sample gain is written there instead of applied to the target (the
+// channel pass works out every strip's gain before any is applied, so no strip hears another's duck).
 float applySidechainDuck(const float* srcL, const float* srcR, bool sourceActive,
                          float* tgtL, float* tgtR, int numSamples, float amount,
-                         float attackMs, float releaseMs, double sampleRate, float& env) noexcept
+                         float attackMs, float releaseMs, double sampleRate, float& env,
+                         float* gainOut = nullptr) noexcept
 {
     constexpr float kScFullDuckLevel = 0.25f;   // post-trim source level that ducks fully (about -12 dBFS)
     constexpr float kScMinReleaseMs  = 30.0f;
@@ -208,6 +214,7 @@ float applySidechainDuck(const float* srcL, const float* srcR, bool sourceActive
                            : rel * env + (1.0f - rel) * target;
         const float gr = amount * env;
         peakGR = juce::jmax(peakGR, gr);
+        if (gainOut != nullptr) { gainOut[i] = 1.0f - gr; continue; }
         tgtL[i] *= 1.0f - gr;
         if (tgtR != nullptr) tgtR[i] *= 1.0f - gr;
     }
@@ -346,10 +353,12 @@ void MixerEngine::processBlock(juce::AudioBuffer<float>&    output,
         buf.applyGain(kHeadroomTrim);
     }
 
-    // Phase 2: apply sidechain ducking per channel.
+    // Phase 2: sidechain ducking per channel, in two passes: every ducked strip's gain is worked out from its source as the
+    // source sounds before any duck, then all are applied, so a chain (A ducks B, B ducks C) does not depend on strip order.
     for (int r = 0; r < numActiveChannels; ++r)
         sidechainGR[r].store(0.0f);
 
+    bool ducked[mu_limits::kAbsoluteMaxLayers] {};
     for (int r = 0; r < numActiveChannels; ++r)
     {
         const auto& ch  = channels[r];
@@ -366,16 +375,21 @@ void MixerEngine::processBlock(juce::AudioBuffer<float>&    output,
         const float* srcR = isExt ? extScR
                           : (channelBufs[src].getNumChannels() > 1
                              ? channelBufs[src].getReadPointer(1) : srcL);
-        float* tgtL = channelBufs[r].getWritePointer(0);
-        float* tgtR = channelBufs[r].getNumChannels() > 1
-                    ? channelBufs[r].getWritePointer(1) : nullptr;
         // External DAW sidechain always active; internal respects mute/solo state.
         const bool sourceActive = isExt || chAudible[src];
-        sidechainGR[r].store(applySidechainDuck(srcL, srcR, sourceActive, tgtL, tgtR, numSamples, scAmt,
+        sidechainGR[r].store(applySidechainDuck(srcL, srcR, sourceActive, nullptr, nullptr, numSamples, scAmt,
                                                 ch.sidechainAttackMs.load(std::memory_order_relaxed),
                                                 ch.sidechainReleaseMs.load(std::memory_order_relaxed),
-                                                sampleRate, scEnv[r]));
+                                                sampleRate, scEnv[r], scGain.getWritePointer(r)));
+        ducked[r] = true;
     }
+    for (int r = 0; r < numActiveChannels; ++r)
+        if (ducked[r])
+        {
+            const float* g = scGain.getReadPointer(r);
+            for (int c = 0; c < channelBufs[r].getNumChannels(); ++c)
+                juce::FloatVectorOperations::multiply(channelBufs[r].getWritePointer(c), g, numSamples);
+        }
 
     // Phase 2b: a return that ducks from a channel listens to that channel before its fader and pan, so keep a
     // copy now (Phase 3 applies them in place). Only the sources a return actually uses are copied.
@@ -413,6 +427,9 @@ void MixerEngine::processBlock(juce::AudioBuffer<float>&    output,
         auto& ramp = channelRamp[r];
         const int prevBus = channelLastBus[r] == kBusUnset ? chBus[r] : channelLastBus[r];
         channelLastBus[r] = chBus[r];
+        const int out     = chOut[r];   // 0 = the master path, 1..8 = DAW direct out (the block's snapshot)
+        const int prevOut = channelLastOut[r] == kBusUnset ? out : channelLastOut[r];
+        channelLastOut[r] = out;
         const bool hardMute   = ! chAudible[r];
         const bool fadingOut  = hardMute && ramp.primed && (ramp.l > 0.0f || ramp.r > 0.0f);
         const bool skipMaster = (hardMute && ! fadingOut) || returnSoloHeld;
@@ -428,42 +445,49 @@ void MixerEngine::processBlock(juce::AudioBuffer<float>&    output,
                                 ChannelState::effective(ch.pan, ch.panMod), numSamples, ramp);
         storePeak(buf, numSamples, channelPeaks[r], channelPeaksL[r], channelPeaksR[r], &channelHold[r]);
 
-        const int bus = chOut[r];  // 0 = master, 1..8 = direct out (the block's snapshot)
-        if (bus == 0)
+        // The master path (a bus or the master) also feeds the FX sends; a DAW direct out bypasses both. A strip moved
+        // between the two, or to another bus or direct out, crossfades from the old destination to the new one over the block.
+        // A bus-routed channel always sums into its bus (the bus decides what reaches the master, and its own sends need
+        // the signal even while a return is soloed); a master-routed one is added to the output unless skipMaster suppresses it.
+        auto routeTo = [&](int dest, float g0, float g1)
         {
-            // Dry path — also feeds FX sends. A bus-routed channel always sums into its bus (the bus decides
-            // what reaches the master, and its own sends need the signal even while a return is soloed);
-            // a master-routed one is added to the output unless skipMaster suppresses it.
-            // A bus reassigned since the last block crossfades from the old destination to the new one.
-            auto routeTo = [&](int dest, float g0, float g1)
-            {
-                if (dest < 0 && skipMaster) return;
-                if (dest < 0) { g0 *= dryG0; g1 *= dryG1; }
-                auto& dst = dest >= 0 ? busBufs[dest] : output;
-                for (int c = 0; c < numOutCh; ++c)
-                    dst.addFromWithRamp(c, 0, buf.getReadPointer(c), numSamples, g0, g1);
-            };
+            if (dest < 0 && skipMaster) return;
+            if (dest < 0) { g0 *= dryG0; g1 *= dryG1; }
+            auto& dst = dest >= 0 ? busBufs[dest] : output;
+            for (int c = 0; c < numOutCh; ++c)
+                dst.addFromWithRamp(c, 0, buf.getReadPointer(c), numSamples, g0, g1);
+        };
+        if (out == 0 && prevOut == 0)
+        {
             if (prevBus != chBus[r]) { routeTo(prevBus, 1.0f, 0.0f); routeTo(chBus[r], 0.0f, 1.0f); }
             else                     routeTo(chBus[r], 1.0f, 1.0f);
-
-            addSendsRamped(buf, numOutCh, numSamples, ramp,
-                           ChannelState::effective(ch.sendEffect, ch.sendEffectMod),
-                           ChannelState::effective(ch.sendDelay,  ch.sendDelayMod),
-                           ChannelState::effective(ch.sendReverb, ch.sendReverbMod));
         }
-        else
+        else if (out == 0)      routeTo(chBus[r], 0.0f, 1.0f);   // in from a direct out
+        else if (prevOut == 0)  routeTo(prevBus,  1.0f, 0.0f);   // out to a direct out
+
+        // The sends follow the master path: they ramp to zero as a strip leaves it and back up as it returns.
+        const bool sends = out == 0;
+        addSendsRamped(buf, numOutCh, numSamples, ramp,
+                       sends ? ChannelState::effective(ch.sendEffect, ch.sendEffectMod) : 0.0f,
+                       sends ? ChannelState::effective(ch.sendDelay,  ch.sendDelayMod)  : 0.0f,
+                       sends ? ChannelState::effective(ch.sendReverb, ch.sendReverbMod) : 0.0f);
+
+        // Direct outs. A bus the host layout does not have stays silent; a non-finite block never reaches the DAW (the
+        // master's containment below does not see a direct out).
+        if (out > 0 || prevOut > 0)
         {
-            // Direct out — bypass master mix and FX sends. If the requested bus isn't
-            // active in the current host layout, fall through silently (channel is muted).
-            const int idx = bus - 1;
-            // A non-finite block never reaches the DAW: the master's containment below does not see a direct out.
-            if (directOuts != nullptr && (*directOuts)[(size_t) idx] != nullptr && allFinite(buf, numSamples))
+            const bool finite = allFinite(buf, numSamples);
+            auto direct = [&](int o, float g0, float g1)
             {
-                auto* outBuf = (*directOuts)[(size_t) idx];
+                if (o <= 0 || ! finite || directOuts == nullptr) return;
+                auto* outBuf = (*directOuts)[(size_t) (o - 1)];
+                if (outBuf == nullptr) return;
                 const int dstChans = juce::jmin(outBuf->getNumChannels(), buf.getNumChannels());
                 for (int c = 0; c < dstChans; ++c)
-                    outBuf->addFrom(c, 0, buf, c, 0, numSamples);
-            }
+                    outBuf->addFromWithRamp(c, 0, buf.getReadPointer(c), numSamples, g0, g1);
+            };
+            if (prevOut != out) { direct(prevOut, 1.0f, 0.0f); direct(out, 0.0f, 1.0f); }
+            else                  direct(out, 1.0f, 1.0f);
         }
     }
 
