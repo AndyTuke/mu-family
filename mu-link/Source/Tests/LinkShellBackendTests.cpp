@@ -311,6 +311,59 @@ public:
             root.deleteRecursively();
         }
 
+        beginTest("the window size is kept in settings.xml as windowW / windowH and read back by a fresh backend");
+        {
+            const auto root = freshRoot();
+            {
+                AudioServer server;
+                LinkShellBackend shell(server, root);
+                expect(shell.getWindowSize() == juce::Point<int>(), "no saved size on a fresh root");
+                shell.setWindowSize({ 1500, 1000 });
+                expect(shell.getWindowSize() == juce::Point<int>(1500, 1000), "kept in memory");
+            }
+            if (auto xml = juce::parseXML(root.getChildFile("settings.xml")))
+            {
+                expectEquals(xml->getIntAttribute("windowW"), 1500);
+                expectEquals(xml->getIntAttribute("windowH"), 1000);
+            }
+            else
+                expect(false, "settings.xml not written");
+            {
+                AudioServer server;
+                LinkShellBackend shell(server, root);
+                expect(shell.getWindowSize() == juce::Point<int>(1500, 1000), "restored by a fresh backend");
+
+                // Another setting saved later keeps the size.
+                shell.setLatencyIndex(2);
+            }
+            {
+                AudioServer server;
+                LinkShellBackend shell(server, root);
+                expect(shell.getWindowSize() == juce::Point<int>(1500, 1000), "survives an unrelated save");
+                expectEquals(shell.getLatencyIndex(), 2);
+
+                // A zero size means "none": it is not written, and the next start has no saved size.
+                shell.setWindowSize({});
+            }
+            if (auto xml = juce::parseXML(root.getChildFile("settings.xml")))
+                expect(! xml->hasAttribute("windowW") && ! xml->hasAttribute("windowH"), "a zero size is not written");
+            {
+                AudioServer server;
+                LinkShellBackend shell(server, root);
+                expect(shell.getWindowSize() == juce::Point<int>(), "no saved size after a zero size");
+            }
+
+            // A settings file from before the size was kept (no windowW / windowH) reads as no saved size.
+            root.getChildFile("settings.xml").replaceWithText("<MuLinkSettings uiScale=\"1.25\" syncOffsetMs=\"10\" latency=\"0\"/>");
+            {
+                AudioServer server;
+                LinkShellBackend shell(server, root);
+                expect(shell.getWindowSize() == juce::Point<int>(), "absent attributes: no saved size");
+                expectEquals(shell.getUiScale(), mu_core::ShellBackend::kUiScaleLarge);   // the rest still reads
+            }
+            root.deleteRecursively();
+        }
+
         beginTest("presets live in Documents/TDP/muLink/Presets with the muLink extension");
         {
             AudioServer server;

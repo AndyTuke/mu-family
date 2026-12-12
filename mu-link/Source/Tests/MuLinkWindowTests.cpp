@@ -207,6 +207,45 @@ public:
             expectWithinAbsoluteError(mu_ui::scale, 1.0f, 0.001f);
         }
 
+        beginTest("at the Large UI size the minimum is Large, the scale never drops below 1.25 and steps above it");
+        {
+            using LF = MuLookAndFeel;
+            using mu_ui::s;
+            ScaleGuard guard;
+            Rig rig;
+            expect(rig.ok, "bus failed");
+            auto& w = *rig.window;
+            w.getBackend().setUiScale(mu_core::ShellBackend::kUiScaleLarge);
+            const int largeW = (int) std::round((float) LF::kWindowWidth * 1.25f);
+            const int largeH = (int) std::round((float) LF::kWindowHeight * 1.25f);
+            expectEquals(w.getMinimumSize().x, largeW);
+            expectEquals(w.getMinimumSize().y, largeH);
+            expectEquals(w.getWidth(), largeW);
+            expectEquals(w.getHeight(), largeH);
+            expectWithinAbsoluteError(mu_ui::scale, 1.25f, 0.001f);
+
+            // Each size: the factor of the design size (rounded up so float error never drops a step) and the scale it gives.
+            const struct { float wf, hf, scale; } steps[] = {
+                { 1.4f,  1.4f,  1.4f  },   // past Large
+                { 1.37f, 1.37f, 1.35f },   // between steps rounds down
+                { 1.6f,  1.3f,  1.3f  },   // wider than tall: the height sets it
+                { 1.0f,  1.0f,  1.25f },   // under the minimum: Large holds
+                { 1.6f,  1.15f, 1.25f },   // a short wide window keeps Large and stretches
+            };
+            // Resize through each step and check the scale and that the main page still fills the window.
+            for (const auto& st : steps)
+            {
+                w.setSize((int) std::ceil((float) LF::kWindowWidth * st.wf), (int) std::ceil((float) LF::kWindowHeight * st.hf));
+                const juce::String tag = "Large base at " + juce::String(st.wf, 2) + " x " + juce::String(st.hf, 2);
+                expectWithinAbsoluteError(mu_ui::scale, st.scale, 0.001f, tag);
+                if (auto* page = w.getMixer().getParentComponent())
+                {
+                    expectEquals(page->getWidth(), w.getWidth(), tag + ": page width");
+                    expectEquals(page->getHeight(), w.getHeight() - s(LF::kTransportBarH) - s(LF::kStatusBarH), tag + ": page height");
+                }
+            }
+        }
+
         beginTest("scene buttons recall on every press, including the selected one");
         {
             Rig rig;

@@ -4,6 +4,7 @@
 #include "UI/Components/KnobWithLabel.h"
 #include "UI/ModalDialog.h"
 
+#include <cmath>
 #include <memory>
 
 // ShellChrome over a hosted Component and the fake backend: no processor, no editor. Covers the
@@ -508,3 +509,190 @@ struct ShellChromeTeardownTests : juce::UnitTest
 };
 
 static ShellChromeTeardownTests shellChromeTeardownTests;
+
+// A resizable window on the chrome (docs/design-ui-family.md section 5, "Resizable window: scale plus
+// stretch"): a standalone picks the largest 5 % scale step that fits the window, never below the
+// UI-size setting; a plug-in keeps the setting at any size and only stretches, because mu_ui::scale is
+// one value for the module and a host may open several plug-in windows. The minimum window is the
+// design size at the setting, and the last windowed size is restored and saved through the backend.
+struct ShellChromeResizeTests : juce::UnitTest
+{
+    ShellChromeResizeTests() : juce::UnitTest("ShellChrome resizable window", "mu-core") {}
+
+    static constexpr int kDesignW = MuLookAndFeel::kWindowWidth, kDesignH = MuLookAndFeel::kWindowHeight;
+
+    // The design size times `f`, rounded up so float error never drops the fit just under a 5 % step.
+    static int up(int design, float f) { return (int) std::ceil((float) design * f); }
+    // The design size at a UI scale, rounded as the chrome rounds its minimum.
+    static int at(int design, float base) { return (int) std::round((float) design * base); }
+
+    // A chrome over a host that forwards its layout, with resizing on; the limits the chrome sets are recorded.
+    struct Rig
+    {
+        explicit Rig(TestShellBackend& b, int designW = kDesignW, int designH = kDesignH)
+        {
+            chrome = std::make_unique<mu_ui::ShellChrome>(host, b);
+            host.chrome = chrome.get();
+            chrome->setMainArea(nullptr, &main);
+            chrome->applyWindowSize();   // the order an editor uses: fixed size first, then resizing
+            chrome->enableResizing([this](int w, int h) { minW = w; minH = h; ++limitCalls; }, designW, designH);
+        }
+        ~Rig() { host.chrome = nullptr; chrome.reset(); }
+
+        Host host;
+        Panel main;
+        std::unique_ptr<mu_ui::ShellChrome> chrome;
+        int minW = 0, minH = 0, limitCalls = 0;
+    };
+
+    // Resizes the host to `wf` x `hf` of the design size and checks the scale the chrome settles on.
+    void expectScaleAt(Rig& rig, float wf, float hf, float expected, const juce::String& what)
+    {
+        rig.host.setSize(up(kDesignW, wf), up(kDesignH, hf));
+        expectWithinAbsoluteError(mu_ui::scale, expected, 0.001f, what);
+        expectEquals(rig.chrome->getTransportBar().getWidth(), rig.host.getWidth(), what + ": the bar spans the window");
+    }
+
+    void runTest() override
+    {
+        ScaleGuard guard;
+        using B = mu_core::ShellBackend;
+
+        beginTest("standalone at Medium: minimum is the design size, the scale follows the window in 5 % steps");
+        {
+            TestShellBackend b(true);
+            b.uiScale = B::kUiScaleMedium;
+            Rig rig(b);
+            expect(rig.chrome->isResizable(), "resizing on");
+            expectEquals(rig.minW, kDesignW);
+            expectEquals(rig.minH, kDesignH);
+            expectEquals(rig.host.getWidth(), kDesignW);   // no saved size: the minimum
+            expectEquals(rig.host.getHeight(), kDesignH);
+            expectWithinAbsoluteError(mu_ui::scale, 1.0f, 0.001f);
+            expectScaleAt(rig, 1.15f, 1.15f, 1.15f, "a step between Medium and Large");
+            expectScaleAt(rig, 1.5f, 1.5f, 1.5f, "well past Large");
+            expectScaleAt(rig, 1.12f, 1.12f, 1.10f, "between steps rounds down");
+            expectScaleAt(rig, 1.5f, 1.2f, 1.2f, "wider than tall: the height sets the scale");
+            expectScaleAt(rig, 1.2f, 1.5f, 1.2f, "taller than wide: the width sets the scale");
+            expectScaleAt(rig, 0.9f, 0.9f, 1.0f, "below the minimum the setting holds");
+            expectScaleAt(rig, 1.0f, 1.0f, 1.0f, "back at the design size");
+        }
+
+        beginTest("standalone at Large: the scale never drops below 1.25 and grows in 5 % steps beyond it");
+        {
+            TestShellBackend b(true);
+            b.uiScale = B::kUiScaleLarge;
+            Rig rig(b);
+            expectEquals(rig.minW, at(kDesignW, 1.25f));
+            expectEquals(rig.minH, at(kDesignH, 1.25f));
+            expectEquals(rig.host.getWidth(), at(kDesignW, 1.25f));
+            expectEquals(rig.host.getHeight(), at(kDesignH, 1.25f));
+            expectWithinAbsoluteError(mu_ui::scale, 1.25f, 0.001f);
+            expectScaleAt(rig, 1.0f, 1.0f, 1.25f, "the design size still draws at Large");
+            expectScaleAt(rig, 1.15f, 1.15f, 1.25f, "a Medium-range step does not lower it");
+            expectScaleAt(rig, 1.3f, 1.3f, 1.3f, "one step past Large");
+            expectScaleAt(rig, 1.37f, 1.37f, 1.35f, "between steps rounds down");
+            expectScaleAt(rig, 1.6f, 1.4f, 1.4f, "wider than tall: the height sets the scale");
+            expectScaleAt(rig, 1.6f, 1.2f, 1.25f, "a short wide window keeps Large and stretches");
+            expectScaleAt(rig, 1.25f, 1.25f, 1.25f, "back at the Large size");
+        }
+
+        beginTest("plug-in: the scale stays at the UI-size setting at any size and the layout stretches");
+        {
+            TestShellBackend b(false);
+            b.uiScale = B::kUiScaleMedium;
+            {
+                Rig rig(b);
+                expectEquals(rig.minW, kDesignW);
+                expectEquals(rig.minH, kDesignH);
+                expectScaleAt(rig, 1.5f, 1.5f, 1.0f, "Medium plug-in, large window");
+                expectScaleAt(rig, 1.3f, 1.1f, 1.0f, "Medium plug-in, wide window");
+                expectEquals(rig.main.getWidth(), rig.host.getWidth());   // the main panel takes the stretch
+            }
+            b.uiScale = B::kUiScaleLarge;
+            b.windowSize = {};
+            {
+                Rig rig(b);
+                expectEquals(rig.minW, at(kDesignW, 1.25f));
+                expectEquals(rig.minH, at(kDesignH, 1.25f));
+                expectWithinAbsoluteError(mu_ui::scale, 1.25f, 0.001f);
+                expectScaleAt(rig, 1.6f, 1.6f, 1.25f, "Large plug-in, larger window");
+                expectScaleAt(rig, 1.0f, 1.0f, 1.25f, "Large plug-in below its minimum");
+            }
+        }
+
+        beginTest("an app's own design size sets the minimum and the steps");
+        {
+            TestShellBackend b(true);
+            b.uiScale = B::kUiScaleLarge;
+            Rig rig(b, 1000, 600);
+            expectEquals(rig.minW, 1250);
+            expectEquals(rig.minH, 750);
+            rig.host.setSize(1500, 900);   // 1.5 both ways
+            expectWithinAbsoluteError(mu_ui::scale, 1.5f, 0.001f);
+            rig.host.setSize(1500, 800);   // the height fits 1.333: the 1.30 step
+            expectWithinAbsoluteError(mu_ui::scale, 1.3f, 0.001f);
+        }
+
+        beginTest("the last windowed size is restored (never below the minimum) and saved when the chrome closes");
+        {
+            TestShellBackend b(true);
+            b.uiScale = B::kUiScaleMedium;
+            b.windowSize = { 1500, 1000 };
+            {
+                Rig rig(b);
+                expectEquals(rig.host.getWidth(), 1500);
+                expectEquals(rig.host.getHeight(), 1000);
+                expectWithinAbsoluteError(mu_ui::scale, 1.1f, 0.001f);   // 1000 / 870 = 1.149: the width's 1.282 is not the limit
+                rig.host.setSize(1400, 950);
+                b.windowSizeSets = 0;
+            }
+            expectEquals(b.windowSizeSets, 1);
+            expect(b.windowSize == juce::Point<int>(1400, 950), "the size at close is saved");
+
+            b.windowSize = { 400, 300 };   // a saved size under the minimum
+            {
+                Rig rig(b);
+                expectEquals(rig.host.getWidth(), kDesignW);
+                expectEquals(rig.host.getHeight(), kDesignH);
+            }
+        }
+
+        beginTest("changing the UI size on a resizable window moves the minimum and sets the window to it");
+        {
+            TestShellBackend b(true);
+            b.uiScale = B::kUiScaleMedium;
+            Rig rig(b);
+            rig.host.setSize(up(kDesignW, 1.5f), up(kDesignH, 1.5f));
+            b.setUiScale(B::kUiScaleLarge);
+            expectEquals(rig.minW, at(kDesignW, 1.25f));
+            expectEquals(rig.minH, at(kDesignH, 1.25f));
+            expectEquals(rig.host.getWidth(), at(kDesignW, 1.25f));
+            expectEquals(rig.host.getHeight(), at(kDesignH, 1.25f));
+            expectWithinAbsoluteError(mu_ui::scale, 1.25f, 0.001f);
+            b.setUiScale(B::kUiScaleMedium);
+            expectEquals(rig.minW, kDesignW);
+            expectEquals(rig.host.getWidth(), kDesignW);
+            expectEquals(rig.host.getHeight(), kDesignH);
+            expectWithinAbsoluteError(mu_ui::scale, 1.0f, 0.001f);
+        }
+
+        beginTest("a chrome without resizing keeps its fixed size and the setting's scale");
+        {
+            TestShellBackend b(true);
+            {
+                Host host;
+                mu_ui::ShellChrome chrome(host, b);
+                host.chrome = &chrome;
+                chrome.applyWindowSize();
+                expect(! chrome.isResizable(), "off by default");
+                host.setSize(up(kDesignW, 1.5f), up(kDesignH, 1.5f));
+                expectWithinAbsoluteError(mu_ui::scale, 1.0f, 0.001f);
+                host.chrome = nullptr;
+            }
+            expectEquals(b.windowSizeSets, 0);   // a fixed window saves no size
+        }
+    }
+};
+
+static ShellChromeResizeTests shellChromeResizeTests;

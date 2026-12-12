@@ -114,7 +114,8 @@ set(MU_CORE_TEST_SOURCES
     ../UI/Components/BipolarSliderRow.cpp
     TransportBarTests.cpp
     MidiMapOverlayTests.cpp
-    ShellChromeTests.cpp
+    ShellChromeTests.cpp            # includes the resizable window: scale steps, UI-size floor, plug-in stretch, saved size
+    RowLayoutTests.cpp              # shareRowWidth / centreBlock (UI/Components/RowLayout.h)
     PerformanceModeShellTests.cpp
     ClipStripTests.cpp
     SceneGridTests.cpp

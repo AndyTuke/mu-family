@@ -82,6 +82,12 @@ struct TestShellBackend : mu_core::ShellBackend
     float  getUiScale() const override { return uiScale; }
     void   setUiScale(float s) override { uiScale = s; ++uiScaleSets; if (onUiScaleChanged) onUiScaleChanged(s); }
 
+    // The saved size of a resizable window ({0, 0} = none, as the base default).
+    juce::Point<int> windowSize;
+    int              windowSizeSets = 0;
+    juce::Point<int> getWindowSize() const override { return windowSize; }
+    void             setWindowSize(juce::Point<int> size) override { windowSize = size; ++windowSizeSets; }
+
     juce::File   getPresetsDir() const override { return presetsDir; }
     juce::File   fullPresetDir;            // unset: same folder as the presets, as for most products
     juce::File   getFullPresetDir() const override { return fullPresetDir != juce::File() ? fullPresetDir : presetsDir; }
