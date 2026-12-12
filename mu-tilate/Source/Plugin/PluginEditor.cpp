@@ -63,6 +63,7 @@ PluginEditor::PluginEditor(PluginProcessor& p)
     // The family metal look.
     setMetalStyle(true, MuLookAndFeel::colour(MuLookAndFeel::appBlue));
     setScrews(true);
+    enableWindowResizing();   // drag to resize; F11 full screen in the standalone
     forwardKnobStatus(layerPanel);
 }
 

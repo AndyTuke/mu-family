@@ -54,9 +54,13 @@ private:
                              DocumentWindow::allButtons)
         {
             setUsingNativeTitleBar(true);
-            // Fixed at the family size; the window follows the content when the display size changes.
-            setContentOwned(new MuLinkComponent(server), true);
-            setResizable(false, false);
+            // Resizable from the family size up (the display size setting is the minimum); F11 goes full screen.
+            auto* content = new MuLinkComponent(server);
+            setContentOwned(content, true);
+            setResizable(true, false);
+            const auto limits = [this](int minW, int minH) { setResizeLimits(minW, minH, 16384, 16384); };
+            content->onSizeLimits = limits;
+            limits(content->getMinimumSize().x, content->getMinimumSize().y);
             centreWithSize(getWidth(), getHeight());
             setVisible(true);
         }

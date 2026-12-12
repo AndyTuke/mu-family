@@ -190,7 +190,9 @@ public:
     // Resizable window (off by default: a fixed size). The whole UI scales evenly with the window, never below the
     // UI-size setting, and the layouts' flexible areas take the spare width or height. `setLimits` passes the
     // minimum size to the host window; the last size is restored here and saved when the chrome closes.
-    void enableResizing(std::function<void(int minW, int minH)> setLimits);
+    // `designW` x `designH` is the window at scale 1 (the family standard unless the app's window differs).
+    void enableResizing(std::function<void(int minW, int minH)> setLimits,
+                        int designW = MuLookAndFeel::kWindowWidth, int designH = MuLookAndFeel::kWindowHeight);
     bool isResizable() const noexcept { return resizable; }
     // Standalone, resizable: full screen on / off (F11; Esc also leaves it).
     void toggleFullScreen();
@@ -238,6 +240,7 @@ private:
     bool resizable = false;
     std::function<void(int, int)> setSizeLimits;
     int savedTitleBarH = -1;   // the standalone title bar's height while full screen hides it
+    int designW = MuLookAndFeel::kWindowWidth, designH = MuLookAndFeel::kWindowHeight;
     float baseScale() const noexcept;
     void applySizeLimits();
     void updateScaleFromSize();

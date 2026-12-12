@@ -33,22 +33,8 @@ PluginEditor::PluginEditor(PluginProcessor& p)
     engineBox.setPlaceholderText("Choose an engine");
     engineBox.setLcdStyle(true);   // after it is parented, so the lettering lights in the shell's metal look like the preset box
 
-    // No sidebar: the window is the standard one less the sidebar's width. The shell sets the full width at construction and on a
-    // scale change; both are redone here.
-    const auto hostSize = [this] { setSize(mu_ui::s(MuLookAndFeel::kWindowWidth - MuLookAndFeel::kSidebarW), mu_ui::s(MuLookAndFeel::kWindowHeight)); };
-    hostSize();
-    juce::Component::SafePointer<PluginEditor> safeThis(this);
-    hostProc.onUiScaleChanged = [safeThis, hostSize](float scale)
-    {
-        if (auto* self = safeThis.getComponent())
-        {
-            mu_ui::scale = scale;
-            hostSize();
-            self->sendLookAndFeelChange();
-            self->resized();
-            self->repaint();
-        }
-    };
+    // No sidebar: the resizable window's design size is the standard one less the sidebar's width.
+    enableWindowResizing(MuLookAndFeel::kWindowWidth - MuLookAndFeel::kSidebarW, MuLookAndFeel::kWindowHeight);
 
     // The shell showed slot 0 while it was being built, before this class existed: do its licence and the drop-down now.
     slotShown(0, hostProc.getLayerTypeId(0));

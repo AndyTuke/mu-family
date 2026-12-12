@@ -213,10 +213,10 @@ void EditorShellBase::setScrews(bool on)
     chrome.setScrews(on);
 }
 
-void EditorShellBase::enableWindowResizing()
+void EditorShellBase::enableWindowResizing(int designW, int designH)
 {
     setResizable(true, false);   // the host's window frame resizes it (the standalone follows the editor)
-    chrome.enableResizing([this](int minW, int minH) { setResizeLimits(minW, minH, 16384, 16384); });
+    chrome.enableResizing([this](int minW, int minH) { setResizeLimits(minW, minH, 16384, 16384); }, designW, designH);
 }
 
 void EditorShellBase::setSettingsOverlay(juce::Component* overlay)

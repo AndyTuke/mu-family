@@ -135,6 +135,7 @@ PluginEditor::PluginEditor(PluginProcessor& p)
     // The family metal look, in mu-Clid's purple (globalAccent).
     setMetalStyle(true, MuLookAndFeel::colour(MuLookAndFeel::appPurple));
     setScrews(true);
+    enableWindowResizing();   // drag to resize; F11 full screen in the standalone
 }
 
 PluginEditor::~PluginEditor()

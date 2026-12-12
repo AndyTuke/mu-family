@@ -96,6 +96,7 @@ PluginEditor::PluginEditor(PluginProcessor& p)
     // The family metal look, in mu-Tant's green.
     setMetalStyle(true, MuLookAndFeel::colour(MuLookAndFeel::appGreen));
     setScrews(true);
+    enableWindowResizing();   // drag to resize; F11 full screen in the standalone
 
     // Every control on the main panel shows its name + value on the status bar.
     forwardKnobStatus(layerPanel);

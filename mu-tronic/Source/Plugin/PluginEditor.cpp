@@ -130,6 +130,9 @@ PluginEditor::PluginEditor(PluginProcessor& p, const EditorOptions& options)
     setMetalStyle(true, MuLookAndFeel::colour(MuLookAndFeel::appIce));
     setScrews(true);
 
+    // Resizable window (mu-Host sets its own design size after this shell is built).
+    if (! singleSlot) enableWindowResizing();
+
     forwardKnobStatus(layerPanel);
 
     // The transport's preset menu offers the product-preset import.

@@ -86,8 +86,7 @@ PluginEditor::PluginEditor(PluginProcessor& p)
     setMetalStyle(true, MuLookAndFeel::colour(MuLookAndFeel::appYellow));
     setScrews(true);
 
-    // mu-On is the demo of the resizable window (drag to resize, F11 full screen).
-    enableWindowResizing();
+    enableWindowResizing();   // drag to resize; F11 full screen in the standalone
 
     // Every control on the main panel shows its name + value on the status bar.
     forwardKnobStatus(layerPanel);

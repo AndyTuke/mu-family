@@ -80,6 +80,11 @@ MuLinkComponent::MuLinkComponent(mu_link::AudioServer& serverToShow, juce::File 
     server.setPlaying(false);
 
     chrome.applyWindowSize();
+    chrome.enableResizing([this](int minW, int minH)
+    {
+        minSize = { minW, minH };
+        if (onSizeLimits) onSizeLimits(minW, minH);
+    });
 }
 
 MuLinkComponent::~MuLinkComponent()

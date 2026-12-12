@@ -70,7 +70,7 @@ public:
     // Resizable window: drag to resize (the UI scales evenly, flexible areas take the spare room), the
     // UI-size setting is the minimum, and the standalone goes full screen with F11. Call at the end of
     // the product's constructor.
-    void enableWindowResizing();
+    void enableWindowResizing(int designW = MuLookAndFeel::kWindowWidth, int designH = MuLookAndFeel::kWindowHeight);
 
     // Direct access for the product to wire chrome (logo, About credits, etc.)
     // and additional callbacks.

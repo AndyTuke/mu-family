@@ -172,8 +172,8 @@ void ShellChrome::applyWindowSize()
             {
                 if (safeThis->isFullScreen()) safeThis->toggleFullScreen();
                 safeThis->applySizeLimits();
-                h->setSize(juce::roundToInt((float) MuLookAndFeel::kWindowWidth * newScale),
-                           juce::roundToInt((float) MuLookAndFeel::kWindowHeight * newScale));
+                h->setSize((int) std::round((float) safeThis->designW * newScale),
+                           (int) std::round((float) safeThis->designH * newScale));
                 h->resized();
                 h->repaint();
                 return;
@@ -195,21 +195,22 @@ float ShellChrome::baseScale() const noexcept
 void ShellChrome::applySizeLimits()
 {
     if (setSizeLimits)
-        setSizeLimits(juce::roundToInt((float) MuLookAndFeel::kWindowWidth * baseScale()),
-                      juce::roundToInt((float) MuLookAndFeel::kWindowHeight * baseScale()));
+        setSizeLimits((int) std::round((float) designW * baseScale()),
+                      (int) std::round((float) designH * baseScale()));
 }
 
-void ShellChrome::enableResizing(std::function<void(int minW, int minH)> setLimits)
+void ShellChrome::enableResizing(std::function<void(int minW, int minH)> setLimits, int designWidth, int designHeight)
 {
     resizable = true;
+    designW = designWidth;
+    designH = designHeight;
     setSizeLimits = std::move(setLimits);
     applySizeLimits();
 
-    // The last windowed size, no smaller than the minimum.
+    // The last windowed size, else the minimum; never smaller than the minimum.
     const auto saved = backend.getWindowSize();
-    if (saved.x > 0 && saved.y > 0)
-        host.setSize(juce::jmax(saved.x, juce::roundToInt((float) MuLookAndFeel::kWindowWidth * baseScale())),
-                     juce::jmax(saved.y, juce::roundToInt((float) MuLookAndFeel::kWindowHeight * baseScale())));
+    host.setSize(juce::jmax(saved.x, (int) std::round((float) designW * baseScale())),
+                 juce::jmax(saved.y, (int) std::round((float) designH * baseScale())));
 }
 
 // The even scale for the current window: the largest that fits both ways, in 5 % steps so a drag
@@ -217,8 +218,8 @@ void ShellChrome::enableResizing(std::function<void(int minW, int minH)> setLimi
 // areas take the width or height the scale leaves over.
 void ShellChrome::updateScaleFromSize()
 {
-    const float fit = juce::jmin((float) host.getWidth()  / (float) MuLookAndFeel::kWindowWidth,
-                                 (float) host.getHeight() / (float) MuLookAndFeel::kWindowHeight);
+    const float fit = juce::jmin((float) host.getWidth()  / (float) designW,
+                                 (float) host.getHeight() / (float) designH);
     const float stepped = std::floor(fit * 20.0f + 0.001f) / 20.0f;
     const float target  = juce::jmax(baseScale(), stepped);
     if (std::abs(target - mu_ui::scale) < 0.001f) return;

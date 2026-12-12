@@ -45,6 +45,10 @@ public:
     // device dialog. A test replaces it.
     std::function<void()> onChooseDevices;
     juce::TextButton& getChooseDevicesButton() { return chooseDevicesButton; }
+
+    // The window is resizable: its owner applies the minimum size (now and whenever the display size changes).
+    std::function<void(int minW, int minH)> onSizeLimits;
+    juce::Point<int> getMinimumSize() const noexcept { return minSize; }
     mu_ui::StandardSettingsOverlay& getSettings() { return settings; }
 
     // Recall scene `scene`: each enabled, connected client is sent its program change.
@@ -56,6 +60,8 @@ public:
     void            resetToDefaults();   // 120.0 BPM, unity gains, flat EQ, inserts None, scenes cleared
 
 private:
+    juce::Point<int> minSize;
+
     // The clock source switch that sits in the transport bar's loop-section slot.
     struct ClockSourceSection : juce::Component
     {
