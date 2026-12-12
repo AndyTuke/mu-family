@@ -1,6 +1,6 @@
 # Issues
 
-**Tally (updated 2026-12-12): Open 1 · On Hold 4 · Closed 1802 · Total 1807**
+**Tally (updated 2026-12-12): Open 0 · On Hold 4 · Closed 1803 · Total 1807**
 
 **Status key:** ✅ Closed | 🔴 Open | 🟡 On Hold (deferred, blocked, or pending external action)
 
@@ -12,7 +12,6 @@ Test pass/fail tracking lives in [tests.md](tests.md), not this backlog. Use thi
 
 | # | Description | Status | Closed Build |
 |---|---|---|---|
-| 1863 | **[mu-core/UI + products] UI deep dive: audit every app's UI for positional anomalies, glitches, overlaps, clipping and truncated text.** P2 · logged by Andy 2026-12-09 · Details: ui-audit gained a layout pass (overlap, clipping, collapsed, truncated text; `pwsh tests/scripts/run-ui-audits.ps1` prints LAYOUT lines; `UIAUDIT_LAYOUTSHOT=<folder>` saves PNGs). · Done so far: all seven first-pass findings fixed in 3be2703d (knob-grid cell padding so mu-On Bass ADSR and FM Perc Fold/Noise show; wavetable dropdown ellipsised on the left by Sid's ruling, ui-audit allows it; 'Out/In 50' to half sign; mu-Tant Sync/Fdbk/mode widths and hidden labels; Rumble Fill hidden; '+ Rhythm' fits; mu-On 'D.Time'/'F.Env', Rumble 'Fdbk'); layout pass 0 findings on all nine apps, ui-audit PASS, mu-core-tests 0/1066, mu-on-tests 0/236, build 1507. Sid: Pass with Minors (eyeball the sidebar Add button against the corner screws; move the mu-Tant 36 and 92 literals to MuLookAndFeel tokens when that file is next touched; abbreviations Fdbk/F.Env/D.Time accepted where cell width forces it). · Note: not yet covered, a second pass if Andy wants it ranked: overlays (mixer, settings, preset browser, about, MIDI map), modulation editor states, popups, resize behaviour, and a read of each resized()/paint(). · Needs: Andy to say whether the second pass is wanted (close the row if not); Fred sign-off not required | 🔴 Open | — |
 
 ## 🟡 On Hold
 
