@@ -1,6 +1,6 @@
 # Issues
 
-**Tally (updated 2026-12-12): Open 0 · On Hold 4 · Closed 1803 · Total 1807**
+**Tally (updated 2026-12-12): Open 1 · On Hold 4 · Closed 1803 · Total 1808**
 
 **Status key:** ✅ Closed | 🔴 Open | 🟡 On Hold (deferred, blocked, or pending external action)
 
@@ -12,6 +12,7 @@ Test pass/fail tracking lives in [tests.md](tests.md), not this backlog. Use thi
 
 | # | Description | Status | Closed Build |
 |---|---|---|---|
+| 1864 | **[mu-core/Mixer + products] Mixer deep dive: audit the mixer section for bugs, races and noise artefacts.** P2 · logged by Andy 2026-12-12 · Details: covers MixerEngine (channel strips, level/pan/mute/solo, sends, FX returns, sidechain, master bus and master inserts, metering), the shared mixer UI (MixerOverlay, MixerChannel, master/return strips, meters), param sync (syncGlobalFxParam, parameter listeners), output-bus routing and persistence. Look for audio-thread problems (allocation, locks, message-thread/audio-thread races), zipper noise, clicks, denormals and NaN, gain-law and pan-law errors, solo/mute logic faults, state and persistence faults, and UI faults. Mirrors the #1857 effects, #1861 filters and #1862 modulation deep dives: findings go on this row and clear defects are fixed (as in #1862). Not started. · Needs: Bert, Fred, Sid sign-off as applicable. | 🔴 Open | — |
 
 ## 🟡 On Hold
 
