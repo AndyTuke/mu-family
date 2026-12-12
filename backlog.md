@@ -1,6 +1,6 @@
 # Issues
 
-**Tally (updated 2026-12-12): Open 1 · On Hold 4 · Closed 1803 · Total 1808**
+**Tally (updated 2026-12-12): Open 2 · On Hold 4 · Closed 1803 · Total 1809**
 
 **Status key:** ✅ Closed | 🔴 Open | 🟡 On Hold (deferred, blocked, or pending external action)
 
@@ -8,11 +8,12 @@ Test pass/fail tracking lives in [tests.md](tests.md), not this backlog. Use thi
 
 ## 🔴 Open
 
-**Open items are in recommended development order, not number order** (owner rule, 2026-10-09). Work from the top; a new item goes on the top until it is ranked into place. On Hold and Closed stay highest number first. Open lists only real work: reviewer Minor notes and optional cleanups go on the parent row, not a row of their own, and rulings do not split an item into stage rows (an umbrella stays one row). **Current order:** #1864 (mixer deep dive). On Hold rows #1814 and #1298 wait for one attended hardware session with Andy; #1774 waits on code signing; #1584 waits on the upstream JUCE fix.
+**Open items are in recommended development order, not number order** (owner rule, 2026-10-09). Work from the top; a new item goes on the top until it is ranked into place. On Hold and Closed stay highest number first. Open lists only real work: reviewer Minor notes and optional cleanups go on the parent row, not a row of their own, and rulings do not split an item into stage rows (an umbrella stays one row). **Current order:** #1864 (mixer deep dive), then #1865 (resizable windows, planning only until Andy picks an approach). On Hold rows #1814 and #1298 wait for one attended hardware session with Andy; #1774 waits on code signing; #1584 waits on the upstream JUCE fix.
 
 | # | Description | Status | Closed Build |
 |---|---|---|---|
 | 1864 | **[mu-core/Mixer + products] Mixer deep dive: audit the mixer section for bugs, races and noise artefacts.** P2 · logged by Andy 2026-12-12 · Details: audit of MixerEngine, FxParamSync, ProcessorBase render/layer edits, MixerChannel bindings, MixerOverlay and VUMeter for races, noise, NaN, gain/pan-law, solo/mute, persistence and UI faults (mirrors #1857/#1861/#1862). · Updates: 2026-12-12 fixed in e51db40b: (1) MED meters read only the latest block's peak at 30 Hz, so transients under-read and clip lights could miss overs; MixerEngine::MeterHold now keeps the largest peak since the last meter frame (channels, buses, returns, master). (2) MED mixer controls wrote parameters with no begin/endChangeGesture, so DAW touch automation and undo were unreliable; a drag now holds one gesture, other edits make their own. (3) LOW-MED NaN/inf on a channel routed to a DAW direct out, or on an FX return copied to the FX-returns bus, reached the host; now dropped. Noted, not changed (LOW): (4) Main/direct-out switch steps with no crossfade (click on the change); (5) channel-to-channel sidechain chains depend on strip order; (6) mu-Link ServerEngine master/client meters have the same last-block-only metering as (1); (7) removing a layer does not move per-block peak/GR read-outs with the shifted strips (one meter frame wrong; swap does). Checked fine: param sync alloc-free relaxed atomics; structural edits move strip state under layersLock with processing suspended; FX tails keep running; mute/solo/bus changes ramp; main out stereo only. Evidence: mu-core-tests 0/1066 failed, mu-clid-tests 0/288, ui-audit PASS (mu-clid, mu-tronic), focused Debug v1.2.1507. · Needs: Fred (adding tests); Bert optional (small lock-free audio-thread change); Sid not needed (no visual change). | 🔴 Open | — |
+| 1865 | **[mu-core/UI + every app] Resizable windows: drag to resize and a full-screen option for every app and plug-in.** P2 · logged by Andy 2026-12-12 · Details: today every editor is a fixed 1170x870 design size times a global UI scale (Medium 1.0 / Large 1.25, mu_ui::scale, an app-wide setting); Andy wants windows draggable to resize, the current Medium size as the smallest, and a full-screen option. Stage: planning (options, challenges, solutions); no code until Andy picks an approach. · Needs: Andy's choice of approach, then Sid (look) and Ted (structure) rulings. | 🔴 Open | — |
 
 ## 🟡 On Hold
 
