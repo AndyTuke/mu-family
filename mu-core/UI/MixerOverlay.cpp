@@ -206,7 +206,7 @@ void MixerOverlay::buildChannels()
         const juce::String prefix = "ch" + juce::String(r) + "_";
         ch->bindChannel(mixer.channels[r], mixer.channelPeaks[r], &proc, prefix,
                        &mixer.sidechainGR[r]);
-        ch->bindClientMeter(mixer.channelPeaksL[r], mixer.channelPeaksR[r]);   // stereo bars
+        ch->bindClientMeter(mixer.channelHold[r]);   // stereo bars, every peak since the last frame
         if (!hasRhythm || channelIsEmpty(r) || (isChannelSilent && isChannelSilent(r))) ch->setActive(false);
         // forward status updates to the global StatusBar via PluginEditor.
         ch->onStatusUpdate = [this](const juce::String& n, const juce::String& v, juce::Colour c) {
@@ -246,7 +246,7 @@ void MixerOverlay::buildBuses()
                                                     MuLookAndFeel::colour(MuLookAndFeel::globalAccent), mixer.limits());
         strip->bindChannel(mixer.buses[(size_t) b], mixer.busPeaks[(size_t) b], &proc, "bus" + juce::String(b) + "_",
                            &mixer.busSidechainGR[(size_t) b]);
-        strip->bindClientMeter(mixer.busPeaksL[(size_t) b], mixer.busPeaksR[(size_t) b]);   // stereo bars
+        strip->bindClientMeter(mixer.busHold[(size_t) b]);   // stereo bars, every peak since the last frame
         strip->onStatusUpdate = [this](const juce::String& n, const juce::String& v, juce::Colour c) {
             if (onStatusUpdate) onStatusUpdate(n, v, c);
         };
@@ -272,17 +272,17 @@ void MixerOverlay::wireReturns()
 {
     effectReturn.bindReturn(mixer.returns[0], mixer.returnPeaks[0], &proc, "ret_eff_",
                             &mixer.returnSidechainGR[0]);
-    effectReturn.bindClientMeter(mixer.returnPeaksL[0], mixer.returnPeaksR[0]);
+    effectReturn.bindClientMeter(mixer.returnHold[0]);
     effectReturn.bindReturnSends(proc.apvts, "eff2dly", "eff2rev");
 
     delayReturn .bindReturn(mixer.returns[1], mixer.returnPeaks[1], &proc, "ret_dly_",
                             &mixer.returnSidechainGR[1]);
-    delayReturn .bindClientMeter(mixer.returnPeaksL[1], mixer.returnPeaksR[1]);
+    delayReturn .bindClientMeter(mixer.returnHold[1]);
     delayReturn .bindReturnSends(proc.apvts, "", "dly2rev");
 
     reverbReturn.bindReturn(mixer.returns[2], mixer.returnPeaks[2], &proc, "ret_rev_",
                             &mixer.returnSidechainGR[2]);
-    reverbReturn.bindClientMeter(mixer.returnPeaksL[2], mixer.returnPeaksR[2]);
+    reverbReturn.bindClientMeter(mixer.returnHold[2]);
     masterChannel.bindMaster(mixer, &proc);
 
     // forward status updates from return channels to the StatusBar via PluginEditor.

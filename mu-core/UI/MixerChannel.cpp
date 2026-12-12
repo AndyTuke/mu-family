@@ -499,6 +499,12 @@ void MixerChannel::bindClientMeter(const std::atomic<float>& peak)
     vuMeter.getLevelR = nullptr;   // a single source drives both bars
 }
 
+void MixerChannel::bindClientMeter(MixerEngine::MeterHold& hold)
+{
+    vuMeter.getLevel  = [&hold] { return hold.takeL(); };
+    vuMeter.getLevelR = [&hold] { return hold.takeR(); };
+}
+
 void MixerChannel::bindClientMeter(const std::atomic<float>& peakL, const std::atomic<float>& peakR)
 {
     vuMeter.getLevel  = [&peakL] { return peakL.load(); };

@@ -6,13 +6,39 @@
 #include "Audio/InsertSlotConfig.h"
 // The controls every strip with a fader shares — level, pan, mute, solo and the sidechain —
 // writing their `<prefix>*` parameters through APVTS.
+void MixerChannel::writeParam(juce::AudioProcessorValueTreeState& apvts, const juce::String& id, float actual)
+{
+    auto* p = apvts.getParameter(id);
+    if (p == nullptr) return;
+    const bool ownGesture = openGestureId != id;
+    if (ownGesture) p->beginChangeGesture();
+    p->setValueNotifyingHost(p->convertTo0to1(actual));
+    if (ownGesture) p->endChangeGesture();
+}
+
+void MixerChannel::holdGestureWhileDragging(juce::Slider& slider, juce::AudioProcessorValueTreeState& apvts, const juce::String& id)
+{
+    slider.onDragStart = [this, &apvts, id] {
+        if (auto* p = apvts.getParameter(id)) { p->beginChangeGesture(); openGestureId = id; }
+    };
+    slider.onDragEnd = [this, &apvts, id] {
+        if (openGestureId != id) return;
+        openGestureId.clear();
+        if (auto* p = apvts.getParameter(id)) p->endChangeGesture();
+    };
+}
+
 void MixerChannel::bindStripToApvts(ProcessorBase* proc, const juce::String& prefix)
 {
-    auto write = [proc, prefix](const char* id, float actual)
+    auto write = [proc, prefix, this](const char* id, float actual) { writeParam(proc->apvts, prefix + id, actual); };
+    holdGestureWhileDragging(fader, proc->apvts, prefix + "lvl");
+    holdGestureWhileDragging(panKnob.getSlider(), proc->apvts, prefix + "pan");
+    if (hasSidechainControls())
     {
-        if (auto* p = proc->apvts.getParameter(prefix + id))
-            p->setValueNotifyingHost(p->convertTo0to1(actual));
-    };
+        holdGestureWhileDragging(scAmount.getSlider(),  proc->apvts, prefix + "scAmt");
+        holdGestureWhileDragging(scAttack.getSlider(),  proc->apvts, prefix + "scAtk");
+        holdGestureWhileDragging(scRelease.getSlider(), proc->apvts, prefix + "scRel");
+    }
     fader.onValueChange = [write, this] {
         const auto v = (float) fader.getValue();
         write("lvl", v);
@@ -70,18 +96,12 @@ void MixerChannel::bindChannel(MixerEngine::ChannelState& state, std::atomic<flo
     if (proc)
     {
         bindStripToApvts(proc, prefix);
-        sendEffect.onValueChanged = [proc, prefix](double v) {
-            if (auto* p = proc->apvts.getParameter(prefix + "sendEff"))
-                p->setValueNotifyingHost(p->convertTo0to1((float)v));
-        };
-        sendDelay.onValueChanged  = [proc, prefix](double v) {
-            if (auto* p = proc->apvts.getParameter(prefix + "sendDly"))
-                p->setValueNotifyingHost(p->convertTo0to1((float)v));
-        };
-        sendReverb.onValueChanged = [proc, prefix](double v) {
-            if (auto* p = proc->apvts.getParameter(prefix + "sendRev"))
-                p->setValueNotifyingHost(p->convertTo0to1((float)v));
-        };
+        sendEffect.onValueChanged = [proc, prefix, this](double v) { writeParam(proc->apvts, prefix + "sendEff", (float) v); };
+        sendDelay.onValueChanged  = [proc, prefix, this](double v) { writeParam(proc->apvts, prefix + "sendDly", (float) v); };
+        sendReverb.onValueChanged = [proc, prefix, this](double v) { writeParam(proc->apvts, prefix + "sendRev", (float) v); };
+        holdGestureWhileDragging(sendEffect.getSlider(), proc->apvts, prefix + "sendEff");
+        holdGestureWhileDragging(sendDelay.getSlider(),  proc->apvts, prefix + "sendDly");
+        holdGestureWhileDragging(sendReverb.getSlider(), proc->apvts, prefix + "sendRev");
         if (hasOutputBus())
         {
             // A product with group buses stores the choice in "bus" (0 = Main, 1.. = a bus); the others in "outBus".
@@ -89,8 +109,7 @@ void MixerChannel::bindChannel(MixerEngine::ChannelState& state, std::atomic<flo
             outBusBox.setSelectedId((limits_.buses > 0 ? state.busAssign : state.outputBus) + 1, juce::dontSendNotification);
             outBusBox.onChange = [proc, prefix, outId, this] {
                 const int id = outBusBox.getSelectedId();   // 1 = Main, then the buses (or Out 1..8)
-                if (auto* p = proc->apvts.getParameter(prefix + outId))
-                    p->setValueNotifyingHost(p->convertTo0to1((float)(id - 1)));
+                writeParam(proc->apvts, prefix + outId, (float) (id - 1));
                 if (onStatusUpdate) onStatusUpdate(channelName + " Out", outBusBox.getText(), channelColour);
             };
         }
@@ -177,14 +196,12 @@ void MixerChannel::bindMaster(MixerEngine& engine, ProcessorBase* proc)
     {
         fader.onValueChange = [proc, this] {
             auto v = (float)fader.getValue();
-            if (auto* p = proc->apvts.getParameter("mstr_lvl"))
-                p->setValueNotifyingHost(p->convertTo0to1(v));
+            writeParam(proc->apvts, "mstr_lvl", v);
             updateDbLabel(v);
         };
-        panKnob.onValueChanged = [proc](double v) {
-            if (auto* p = proc->apvts.getParameter("mstr_pan"))
-                p->setValueNotifyingHost(p->convertTo0to1((float)v));
-        };
+        panKnob.onValueChanged = [proc, this](double v) { writeParam(proc->apvts, "mstr_pan", (float) v); };
+        holdGestureWhileDragging(fader, proc->apvts, "mstr_lvl");
+        holdGestureWhileDragging(panKnob.getSlider(), proc->apvts, "mstr_pan");
     }
     else
     {
@@ -196,8 +213,7 @@ void MixerChannel::bindMaster(MixerEngine& engine, ProcessorBase* proc)
         panKnob.onValueChanged = [&engine](double v) { engine.masterPan.store((float)v, std::memory_order_relaxed); };
     }
 
-    vuMeter.getLevel  = [&engine] { return engine.masterPeakL.load(); };
-    vuMeter.getLevelR = [&engine] { return engine.masterPeakR.load(); };
+    bindClientMeter(engine.masterHold);
     updateDbLabel(engine.masterLevel.load(std::memory_order_relaxed));
 }
 
@@ -209,19 +225,15 @@ void MixerChannel::bindReturnSends(juce::AudioProcessorValueTreeState& apvts,
     {
         if (auto* raw = apvts.getRawParameterValue(dlySendParam))
             sendDelay.setValue(*raw, juce::dontSendNotification);
-        sendDelay.onValueChanged = [&apvts, dlySendParam](double v) {
-            if (auto* p = apvts.getParameter(dlySendParam))
-                p->setValueNotifyingHost(p->convertTo0to1((float)v));
-        };
+        sendDelay.onValueChanged = [&apvts, dlySendParam, this](double v) { writeParam(apvts, dlySendParam, (float) v); };
+        holdGestureWhileDragging(sendDelay.getSlider(), apvts, dlySendParam);
     }
     if (revSendParam.isNotEmpty())
     {
         if (auto* raw = apvts.getRawParameterValue(revSendParam))
             sendReverb.setValue(*raw, juce::dontSendNotification);
-        sendReverb.onValueChanged = [&apvts, revSendParam](double v) {
-            if (auto* p = apvts.getParameter(revSendParam))
-                p->setValueNotifyingHost(p->convertTo0to1((float)v));
-        };
+        sendReverb.onValueChanged = [&apvts, revSendParam, this](double v) { writeParam(apvts, revSendParam, (float) v); };
+        holdGestureWhileDragging(sendReverb.getSlider(), apvts, revSendParam);
     }
 }
 

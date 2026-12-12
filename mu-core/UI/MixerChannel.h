@@ -102,6 +102,8 @@ public:
     void bindClientMeter(const std::atomic<float>& peak);
     // Stereo form: left and right peaks drive the two bars.
     void bindClientMeter(const std::atomic<float>& peakL, const std::atomic<float>& peakR);
+    // The mixer's form: the meter takes the largest peak since its last frame, so nothing between two frames is missed.
+    void bindClientMeter(MixerEngine::MeterHold& hold);
     KnobWithLabel& getClientEqKnob(ClientEq band) { return clientEq[(size_t) band]; }
     // Fader readout: one decimal, no unit ("0.0", "-6.0", "+3.5", "-inf").
     static juce::String formatClientDb(float linearLevel);
@@ -147,6 +149,11 @@ private:
 
     // Shared by bindChannel / bindReturn: level, pan, mute, solo + sidechain controls.
     void bindStripToApvts(ProcessorBase* proc, const juce::String& prefix);
+    // A user edit reaches the host inside a change gesture (its automation write and undo need one): a slider drag holds
+    // one open for its whole length, any other edit (a click, the wheel, a typed value) makes its own.
+    juce::String openGestureId;
+    void writeParam(juce::AudioProcessorValueTreeState& apvts, const juce::String& id, float actual);
+    void holdGestureWhileDragging(juce::Slider& slider, juce::AudioProcessorValueTreeState& apvts, const juce::String& id);
     template <typename State> void bindStripToState(State& state);
 
     using Id = MuLookAndFeel::ColourIds;

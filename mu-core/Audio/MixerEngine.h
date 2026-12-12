@@ -238,6 +238,22 @@ public:
     mu_core::FlatArray<std::atomic<float>> channelPeaksL, channelPeaksR;
     std::atomic<float> returnPeaksL[3], returnPeaksR[3];
     std::atomic<float> masterPeakL, masterPeakR;
+    // The largest left / right peak since the meter last looked: the audio thread raises it every block and the meter takes
+    // it (exchange to 0) at its own frame rate, so a transient or an over between two meter frames still shows. The per-block
+    // peaks above are unchanged (tests and diagnostics read them).
+    struct MeterHold
+    {
+        std::atomic<float> l { 0.0f }, r { 0.0f };
+        void raise(float pl, float pr) noexcept
+        {
+            if (! (pl <= l.load(std::memory_order_relaxed))) l.store(pl, std::memory_order_relaxed);
+            if (! (pr <= r.load(std::memory_order_relaxed))) r.store(pr, std::memory_order_relaxed);
+        }
+        float takeL() noexcept { return l.exchange(0.0f, std::memory_order_relaxed); }
+        float takeR() noexcept { return r.exchange(0.0f, std::memory_order_relaxed); }
+    };
+    mu_core::FlatArray<MeterHold> channelHold, busHold;
+    MeterHold returnHold[3], masterHold;
     // Per-channel peak gain-reduction (0 = no duck, 1 = full duck), written each block.
     mu_core::FlatArray<std::atomic<float>> sidechainGR;
     // Per-return peak gain-reduction for sidechain ducking.
@@ -353,6 +369,8 @@ public:
         swapF(channelPeaksL[i], channelPeaksL[j]);
         swapF(channelPeaksR[i], channelPeaksR[j]);
         swapF(sidechainGR[i],   sidechainGR[j]);
+        swapF(channelHold[i].l, channelHold[j].l);
+        swapF(channelHold[i].r, channelHold[j].r);
         swapB(scEnvResetRequest[i], scEnvResetRequest[j]);
     }
 
@@ -491,7 +509,8 @@ private:
     // Publish a buffer's combined, left and right peaks / silence them. A mono buffer reports its one
     // channel as both sides.
     static void storePeak(const juce::AudioBuffer<float>& buf, int numSamples,
-                          std::atomic<float>& both, std::atomic<float>& left, std::atomic<float>& right);
+                          std::atomic<float>& both, std::atomic<float>& left, std::atomic<float>& right,
+                          MeterHold* hold = nullptr);
     static void clearPeak(std::atomic<float>& both, std::atomic<float>& left, std::atomic<float>& right);
     static bool  hasSignal(const juce::AudioBuffer<float>& buf, int numSamples);
     static void  applyPanGain(juce::AudioBuffer<float>& buf,

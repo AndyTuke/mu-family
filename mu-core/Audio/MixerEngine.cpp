@@ -17,6 +17,8 @@ MixerEngine::MixerEngine(const mu_limits::ProcessorLimits& limits)
     channelPeaks.reset(numChannels);
     channelPeaksL.reset(numChannels);
     channelPeaksR.reset(numChannels);
+    channelHold.reset(numChannels);
+    busHold.reset(numBuses);
     sidechainGR.reset(numChannels);
     scEnv.reset(numChannels);
     scEnvResetRequest.reset(numChannels);
@@ -94,7 +96,8 @@ float MixerEngine::peakOf(const juce::AudioBuffer<float>& buf, int numSamples)
 }
 
 void MixerEngine::storePeak(const juce::AudioBuffer<float>& buf, int numSamples,
-                            std::atomic<float>& both, std::atomic<float>& left, std::atomic<float>& right)
+                            std::atomic<float>& both, std::atomic<float>& left, std::atomic<float>& right,
+                            MeterHold* hold)
 {
     const int   chans = buf.getNumChannels();
     const float pl    = chans > 0 ? buf.getMagnitude(0, 0, numSamples) : 0.0f;
@@ -106,6 +109,7 @@ void MixerEngine::storePeak(const juce::AudioBuffer<float>& buf, int numSamples,
     both .store(all);
     left .store(pl);
     right.store(pr);
+    if (hold != nullptr) hold->raise(pl, pr);
 }
 
 void MixerEngine::clearPeak(std::atomic<float>& both, std::atomic<float>& left, std::atomic<float>& right)
@@ -123,6 +127,20 @@ bool MixerEngine::hasSignal(const juce::AudioBuffer<float>& buf, int numSamples)
         if (! (buf.getMagnitude(c, 0, numSamples) <= 1e-9f))
             return true;
     return false;
+}
+
+// True when every sample is a finite number: adding x * 0 gives NaN for a NaN or infinite x and exactly zero otherwise, so one
+// branch-free pass per channel tells.
+static bool allFinite(const juce::AudioBuffer<float>& buf, int numSamples) noexcept
+{
+    float probe = 0.0f;
+    for (int c = 0; c < buf.getNumChannels(); ++c)
+    {
+        const float* p = buf.getReadPointer(c);
+        for (int i = 0; i < numSamples; ++i)
+            probe += p[i] * 0.0f;
+    }
+    return std::isfinite(probe);
 }
 
 void MixerEngine::addSendsRamped(const juce::AudioBuffer<float>& src, int numOutCh, int numSamples, GainRamp& ramp,
@@ -408,7 +426,7 @@ void MixerEngine::processBlock(juce::AudioBuffer<float>&    output,
 
         applyPanGainRamped(buf, hardMute ? 0.0f : ch.level.load(std::memory_order_relaxed),
                                 ChannelState::effective(ch.pan, ch.panMod), numSamples, ramp);
-        storePeak(buf, numSamples, channelPeaks[r], channelPeaksL[r], channelPeaksR[r]);
+        storePeak(buf, numSamples, channelPeaks[r], channelPeaksL[r], channelPeaksR[r], &channelHold[r]);
 
         const int bus = chOut[r];  // 0 = master, 1..8 = direct out (the block's snapshot)
         if (bus == 0)
@@ -438,7 +456,8 @@ void MixerEngine::processBlock(juce::AudioBuffer<float>&    output,
             // Direct out — bypass master mix and FX sends. If the requested bus isn't
             // active in the current host layout, fall through silently (channel is muted).
             const int idx = bus - 1;
-            if (directOuts != nullptr && (*directOuts)[(size_t) idx] != nullptr)
+            // A non-finite block never reaches the DAW: the master's containment below does not see a direct out.
+            if (directOuts != nullptr && (*directOuts)[(size_t) idx] != nullptr && allFinite(buf, numSamples))
             {
                 auto* outBuf = (*directOuts)[(size_t) idx];
                 const int dstChans = juce::jmin(outBuf->getNumChannels(), buf.getNumChannels());
@@ -518,7 +537,7 @@ void MixerEngine::processBlock(juce::AudioBuffer<float>&    output,
 
         applyPanGainRamped(buf, busAudible[b] ? bus.level.load(std::memory_order_relaxed) : 0.0f,
                                 ChannelState::effective(bus.pan, bus.panMod), numSamples, busGain);
-        storePeak(buf, numSamples, busPeaks[b], busPeaksL[b], busPeaksR[b]);
+        storePeak(buf, numSamples, busPeaks[b], busPeaksL[b], busPeaksR[b], &busHold[b]);
 
         if (! returnSoloHeld)
             for (int c = 0; c < numOutCh; ++c)
@@ -549,7 +568,7 @@ void MixerEngine::processBlock(juce::AudioBuffer<float>&    output,
     // If fxReturnsOut is provided (bus 9), each post-fader FX return is also added there.
     auto fanOutToFxReturns = [&](const juce::AudioBuffer<float>& src)
     {
-        if (fxReturnsOut == nullptr) return;
+        if (fxReturnsOut == nullptr || ! allFinite(src, numSamples)) return;   // the master's containment comes later
         const int dstChans = juce::jmin(fxReturnsOut->getNumChannels(), src.getNumChannels());
         for (int c = 0; c < dstChans; ++c)
             fxReturnsOut->addFrom(c, 0, src, c, 0, numSamples);
@@ -630,7 +649,7 @@ void MixerEngine::processBlock(juce::AudioBuffer<float>&    output,
 
         applyPanGainRamped(retBuf, audible ? ret.level.load(std::memory_order_relaxed) : 0.0f,
                                    ret.pan.load(std::memory_order_relaxed), numSamples, gain);
-        storePeak(retBuf, numSamples, returnPeaks[ri], returnPeaksL[ri], returnPeaksR[ri]);
+        storePeak(retBuf, numSamples, returnPeaks[ri], returnPeaksL[ri], returnPeaksR[ri], &returnHold[ri]);
         for (int c = 0; c < numOutCh; ++c)
             output.addFrom(c, 0, retBuf, c, 0, numSamples);
         fanOutToFxReturns(retBuf);
@@ -666,14 +685,7 @@ void MixerEngine::processBlock(juce::AudioBuffer<float>&    output,
     // NaN or infinite and exactly zero otherwise (one cheap pass, no branch per sample). On a hit the block is
     // silenced and the master-bus state that can hold the poison is cleared; a strip's own engine state is
     // not reachable from here.
-    float probe = 0.0f;
-    for (int c = 0; c < output.getNumChannels(); ++c)
-    {
-        const float* p = output.getReadPointer(c);
-        for (int i = 0; i < numSamples; ++i)
-            probe += p[i] * 0.0f;
-    }
-    if (! std::isfinite(probe))
+    if (! allFinite(output, numSamples))
     {
         output.clear(0, numSamples);
         fxChain.resetState();
@@ -690,5 +702,5 @@ void MixerEngine::processBlock(juce::AudioBuffer<float>&    output,
         nonFiniteBlocks.fetch_add(1, std::memory_order_relaxed);
     }
 
-    storePeak(output, numSamples, masterPeak, masterPeakL, masterPeakR);
+    storePeak(output, numSamples, masterPeak, masterPeakL, masterPeakR, &masterHold);
 }
