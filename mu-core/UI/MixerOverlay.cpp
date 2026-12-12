@@ -1,4 +1,5 @@
 #include "MixerOverlay.h"
+#include "Components/RowLayout.h"
 #include "Audio/FX/Slots/FXAlgorithmDef.h"
 #include "Audio/FX/Slots/EffectSlot.h"
 
@@ -685,13 +686,11 @@ void MixerOverlay::resized()
     const int w        = getWidth();
     const int fxAreaH  = s(MuLookAndFeel::kMixerFXAreaH);
     const int fxRowH   = s(MuLookAndFeel::kMixerFXRowH);
-    // Strip height takes whatever the overlay has left under the header and FX rows, so banners that
-    // shorten the overlay never push the Reverb row off the bottom (fader absorbs the difference).
+    // Strip height takes whatever the overlay has left under the header and FX rows: a taller window gives the
+    // faders the extra height, and banners that shorten the overlay never push the Reverb row off the bottom.
     const int hdrH0    = s(kHeaderH);
-    const int stripH   = juce::jmin(s(MuLookAndFeel::kMixerStripH),
-                                    juce::jmax(s(MuLookAndFeel::kMixerStripH) / 2, getHeight() - hdrH0 - fxAreaH));
-    const int chanW    = s(MuLookAndFeel::kMixerChanW);
-    const int masterTotalW = s(MuLookAndFeel::kMixerMasterTotalW);
+    const int stripH   = juce::jmax(s(MuLookAndFeel::kMixerStripH) / 2, getHeight() - hdrH0 - fxAreaH);
+    int       chanW    = s(MuLookAndFeel::kMixerChanW);
     const int hdrH     = s(kHeaderH);
     const int fxPad    = s(kFXPad);
     const int fxGap    = s(kFXGap);
@@ -735,17 +734,37 @@ void MixerOverlay::resized()
         busInsertPanels[b]->setVisible(busPage);
     }
 
+    // Width sharing (design-ui-family §5, mixer ruling): every shown strip (channels and returns, or the bus strips,
+    // and the Master last) gets its natural width plus an equal share of the spare, the remainder to the Master.
+    // The label panel, gaps, dividers and insert columns keep their natural widths.
+    const int insertW  = s(MuLookAndFeel::kMixerInsertPanelW);
+    const int masterW  = s(MuLookAndFeel::kMixerMasterW);
+    const int numBuses = (int) busStrips.size();
+    std::vector<int> natural;
+    int fixedW = labelPanelW + insertW;
+    if (busPage)
+    {
+        // Each bus strip's natural width is the standard-window form of MuLookAndFeel::kMixerBusStripW.
+        const int busW = juce::jmax(chanW, s(MuLookAndFeel::kMixerBusStripW));
+        natural.assign((size_t) numBuses, busW);
+        fixedW += numBuses * (insertW + divW);
+    }
+    else
+    {
+        natural.assign((size_t) (shownCount + 3), chanW);
+        fixedW += juce::jmax(0, shownCount - 1) * chanGap + 2 * divW;
+    }
+    natural.push_back(masterW);
+    const auto shared = mu_ui::shareRowWidth({ 0, 0, juce::jmax(0, w - fixedW), 1 }, natural, 0);
+    auto widthOf = [&shared](size_t i) { return shared[i].getWidth(); };
+
     int x = labelPanelW;
     if (busPage)
     {
         // One unit per bus: the strip and its insert column, a divider after each (the last one before the Master).
-        // The strip takes what the units' insert columns leave, never less than a channel strip. This is the live
-        // form of MuLookAndFeel::kMixerBusStripW (same formula at the actual window width, so it stretches).
-        const int numBuses = (int) busStrips.size();
-        const int insertW  = s(MuLookAndFeel::kMixerInsertPanelW);
-        const int busW     = juce::jmax(chanW, (w - labelPanelW - masterTotalW - numBuses * divW) / juce::jmax(1, numBuses) - insertW);
         for (int b = 0; b < numBuses; ++b)
         {
+            const int busW = widthOf((size_t) b);
             busStrips[(size_t) b]->setBounds(x, hdrH, busW, stripH);          x += busW;
             busInsertPanels[(size_t) b]->setBounds(x, hdrH, insertW, stripH); x += insertW;
             dividerXs.push_back(x);
@@ -754,6 +773,9 @@ void MixerOverlay::resized()
     }
     else
     {
+        // The channels of the shown page, then a divider, the three returns and another divider.
+        chanW     = widthOf(0);
+        lastChanW = chanW;
         int placed = 0;
         for (int i = 0; i < (int)rhythmChannels.size(); ++i)
         {
@@ -772,10 +794,10 @@ void MixerOverlay::resized()
         dividerXs.push_back(x);
         x += divW;
     }
-    const int masterActualW = juce::jmax(masterTotalW, w - x);
-    const int insertW       = s(MuLookAndFeel::kMixerInsertPanelW);
-    masterChannel.setBounds(x, hdrH, masterActualW - insertW, stripH);
-    masterInsertPanel.setBounds(x + masterActualW - insertW, hdrH, insertW, stripH);
+    // The Master takes its share (and the remainder, so it meets the right edge); its insert column is pinned right.
+    const int masterStripW = juce::jmax(widthOf(shared.size() - 1), w - x - insertW);
+    masterChannel.setBounds(x, hdrH, masterStripW, stripH);
+    masterInsertPanel.setBounds(x + masterStripW, hdrH, insertW, stripH);
 
     // FX rows below the channel strips. Metal style: each row in a raised box inset clear of
     // the rack panel's corner screws, the row's own content moved in clear of the box's screws.
@@ -792,11 +814,18 @@ void MixerOverlay::resized()
         box = { rowX, fy, rowW, fxRowH };
         fy += fxRowH + fxGap;
     }
-    const int fxHeaderW = s(FXRow::kHeaderWidth);
-    effectRow.setBounds(fxRowBoxR[0].reduced(inX, inY));
-    echoRow  .setBounds(fxRowBoxR[0].reduced(inX, inY).withTrimmedLeft(fxHeaderW));
-    delayRow .setBounds(fxRowBoxR[1].reduced(inX, inY));
-    reverbRow.setBounds(fxRowBoxR[2].reduced(inX, inY));
+    // The boxes span the window; each row's content keeps its standard width, centred in its box (offset 0 at
+    // the standard window).
+    const int fxHeaderW  = s(FXRow::kHeaderWidth);
+    const int stdContentW = s(MuLookAndFeel::kMixerOverlayW) - 2 * rowX - 2 * inX;
+    auto content = [&](juce::Rectangle<int> box)
+    {
+        return mu_ui::centreBlock(box.reduced(inX, inY), juce::jmin(stdContentW, box.getWidth() - 2 * inX));
+    };
+    effectRow.setBounds(content(fxRowBoxR[0]));
+    echoRow  .setBounds(content(fxRowBoxR[0]).withTrimmedLeft(fxHeaderW));
+    delayRow .setBounds(content(fxRowBoxR[1]));
+    reverbRow.setBounds(content(fxRowBoxR[2]));
 }
 
 void MixerOverlay::propagateMeterMode(VUMeter::MeterMode m)

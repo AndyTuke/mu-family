@@ -207,6 +207,8 @@ private:
                                              || channelType == Type::DelayReturn; }
     bool isClient()            const { return channelType == Type::Client; }
     bool hasMuteSolo()         const { return channelType != Type::Master; }
+    // The strip's width at the standard window; in a wider strip the selectors and mute/solo keep it, centred.
+    int  naturalStripWidth() const;
     bool hasSidechainControls() const { return channelType == Type::Channel
                                              || channelType == Type::Bus
                                              || channelType == Type::EffectReturn

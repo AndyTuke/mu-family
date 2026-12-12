@@ -300,16 +300,17 @@ void DelayRow::paint(juce::Graphics& g)
 
     if (showHeader)
     {
-        const int nameX = kPad + kToggleW + kPad;
-        g.setFont(MuLookAndFeel::uiFont(11.0f));
+        // The name slot just right of the On button, at the same scale as the controls resized() places.
+        const juce::Rectangle<int> nameR { mu_ui::s(kPad + kToggleW + kPad), 0, mu_ui::s(kNameW), getHeight() };
+        g.setFont(MuLookAndFeel::uiFont(mu_ui::sf(11.0f)));
         if (metal)
-            MuLookAndFeel::drawEngravedText(g, "Delay", { nameX, 0, kNameW, getHeight() },
+            MuLookAndFeel::drawEngravedText(g, "Delay", nameR,
                                             juce::Justification::centredLeft,
                                             MuLookAndFeel::colour(MuLookAndFeel::labelText), false);
         else
         {
             g.setColour(MuLookAndFeel::colour(MuLookAndFeel::labelText));
-            g.drawText("Delay", nameX, 0, kNameW, getHeight(), juce::Justification::centredLeft);
+            g.drawText("Delay", nameR, juce::Justification::centredLeft);
         }
     }
 

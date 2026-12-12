@@ -198,6 +198,24 @@ void MixerChannel::resized()
     layoutFaderAndButtons(stripW, faderY);
 }
 
+int MixerChannel::naturalStripWidth() const
+{
+    using mu_ui::s;
+    switch (channelType)
+    {
+        case Type::Master: return s(MuLookAndFeel::kMixerMasterW);
+        case Type::Bus:    return s(MuLookAndFeel::kMixerBusStripW);
+        default:           return s(MuLookAndFeel::kMixerChanW);
+    }
+}
+
+// The selectors and mute/solo pair keep the standard strip width, centred in a wider strip.
+static juce::Rectangle<int> centredCap(int stripW, int naturalW, int y, int h)
+{
+    const int cw = juce::jmin(stripW, naturalW);
+    return { (stripW - cw) / 2, y, cw, h };
+}
+
 // The sidechain section: source selector, amount, attack / release. Its slot is reserved on
 // every strip so the sections below align across the mixer. Returns the slot's height.
 int MixerChannel::layoutSidechain(int stripW, int nameBottom)
@@ -222,7 +240,7 @@ int MixerChannel::layoutSidechain(int stripW, int nameBottom)
         const int scAmtAbsY = nameBottom + s(kScSrcH);
         const int scEnvAbsY = scAmtAbsY + s(kScAmtH);
 
-        scSourceBox.setBounds(0, nameBottom, stripW, s(kScSrcH));
+        scSourceBox.setBounds(centredCap(stripW, naturalStripWidth(), nameBottom, s(kScSrcH)));
         scAmount   .setBounds(s3X, scAmtAbsY, s3W, s3H);
         scAttack .setBounds(envStartX,        scEnvAbsY, s4W, s4H);
         scRelease.setBounds(envStartX + s4W,  scEnvAbsY, s4W, s4H);
@@ -295,7 +313,7 @@ void MixerChannel::layoutFaderAndButtons(int stripW, int faderY)
 
     outBusBox.setVisible(hasOutputBus());
     if (hasOutputBus())
-        outBusBox.setBounds(0, busY, stripW, s(kOutBusH));
+        outBusBox.setBounds(centredCap(stripW, naturalStripWidth(), busY, s(kOutBusH)));
 
     dbLabel.setBounds(0, dbY, stripW, s(kDbH));
 
@@ -303,9 +321,10 @@ void MixerChannel::layoutFaderAndButtons(int stripW, int faderY)
     soloBtn.setVisible(hasMuteSolo());
     if (hasMuteSolo())
     {
-        const int hw = stripW / 2;
-        muteBtn.setBounds(0,  muteY, hw,          s(kButtonH));
-        soloBtn.setBounds(hw, muteY, stripW - hw, s(kButtonH));
+        const auto pair = centredCap(stripW, naturalStripWidth(), muteY, s(kButtonH));
+        const int hw = pair.getWidth() / 2;
+        muteBtn.setBounds(pair.withWidth(hw));
+        soloBtn.setBounds(pair.withTrimmedLeft(hw));
     }
 
     faderPaneBounds = { 1, faderY - 2, stripW - 2, h - faderY + 1 };

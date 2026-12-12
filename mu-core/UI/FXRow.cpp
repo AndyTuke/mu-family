@@ -138,11 +138,12 @@ void FXRow::paint(juce::Graphics& g)
 {
     // Metal style: the row sits in a raised box the mixer paints behind it, its name engraved.
     const bool metal = MuLookAndFeel::isMetal(*this);
-    const int  nameX = kPadding + kToggleW + kPadding;
-    g.setFont(MuLookAndFeel::uiFont(11.0f));
+    // The name slot just right of the On button, at the same scale as the controls resized() places.
+    const juce::Rectangle<int> nameR { mu_ui::s(kPadding + kToggleW + kPadding), 0, mu_ui::s(kNameW), getHeight() };
+    g.setFont(MuLookAndFeel::uiFont(mu_ui::sf(11.0f)));
     if (metal)
     {
-        MuLookAndFeel::drawEngravedText(g, slotName, { nameX, 0, kNameW, getHeight() },
+        MuLookAndFeel::drawEngravedText(g, slotName, nameR,
                                         juce::Justification::centredLeft,
                                         MuLookAndFeel::colour(MuLookAndFeel::labelText), false);
     }
@@ -155,7 +156,7 @@ void FXRow::paint(juce::Graphics& g)
         g.drawLine(0.0f, static_cast<float>(getHeight() - 1),
                    static_cast<float>(getWidth()), static_cast<float>(getHeight() - 1), 0.5f);
         g.setColour(MuLookAndFeel::colour(MuLookAndFeel::labelText));
-        g.drawText(slotName, nameX, 0, kNameW, getHeight(), juce::Justification::centredLeft);
+        g.drawText(slotName, nameR, juce::Justification::centredLeft);
     }
 
     // Dim overlay when disabled
