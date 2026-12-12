@@ -98,7 +98,9 @@ public:
                        tag + ": two children overlap (" + juce::String((int) i) + ", " + juce::String((int) j) + ")");
     }
 
-    void checkLayout(float scale)
+    // Resizes the window to `widthFactor` x `heightFactor` of the design size (at the Medium UI size)
+    // and checks the scale the chrome derives from it, then the layout at that scale.
+    void checkLayout(float widthFactor, float heightFactor, float expectedScale)
     {
         using LF = MuLookAndFeel;
         using mu_ui::s;
@@ -106,9 +108,12 @@ public:
         Rig rig;
         expect(rig.ok, "bus failed");
         auto& w = *rig.window;
-        mu_ui::scale = scale;   // the chrome applies the stored scale at construction; test the others by hand
-        w.setSize(s(LF::kWindowWidth), s(LF::kWindowHeight));
-        const juce::String tag = "scale " + juce::String(scale, 2);
+        const juce::String tag = "window " + juce::String(widthFactor, 2) + " x " + juce::String(heightFactor, 2);
+        expectEquals(w.getBackend().getUiScale(), mu_core::ShellBackend::kUiScaleMedium);
+        // Round up, so float error never drops the fit just under a 5 % step.
+        w.setSize((int) std::ceil((float) LF::kWindowWidth * widthFactor),
+                  (int) std::ceil((float) LF::kWindowHeight * heightFactor));
+        expectWithinAbsoluteError(mu_ui::scale, expectedScale, 0.001f);
 
         auto& mixer = w.getMixer();
         auto& scenes = w.getScenes();
@@ -116,10 +121,10 @@ public:
         expect(page != nullptr && scenes.getParentComponent() == page, tag + ": both panels in the main page");
         if (page == nullptr) return;
 
-        // The main area is the window less the bar and the status bar; the two panels fill it.
-        const int mainH = s(LF::kWindowHeight) - s(LF::kTransportBarH) - s(LF::kStatusBarH);
+        // The main area is the window less the bar and the status bar; the page fills it and the two panels fill the page.
+        const int mainH = w.getHeight() - s(LF::kTransportBarH) - s(LF::kStatusBarH);
         expectEquals(page->getHeight(), mainH);
-        expectEquals(page->getWidth(), s(LF::kWindowWidth));
+        expectEquals(page->getWidth(), w.getWidth());
         expectEquals(mixer.getHeight() + scenes.getHeight(), mainH);
         expectEquals(scenes.getHeight(), s(ScenesPanel::kScenesPanelH));
         expectEquals(mixer.getBottom(), scenes.getY());
@@ -152,7 +157,8 @@ public:
             checkChildren(mixer.getStrip(i), tag + " strip " + juce::String(i + 1));
         checkChildren(w.getChrome().getTransportBar(), tag + " bar");
 
-        if (scale == 1.0f)
+        // At the design size the Medium layout keeps its exact pixel sizes.
+        if (widthFactor == 1.0f && heightFactor == 1.0f)
         {
             expectEquals(mixer.getHeight(), 662);
             expectEquals(scenes.getHeight(), 152);
@@ -176,10 +182,30 @@ public:
             expect(MuLookAndFeel::hasScrews(w), "screws");
         }
 
-        beginTest("layout fits at Small, Medium and Large");
-        checkLayout(0.85f);
-        checkLayout(1.0f);
-        checkLayout(1.15f);
+        // The chrome derives the scale from the window: the largest 5 % step that fits both ways,
+        // never below the UI-size setting (Medium here), and the page fills whatever is left over.
+        beginTest("a resized window picks its scale and the layout fits");
+        checkLayout(1.0f, 1.0f, 1.0f);     // the design size
+        checkLayout(1.15f, 1.15f, 1.15f);  // a step between Medium and Large
+        checkLayout(1.25f, 1.25f, 1.25f);  // the Large size
+        checkLayout(1.5f, 1.5f, 1.5f);     // well past Large
+        checkLayout(1.5f, 1.2f, 1.2f);     // wider than tall: the height sets the scale, the page takes the width
+        checkLayout(1.12f, 1.12f, 1.1f);   // between steps: rounds down to the step that fits
+
+        beginTest("the window's minimum is the design size at the UI size, and a smaller window keeps that scale");
+        {
+            using LF = MuLookAndFeel;
+            ScaleGuard guard;
+            Rig rig;
+            expect(rig.ok, "bus failed");
+            auto& w = *rig.window;
+            expectEquals(w.getMinimumSize().x, LF::kWindowWidth);
+            expectEquals(w.getMinimumSize().y, LF::kWindowHeight);
+
+            // The host window enforces the minimum; the chrome alone still never scales below Medium.
+            w.setSize((LF::kWindowWidth * 9) / 10, (LF::kWindowHeight * 9) / 10);
+            expectWithinAbsoluteError(mu_ui::scale, 1.0f, 0.001f);
+        }
 
         beginTest("scene buttons recall on every press, including the selected one");
         {
