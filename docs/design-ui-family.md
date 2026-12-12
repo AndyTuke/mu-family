@@ -13,7 +13,7 @@ This document is the authoritative reference for the visual and interaction lang
 | **StatusBar-first feedback** | Parameter names + values go through the StatusBar (one consistent model — never a tooltip for a value). Tooltips are used **sparingly**, only as a one-line hint on icon-only buttons and a few non-obvious controls (layer reset/delete, modulator randomise, the bipolar curve slider) where there's no room for a label |
 | **Full words everywhere** | No label abbreviations. "Attack" not "ATK", "Frequency" not "Freq" |
 | **Controls are consistent** | Use the shared component library. Never build a one-off version of a standard control |
-| **Fixed-PX baseline** | Every layout dimension is a named Medium constant in `MuLookAndFeel.h` wrapped in `mu_ui::s()` at the call site. The global `mu_ui::scale` (default 1.0) is the single display-size switch — **Medium (1.0) and Large (1.25) only**, `ProcessorBase::kUiScaleMedium` / `kUiScaleLarge`; there is no Small (ruled 2026-10-12: at 0.75, the only scale that fits a 768 px laptop, 9 pt labels fall to 6.75 pt, so Small would trade fit for illegibility) — no per-component responsive math. The plugin window itself is non-resizable; size variants arrive as scale-factor presets, not user-draggable corners. |
+| **Fixed-PX baseline** | Every layout dimension is a named Medium constant in `MuLookAndFeel.h` wrapped in `mu_ui::s()` at the call site. The global `mu_ui::scale` (default 1.0) is the single display-size switch — **Medium (1.0) and Large (1.25) only**, `ProcessorBase::kUiScaleMedium` / `kUiScaleLarge`; there is no Small (ruled 2026-10-12: at 0.75, the only scale that fits a 768 px laptop, 9 pt labels fall to 6.75 pt, so Small would trade fit for illegibility) — no per-component responsive math. The window is resizable (2026-12): the UI-size setting is its minimum, the whole UI scales evenly with the window and each band's flexible area takes the leftover width or height; see §5 "Resizable window: scale plus stretch". |
 
 ---
 
@@ -237,6 +237,30 @@ Every control and UI item must fit inside the panel space available to it: nothi
 - **Never fix overflow by shrinking a control below its standard size or by a per-product constant.** Fix it by layout: regroup, flow into columns, move the item, or (last resort, only for open-ended content such as lists) scroll. Fixed-content pages (settings, dialogs) never scroll.
 - **Text that can be long** (paths, preset names) is ellipsised in a fixed width; a hint is either given the room it needs on its own line or shortened.
 - **Review checklist item.** Every UI ruling and every UI review checks: (1) the budget is stated, (2) the sum fits with `kPad` spare, (3) it still fits for the worst-case product / mode (standalone vs plugin, every optional section present), (4) hidden-but-reserved rows are counted. A ruling that fails this is not issued.
+
+### Resizable window: scale plus stretch (ruled 2026-12-12)
+
+Every shell app's window is resizable, and a standalone has full screen (F11, Esc leaves). The UI-size setting (Medium or Large) is the window's minimum. `ShellChrome` sets one even scale, `min(w / 1170, h / 870)` in 5 % steps and never below the setting, so every token grows together through `mu_ui::s()`; the scale never stretches one axis. What the scale leaves over (a wide or a tall window) is taken by the layouts, so **no band ever leaves empty metal at its edge**. Height: the per-layer stack gives spare height to the modulator panel, as for a banner (see "Per-layer panel stack"). Width, in every band, by this order:
+
+1. **An open-ended element takes all the spare width** where a band has one: a step or gate grid, an accent pattern, a `ParamKnobGrid`, an envelope editor, a list. mu-On's voice grid and Steps box and mu-Toni's Appergater accent pattern already do.
+2. **Otherwise the band's boxes share it equally** (justify the boxes): each box is its natural Medium width (from tokens, through `s()`) plus an equal share of the spare, the integer remainder going to the last box; the `kVoiceDivW` gaps and the band's left and right insets stay as at Medium.
+3. **Inside a box wider than its natural width, the controls keep their standard size and pitch and are centred as one block.** Knob cells, column widths and gaps are never spread; the extra shows as even margin inside the box (as mu-On's Groove box centres Swing / Accent). A row inside a box that has its own open-ended item (a selector that already stretches, an accent pattern) follows rule 1 within the box instead.
+4. **Fixed-aspect elements do not take width.** A square or round display bound by the band's height (mu-Clid's circle) keeps its height-bound size at its edge; its neighbour takes the width.
+5. **A column pinned to a panel edge stays pinned** (mu-Clid's Legato / Mono switches at the Euclid panel's right); it is not a box and takes no share.
+
+At the standard window every rule gives exactly today's layout (spare = 0), so Medium and Large are unchanged. One shared helper does rule 2 for every product (`mu_ui::shareRowWidth(row, naturalWidths, gap)` returning the box rectangles; the existing mu-Toni source-row arithmetic lifted to `mu-core`), with rule 3's centring as its companion (`mu_ui::centreBlock(box, blockW)`); no product adds a width constant or its own copy. A component that paints its boxes or dividers from `constexpr` x positions takes them from the rectangles `resized()` computed instead.
+
+| Band | Rule | Result |
+|---|---|---|
+| mu-Clid circle / Euclid band | 4, then 2, 3, 5 | Circle panel stays `s(kCircleSize)` square at the left, Logic dropdown on it as now. `EuclideanPanel` gets the rest: its Euclid, Pad and Insert boxes share the panel's spare width equally (natural widths are today's Medium ones from `kEuclidInnerW`), each box's knobs and switches centred in it; the Legato / Mono column stays at the right edge. The panel computes its inner width from `getWidth()`, not `kEuclidInnerW` (shared with mu-Clid MIDI, which gets the same) |
+| mu-Clid voice band, mu-Toni voice band (`VoiceBand`) | 2, 3 | Pitch, Filter, Amp and Effects boxes share the spare equally in the band less `kLeftGap` at the left and today's right margin (`kVoiceInnerW - (kEffectsX + kEffectsW)`, 9) at the right; each `VoiceBandSection`'s cells and the Effects box's insert and three sends are offset as one block to the box's centre. The flat branch draws its dividers and plates from the same rectangles |
+| mu-Clid sample bar, MIDI Out section | 1 or 2 | The sample bar's name LCD is its open-ended item; MIDI Out follows the voice band rule |
+| mu-Toni source row | 2, 3 | Already shares spare equally (`layoutSourceRow`); move it onto the helper and centre each box's control block |
+| mu-Toni Appergater | 1 | Unchanged: the accent pattern takes the width |
+| mu-On engine and slot panels | 1 | Unchanged (the reference) |
+| mu-Tant, mu-Tilate, mu-Tronic slots | 1, else 2, 3 | Each band checked against the same order; no product exception |
+
+Do not: centre a whole band and leave metal at both edges; spread knob columns or gaps; enlarge one knob row or box only; widen the circle panel past its square; add a per-product spare-width constant.
 
 ### Settings page layout (`StandardSettingsOverlay`)
 
@@ -1032,6 +1056,7 @@ P2 (find out whether the images are already sharp; it defines `PixelCache`), the
 
 ## Design rulings
 
+- 2026-12-12 - Resizable windows: how do fixed-width bands (mu-Clid circle / Euclid and voice bands, mu-Toni voice band) use spare width at wide aspect ratios? One order for every band: an open-ended element takes it; else the boxes share it equally with their controls centred at standard pitch; fixed-aspect displays (the circle) and edge-pinned columns take none; never empty metal at a band edge, never spread knob columns. One mu-core helper (`shareRowWidth` + `centreBlock`). Changed §1 "Fixed-PX baseline", new §5 "Resizable window: scale plus stretch", mu-clid/design-ui.md "Root Layout".
 - 2026-12-12 - Review of the #1863 layout fixes. (1) `ParamKnobGrid` cell gap closes 6, 3, 0 scaled px only when the row would otherwise wrap a control out of the panel: accepted as a fallback (the knob label sits inside the cell width, so a 0 gap still leaves the knobs' own padding). (2) `kSidebarScrewedEdgeX` 11 to 6: accepted, still clear of the screws and wider than `kSidebarScrewedItemX`. (3) A knob label may be abbreviated (`Fdbk`, `F.Env`, `D.Time`) only where the cell width forces it; the status name and tooltip carry the full word ("Feedback"); the full-words principle otherwise stands. (4) Long wavetable names in the 62 px oscillator dropdown are ellipsised (the rule for text that can be long); the popup list and status bar show the full name; the ui-audit layout pass should treat a `DropdownSelect` ellipsis as expected. (5) Hidden labels use `setVisible(false)`, never zero bounds. Changed nothing else in the sections.
 
 - 2026-12-02 - Send Delay Tone and Ping-Pong controls: how and where? In the shared `DelayRow`, so the Echo row gets them too (same `DelaySlot`): a Size-1 `knobFxSend` "Tone" knob (500 Hz to 20 kHz log, default 20 kHz) after Feedback, Dirt before Spread, then a "Stereo" | "Ping-Pong" `SegmentControl` (`kDropdownW` x `kDropdownH`, status name "Stereo Mode") at the right; no text-button toggle. New §6 "DelayRow: send Delay and Echo".

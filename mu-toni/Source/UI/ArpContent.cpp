@@ -1,4 +1,5 @@
 #include "ArpContent.h"
+#include "UI/Components/RowLayout.h"
 
 #include <limits>
 
@@ -341,14 +342,10 @@ void ArpContent::layoutSourceRow(juce::Rectangle<int> row, int gap)
 {
     using mu_ui::s;
     const int pad = MuLookAndFeel::kSubPanelScrewClear;
-    int need[4], total = 0;
-    for (int i = 0; i < 4; ++i) { need[i] = s(sourceContentW(kSourceGroups[i]) + 2 * pad); total += need[i]; }
-    const int spare = juce::jmax(0, row.getWidth() - total - 3 * gap) / 4;
-    for (int i = 0; i < 4; ++i)
-    {
-        oscR[(size_t) i] = (i == 3) ? row : row.removeFromLeft(need[i] + spare);
-        if (i < 3) row.removeFromLeft(gap);
-    }
+    std::vector<int> need;
+    for (int i = 0; i < 4; ++i) need.push_back(s(sourceContentW(kSourceGroups[i]) + 2 * pad));
+    const auto boxes = mu_ui::shareRowWidth(row, need, gap);
+    for (int i = 0; i < 4; ++i) oscR[(size_t) i] = boxes[(size_t) i];
 }
 
 juce::Colour ArpContent::layerColour() const
@@ -365,6 +362,9 @@ void ArpContent::layoutBox(int group, juce::Rectangle<int> rect)
     // The title sits on a plate above the box and content keeps clear of the box's corner screws.
     auto inner = rect.reduced(s(LF::kSubPanelScrewClear), s(kBoxPad));
     inner.removeFromBottom(s(kLabelGap));   // keep control labels off the panel border
+    // A source box wider than its controls (a stretched window) centres them; the Appergater's pattern takes its spare.
+    if (group != G_ARP)
+        inner = mu_ui::centreBlock(inner, juce::jmin(inner.getWidth(), s(sourceContentW(group))));
 
     int nCombos = 0, nToggles = 0, nKnobs = 0;
     for (auto& c : combos)  if (c.group == group) ++nCombos;

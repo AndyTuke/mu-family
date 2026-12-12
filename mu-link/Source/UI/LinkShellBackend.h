@@ -161,6 +161,10 @@ public:
         if (onUiScaleChanged) onUiScaleChanged(scale);
     }
 
+    // The last windowed size, kept with the settings so the window reopens at it.
+    juce::Point<int> getWindowSize() const override { return windowSize; }
+    void setWindowSize(juce::Point<int> size) override { windowSize = size; saveSettings(); }
+
     // ─── Presets ─────────────────────────────────────────────────────────────
     juce::File   getPresetsDir()          const override { return rootDir.getChildFile("Presets"); }
     juce::String getFullPresetExtension() const override { return "muLink"; }
@@ -210,6 +214,7 @@ private:
             uiScale = std::clamp((float) xml->getDoubleAttribute("uiScale", (double) kUiScaleMedium), kUiScaleMedium, kUiScaleLarge);
             server.setSyncOffsetMs(std::clamp(xml->getIntAttribute("syncOffsetMs", 0), kSyncOffsetMinMs, kSyncOffsetMaxMs));
             latencyIndex = std::clamp(xml->getIntAttribute("latency", 1), 0, 2);
+            windowSize = { xml->getIntAttribute("windowW", 0), xml->getIntAttribute("windowH", 0) };
         }
     }
 
@@ -219,6 +224,11 @@ private:
         xml.setAttribute("uiScale", (double) uiScale);
         xml.setAttribute("syncOffsetMs", server.syncOffsetMs());
         xml.setAttribute("latency", latencyIndex);
+        if (windowSize.x > 0 && windowSize.y > 0)
+        {
+            xml.setAttribute("windowW", windowSize.x);
+            xml.setAttribute("windowH", windowSize.y);
+        }
         // Atomic write so a crash or lock mid-save never leaves a truncated settings file.
         mu_pp::replaceFileAtomically(settingsFile, xml.toString(),
                                      [](const juce::String& why) { juce::Logger::writeToLog("MuLink settings: " + why); });
@@ -232,6 +242,7 @@ private:
     double bpmRequested  = 120.0;
     int    nudge         = 0;
     float  uiScale       = kUiScaleMedium;
+    juce::Point<int> windowSize;   // the last windowed size; zero until the window first closes
     int    latencyIndex  = 1;   // Low / Normal / High: how far ahead each app renders (kept with the settings, not the presets)
 
     // Lamp bookkeeping, updated by the const state query.

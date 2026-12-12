@@ -215,13 +215,15 @@ void ShellChrome::enableResizing(std::function<void(int minW, int minH)> setLimi
 
 // The even scale for the current window: the largest that fits both ways, in 5 % steps so a drag
 // mostly relays out without restyling, and never below the UI-size setting. The layouts' flexible
-// areas take the width or height the scale leaves over.
+// areas take the width or height the scale leaves over. The scale is one value for the whole module,
+// so only a standalone (one window per process) follows its size; plug-in windows, of which a host
+// may open several, keep the UI-size setting and only stretch.
 void ShellChrome::updateScaleFromSize()
 {
     const float fit = juce::jmin((float) host.getWidth()  / (float) designW,
                                  (float) host.getHeight() / (float) designH);
     const float stepped = std::floor(fit * 20.0f + 0.001f) / 20.0f;
-    const float target  = juce::jmax(baseScale(), stepped);
+    const float target  = backend.isStandaloneApp() ? juce::jmax(baseScale(), stepped) : baseScale();
     if (std::abs(target - mu_ui::scale) < 0.001f) return;
     mu_ui::scale = target;
     host.sendLookAndFeelChange();   // fonts and styles re-read the scale

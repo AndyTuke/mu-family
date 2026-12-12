@@ -178,6 +178,19 @@ private:
     static constexpr int kModeColW     = kModeColPad * 2 + MuLookAndFeel::kSlideSwitchW;
     static constexpr int kModeSwGap    = MuLookAndFeel::kSpaceL;      // between the two switches
 
+    // Natural (Medium, unscaled) box widths in a row: [Euclid | gap | Pad | gap | Insert | Legato / Mono column].
+    static constexpr int kEucBlockW  = MuLookAndFeel::kKnobSize1W * 3 + kEucKnobGap * 2;
+    static constexpr int kPadColW    = (MuLookAndFeel::kEuclidInnerW - kOuterL - kOuter - kEucBlockW - kPadInsertGap - kModeColW) / 4;
+    static constexpr int kPadBoxX    = kOuterL + kEucBlockW + kPadInsertGap;
+    static constexpr int kPadPanelW  = kPadColW * 2 - kPadInsertGap / 2;
+    static constexpr int kInsBoxX    = kPadBoxX + kPadColW * 2 + kPadInsertGap / 2;
+    static constexpr int kInsPanelW  = MuLookAndFeel::kEuclidInnerW - kOuter - kModeColW - kInsBoxX;
+
+    // The three boxes of a row (scaled, x and width only) and the Legato / Mono column's x. In a panel wider
+    // than kEuclidInnerW the boxes share the spare width; the column stays at the right edge.
+    struct Columns { juce::Rectangle<int> euc, pad, ins; int modeX; };
+    Columns columns() const;
+
     void apvtsSet(const char* suffix, float v);
     void wireCallbacks();
     // Fit each ring's knob ranges to its current layout (step count, pad budget, insert

@@ -8,7 +8,7 @@ mu-link has no layers, so it has no sidebar and no per-layer panel. It is one wi
 
 | Item | Value |
 |---|---|
-| Content size | `kWindowWidth` x `kWindowHeight` = 1170 x 870 (the family standard, through `mu_ui::s()`); non-resizable; native title bar as today ("mu-link", "mu-link - Debug") |
+| Content size | `kWindowWidth` x `kWindowHeight` = 1170 x 870 (the family standard, through `mu_ui::s()`); the minimum of a resizable window (family scale-plus-stretch rule, [design-ui-family.md](../design-ui-family.md) §5); native title bar as today ("mu-link", "mu-link - Debug") |
 | TransportBar | top, `kTransportBarH` 36, full width |
 | StatusBar | bottom, `kStatusBarH` 20, full width |
 | Main area | 1170 x 814 (`kWindowWidth` x `kChannelPanelH`), no sidebar so the full width. mu-link has no licence, so no support link and no banner: the 774 worst case of the family doc does not apply |

@@ -9,15 +9,9 @@ RhythmPanel or MixerOverlay  (remaining area)
 StatusBar        20px  (bottom, full width)
 ```
 
-Window: fixed at 1170×870 (Medium baseline). The window is non-resizable; Small / Large variants arrive as global `mu_ui::scale` multipliers on the Medium constants.
+Window: 1170×870 at Medium is the minimum; the window is resizable (and full screen in the standalone) by the family's scale-plus-stretch rule ([design-ui-family.md](../design-ui-family.md) §5 "Resizable window: scale plus stretch"). The whole UI scales evenly through `mu_ui::scale`; spare width goes to the Euclid panel (its Euclid, Pad and Insert boxes share it, contents centred, Legato / Mono pinned right) and to the voice band's four boxes (shared equally, contents centred); the circle stays square.
 
-```cpp
-setResizable(false, false);
-setSize(mu_ui::s(MuLookAndFeel::kWindowWidth),
-        mu_ui::s(MuLookAndFeel::kWindowHeight));
-```
-
-Every layout dimension is a named Medium constant in `MuLookAndFeel.h` wrapped in `mu_ui::s()` at the call site. Toggling the global `mu_ui::scale` rescales the whole UI uniformly — no per-component responsive math.
+Every layout dimension is a named Medium constant in `MuLookAndFeel.h` wrapped in `mu_ui::s()` at the call site; the only width arithmetic is the shared spare-width helper.
 
 ## Transport Bar
 

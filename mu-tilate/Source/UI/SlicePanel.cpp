@@ -3,6 +3,7 @@
 #include "Audio/AlgorithmNames.h"      // mu-core: the insert algorithm names
 #include "Audio/InsertSlotConfig.h"    // mu-core: each algorithm's four knobs
 #include "ValueFormat.h"               // mu-core: mu_fmt
+#include "UI/Components/RowLayout.h"  // mu-core: shareRowWidth / centreBlock
 
 #include <cmath>
 
@@ -462,42 +463,38 @@ void SlicePanel::resized()
     area.removeFromTop(s(LF::kSpaceS));
 
     // The band: the same Pitch | Filter | Amp | Effects boxes the Layer view has.
-    band.setBounds(area.removeFromTop(s(VoiceBand::kHeight)).withWidth(s(VoiceBand::kEffectsX + VoiceBand::kEffectsW)));
+    // At least the band's natural width; wider, its boxes share the spare (VoiceBand::resized).
+    band.setBounds(area.removeFromTop(s(VoiceBand::kHeight)).withWidth(juce::jmax(area.getWidth(), s(VoiceBand::kEffectsX + VoiceBand::kEffectsW))));
     area.removeFromTop(s(LF::kSpaceS));
 
-    // Under the band, two raised boxes side by side: the slice's direction, and the pre-fade with its switch and three knobs.
+    // Under the band, three raised boxes side by side: the slice's direction, the pre-fade with its switch and
+    // knobs, and the sends. Wider than they need, they share the spare like the band's boxes, controls centred.
     sections.clear();
     const int pad = s(LF::kSpaceS), plate = s(LF::kSectionPlateH);
-    const int boxTop = area.getY() + plate, top = boxTop + pad;
-    int x = s(VoiceBand::kLeftGap);
-    auto switchAt = [&](SegmentControl& sw, int w)
-    {
-        sw.setBounds(x, top + (s(LF::kKnobSize2H) - s(kHeaderH)) / 2, s(w), s(kHeaderH));
-        x += s(w) + pad;
-    };
-    auto closeBox = [&](int start, const char* title)
-    {
-        sections.push_back({ juce::Rectangle<int>(start, boxTop, x - start, s(LF::kKnobSize2H) + pad * 2), title });
-        x += pad;
-    };
+    const int boxTop = area.getY() + plate, top = boxTop + pad, boxH = s(LF::kKnobSize2H) + pad * 2;
+    const int knobW = s(LF::kKnobSize2W), switchW = s(LF::kLoopSwitchW);
+    const int playW  = pad + switchW + pad;
+    const int fadeW  = pad + switchW + pad + (int) playKnobs.size() * knobW + pad;
+    const int sendsW = pad + (int) sendKnobs.size() * knobW + pad;
+    const int rowL = s(VoiceBand::kLeftGap);
+    const int rowR = juce::jmax(getWidth() - s(VoiceBand::kRightGap), s(VoiceBand::kEffectsX + VoiceBand::kEffectsW));
+    const auto boxes = mu_ui::shareRowWidth({ rowL, boxTop, rowR - rowL, boxH }, { playW, fadeW, sendsW }, pad);
 
-    int start = x;
-    x += pad;
-    switchAt(reverseSwitch, LF::kLoopSwitchW);
-    closeBox(start, "SLICE PLAY");
+    auto switchAt = [&](SegmentControl& sw, int x) { sw.setBounds(x, top + (s(LF::kKnobSize2H) - s(kHeaderH)) / 2, switchW, s(kHeaderH)); };
 
-    start = x;
-    x += pad;
-    switchAt(preSwitch, LF::kLoopSwitchW);
-    for (auto* k : playKnobs) { k->comp->setBounds(x, top, s(LF::kKnobSize2W), s(LF::kKnobSize2H)); x += s(LF::kKnobSize2W); }
-    x += pad;
-    closeBox(start, "PRE-FADE");
+    int x = mu_ui::centreBlock(boxes[0], playW).getX() + pad;
+    switchAt(reverseSwitch, x);
+    sections.push_back({ boxes[0], "SLICE PLAY" });
 
-    start = x;
-    x += pad;
-    for (auto* k : sendKnobs) { k->setBounds(x, top, s(LF::kKnobSize2W), s(LF::kKnobSize2H)); x += s(LF::kKnobSize2W); }
-    x += pad;
-    closeBox(start, "SLICE SENDS");
+    x = mu_ui::centreBlock(boxes[1], fadeW).getX() + pad;
+    switchAt(preSwitch, x);
+    x += switchW + pad;
+    for (auto* k : playKnobs) { k->comp->setBounds(x, top, knobW, s(LF::kKnobSize2H)); x += knobW; }
+    sections.push_back({ boxes[1], "PRE-FADE" });
+
+    x = mu_ui::centreBlock(boxes[2], sendsW).getX() + pad;
+    for (auto* k : sendKnobs) { k->setBounds(x, top, knobW, s(LF::kKnobSize2H)); x += knobW; }
+    sections.push_back({ boxes[2], "SLICE SENDS" });
 }
 
 } // namespace mu_tilate

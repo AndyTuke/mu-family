@@ -1,4 +1,5 @@
 #include "VoiceBand.h"
+#include "UI/Components/RowLayout.h"
 
 void VoiceBand::setSections(juce::Component& pitch, juce::Component& filter, juce::Component& amp,
                             juce::Component& effects, std::array<juce::Component*, kSendCols> sends)
@@ -27,17 +28,26 @@ void VoiceBand::resized()
     constexpr int labelH = LF::kVoiceLabelH;
     constexpr int subH   = LF::kVoiceSubH;
 
-    pitchSec  ->setBounds(s(kPitchX),   s(labelH), s(kPitchW),   s(subH));
-    filterSec ->setBounds(s(kFilterX),  s(labelH), s(kFilterW),  s(subH));
-    ampSec    ->setBounds(s(kAmpX),     s(labelH), s(kAmpW),     s(subH));
-    effectsSec->setBounds(s(kEffectsX), s(labelH), s(kEffectsW), s(subH));
+    // The four boxes share any width beyond their natural sizes (a stretched window); at the
+    // standard width the spare is zero and they sit at kPitchX / kFilterX / kAmpX / kEffectsX.
+    const juce::Rectangle<int> row { s(kLeftGap), s(labelH),
+                                     juce::jmax(0, getWidth() - s(kLeftGap) - s(kRightGap)), s(subH) };
+    const auto shared = mu_ui::shareRowWidth(row, { s(kPitchW), s(kFilterW), s(kAmpW), s(kEffectsW) }, s(LF::kVoiceDivW));
+    std::copy(shared.begin(), shared.end(), boxes.begin());
 
-    // FX sends: right-aligned in the Effects box's top row.
+    // Each section keeps its natural width, centred in its box.
+    pitchSec  ->setBounds(mu_ui::centreBlock(boxes[0], s(kPitchW)));
+    filterSec ->setBounds(mu_ui::centreBlock(boxes[1], s(kFilterW)));
+    ampSec    ->setBounds(mu_ui::centreBlock(boxes[2], s(kAmpW)));
+    effectsSec->setBounds(mu_ui::centreBlock(boxes[3], s(kEffectsW)));
+
+    // FX sends: right-aligned in the Effects section's top row, moving with it.
+    const int effectsX = effectsSec->getX();
     int col = 0;
     for (auto* k : sendKnobs)
     {
         if (k != nullptr)
-            k->setBounds(s(kEffectsX + kSendsX + col * kSendColW), s(labelH), s(kSendColW), s(LF::kKnobSize2H));
+            k->setBounds(effectsX + s(kSendsX + col * kSendColW), s(labelH), s(kSendColW), s(LF::kKnobSize2H));
         ++col;
     }
 }
@@ -52,8 +62,8 @@ void VoiceBand::paint(juce::Graphics& g)
     {
         // Metal: each section in its own raised box, its name plate just above it.
         if (pitchSec != nullptr)
-            LF::drawSections(g, *this, { { pitchSec->getBounds(), titlePrefix + "PITCH" }, { filterSec->getBounds(), titlePrefix + "FILTER" },
-                                         { ampSec->getBounds(), titlePrefix + "AMP" }, { effectsSec->getBounds(), titlePrefix + "EFFECTS" } },
+            LF::drawSections(g, *this, { { boxes[0], titlePrefix + "PITCH" }, { boxes[1], titlePrefix + "FILTER" },
+                                         { boxes[2], titlePrefix + "AMP" },   { boxes[3], titlePrefix + "EFFECTS" } },
                              LF::appAccent(*this));
         return;
     }
@@ -61,17 +71,17 @@ void VoiceBand::paint(juce::Graphics& g)
     // Flat: thin dividers between the sections, a name plate centred over each.
     g.setColour(LF::colour(LF::segmentInactiveBorder));
     const float inset = mu_ui::sf(7.0f);
-    for (int x : { kFilterX, kAmpX, kEffectsX })
+    for (int i = 1; i < 4; ++i)
     {
-        const float dx = (float) (s(x) - s(LF::kVoiceDivW) / 2);
+        const float dx = (float) (boxes[(size_t) i].getX() - s(LF::kVoiceDivW) / 2);
         g.drawLine(dx, inset, dx, (float) h - inset, 0.5f);
     }
-    auto plate = [&](const juce::String& name, int x, int w)
-    { LF::drawCentredNamePlate(g, { (float) s(x), 0.0f, (float) s(w), (float) s(labelH) }, name); };
-    plate(titlePrefix + "PITCH",   kPitchX,   kPitchW);
-    plate(titlePrefix + "FILTER",  kFilterX,  kFilterW);
-    plate(titlePrefix + "AMP",     kAmpX,     kAmpW);
-    plate(titlePrefix + "EFFECTS", kEffectsX, kEffectsW);
+    const juce::String names[] { "PITCH", "FILTER", "AMP", "EFFECTS" };
+    for (int i = 0; i < 4; ++i)
+    {
+        const auto& b = boxes[(size_t) i];
+        LF::drawCentredNamePlate(g, { (float) b.getX(), 0.0f, (float) b.getWidth(), (float) s(labelH) }, titlePrefix + names[i]);
+    }
 }
 
 void VoiceBandSection::place(juce::Component& c, int row, int col, int span, bool dropdown)

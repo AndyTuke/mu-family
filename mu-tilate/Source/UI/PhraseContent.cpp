@@ -1,4 +1,5 @@
 #include "UI/PhraseContent.h"
+#include "UI/Components/RowLayout.h"
 
 #include "Sequencer/Phrase.h"
 #include "Analysis/OnsetDetector.h"
@@ -795,10 +796,16 @@ void PhraseContent::resized()
             const int previewH = detectH;
 
             // The detector, the layer's sound strip and the audition controls, each in its own panel under a plate: left to right, wrapping
-            // onto a new row when the next one does not fit.
+            // onto a new row when the next one does not fit. When all three fit on one row they share its spare width (a stretched
+            // window) and each keeps its controls at their natural spacing, centred in the panel.
             int x = area.getX(), rowTop = area.getY() + plate;
+            const bool oneRow = detectW + soundW + previewW + 4 * padS <= area.getWidth();
+            const auto shared = mu_ui::shareRowWidth({ area.getX(), rowTop, area.getWidth(), detectH },
+                                                     { detectW, soundW, previewW }, padS * 2);
+            int panelIndex = 0;
             auto nextPanel = [&](int w, int h)
             {
+                if (oneRow) return shared[(size_t) panelIndex++].withHeight(h);
                 if (x > area.getX() && x + w > area.getRight()) { x = area.getX(); rowTop += detectH + padS + plate; }
                 const juce::Rectangle<int> r(x, rowTop, w, h);
                 x += w + padS * 2;
@@ -808,7 +815,7 @@ void PhraseContent::resized()
             const auto detectBoxArea = nextPanel(detectW, detectH);
             sections.push_back({ detectBoxArea, "LAYER TRANSIENT DETECTOR" });
             {
-                auto d = detectBoxArea.reduced(pad, pad);
+                auto d = mu_ui::centreBlock(detectBoxArea, detectW).reduced(pad, pad);
                 detectBox.setBounds(d.removeFromLeft(boxW).withSizeKeepingCentre(boxW, s(kStatusH)));
                 d.removeFromLeft(pad);
                 for (auto& k : knobs) if (isDetect(k.row)) k.comp->setBounds(d.removeFromLeft(cellW).withHeight(cellH));
@@ -820,7 +827,7 @@ void PhraseContent::resized()
             const auto soundBox = nextPanel(soundW, detectH);
             sections.push_back({ soundBox, "LAYER SOUND" });
             {
-                auto r = soundBox.reduced(pad, pad);
+                auto r = mu_ui::centreBlock(soundBox, soundW).reduced(pad, pad);
                 modeBox.setBounds(r.removeFromLeft(boxW).withSizeKeepingCentre(boxW, s(kStatusH)));
                 r.removeFromLeft(pad);
                 for (int row : { (int) ppi::ltempo, (int) ppi::tmix, (int) ppi::hold, (int) ppi::strength })
@@ -831,7 +838,7 @@ void PhraseContent::resized()
             const auto box = nextPanel(previewW, previewH);
             sections.push_back({ box, "SAMPLE" });
             {
-                auto inner = box.reduced(padS);
+                auto inner = mu_ui::centreBlock(box, previewW).reduced(padS);
                 auto row = inner.removeFromTop(s(kStatusH));
                 int k = 0;
                 for (auto* b : std::initializer_list<juce::Component*> { &previewTempoButton, &previewOriginalButton, &previewStopButton, &previewLoopButton })
@@ -884,7 +891,9 @@ void PhraseContent::resized()
     if (layerViewShown())
     {
         // Layer: the voice band: Pitch | Filter | Amp | Effects (the tempo-match strip is on the Sequencer view).
-        layerBand.setBounds(area.getX(), area.getY() + plate, s(VoiceBand::kEffectsX + VoiceBand::kEffectsW), s(VoiceBand::kHeight));
+        // At least the band's natural width; wider, its boxes share the spare (VoiceBand::resized).
+        layerBand.setBounds(area.getX(), area.getY() + plate,
+                            juce::jmax(area.getWidth(), s(VoiceBand::kEffectsX + VoiceBand::kEffectsW)), s(VoiceBand::kHeight));
         slicePanel.setBounds({});
         return;
     }

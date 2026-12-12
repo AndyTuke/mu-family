@@ -35,6 +35,8 @@ public:
     static constexpr int kAmpX        = kFilterX + kFilterW + LF::kVoiceDivW;
     static constexpr int kEffectsX    = kAmpX    + kAmpW    + LF::kVoiceDivW;
     static constexpr int kHeight      = LF::kVoiceLabelH + LF::kVoiceSubH;   // plate band + the two rows
+    // In a band wider than its sections need, the row stops this far short of the right edge (the corner screw's clearance).
+    static constexpr int kRightGap    = LF::kVoiceInnerW - (kEffectsX + kEffectsW);   // 9
 
     // The four sections (not owned; made children here) and the three FX send knobs (all null for a band without sends). The
     // Effects section is normally an InsertSubsection; a product may give another component of the same size.
@@ -55,6 +57,8 @@ private:
     juce::Component*  effectsSec = nullptr;
     juce::String      titlePrefix;
     std::array<juce::Component*, kSendCols> sendKnobs {};
+    // The four section boxes (Pitch, Filter, Amp, Effects) as last laid out; wider than the sections in a stretched band.
+    std::array<juce::Rectangle<int>, 4> boxes {};
 };
 
 // One voice-band section built from controls the product already owns: two Size-2 rows of

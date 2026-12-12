@@ -1,4 +1,5 @@
 #include "EuclideanPanel.h"
+#include "UI/Components/RowLayout.h"
 #include <limits>
 
 namespace mu_ui {
@@ -503,27 +504,27 @@ void EuclideanPanel::bindModulationIndicators()
     bind(insertLenC, "euclid.c.insLen",  EuclidSnap::kEucCInsLen);
 }
 
+// The row's boxes at their natural widths plus an equal share of any spare width (a stretched window);
+// at kEuclidInnerW the spare is zero. A narrower panel keeps the natural layout.
+EuclideanPanel::Columns EuclideanPanel::columns() const
+{
+    using mu_ui::s;
+    const int w     = juce::jmax(getWidth(), s(MuLookAndFeel::kEuclidInnerW));
+    const int modeL = w - s(kOuter + kModeColW);   // left edge of the Legato / Mono column
+    const juce::Rectangle<int> row { s(kOuterL), 0, modeL - s(kOuterL), 0 };
+    const auto b = mu_ui::shareRowWidth(row, { s(kEucBlockW), s(kPadPanelW), s(kInsPanelW) }, s(kPadInsertGap));
+    return { b[0], b[1], b[2], modeL + s(kModeColPad) };
+}
+
 void EuclideanPanel::resized()
 {
-    // Fixed Medium-baseline layout — see MuLookAndFeel for the constants.
-    constexpr int innerW = MuLookAndFeel::kEuclidInnerW - kOuterL - kOuter;   // panel width minus its borders
+    // Medium-baseline layout — see MuLookAndFeel for the constants; the boxes come from columns().
     constexpr int innerH = MuLookAndFeel::kEuclidInnerH - 2 * kOuter;
 
-    // Steps/Hits/Rotate render at Size 1 (canonical). kEucKnobGap
-    // separates the three knobs visually; the whole block then defines where
-    // the Pad sub-panel begins, so the row's right-hand columns shrink to
-    // absorb the extra width.
+    // Steps/Hits/Rotate render at Size 1 (canonical), kEucKnobGap apart.
     constexpr int eW    = MuLookAndFeel::kKnobSize1W;
     constexpr int eH    = MuLookAndFeel::kKnobSize1H;
-    constexpr int eucBlockW = eW * 3 + kEucKnobGap * 2;
-    // [Euclid box | gap | Pad box | gap | Insert box | Legato / Mono column]
-    constexpr int pW    = (innerW - eucBlockW - kPadInsertGap - kModeColW) / 4;
-    constexpr int padX  = kOuterL + eucBlockW + kPadInsertGap;
-    // kPadInsertGap splits the Pad and Insert sub-panel borders so they
-    // no longer share a pixel. Half the gap is taken from each side.
-    constexpr int padPanelW = pW * 2 - kPadInsertGap / 2;
-    constexpr int insX      = padX + pW * 2 + kPadInsertGap / 2;
-    constexpr int insPanelW = MuLookAndFeel::kEuclidInnerW - kOuter - kModeColW - insX;
+    constexpr int padPanelW = kPadPanelW;
 
     // Pad and Insert sub-panels: Size 1 knobs, each Pad/Mute slide switch beside its
     // knob, all centred vertically in the sub-panel's box (kBoxH tall, as painted).
@@ -539,18 +540,22 @@ void EuclideanPanel::resized()
     constexpr int unitW    = knobW + kSwitchGap + swW;
     constexpr int padSpan  = unitW * 2 + kSwitchGap;
     static_assert(padSpan <= padPanelW && knobH <= kBoxH, "Pad knobs + switches overflow the sub-panel");
-    constexpr int prePadX  = padX + (padPanelW - padSpan) / 2;
-    constexpr int postPadX = prePadX + unitW + kSwitchGap;
 
     // Insert sub-panel: the two knobs share one switch, placed to their right.
     constexpr int insSpan = knobW * 2 + kInsKnobGap + kSwitchGap * 2 + swW;
-    constexpr int insStX  = insX + (insPanelW - insSpan) / 2;
-    constexpr int insLenX = insStX + knobW + kInsKnobGap;
-    constexpr int insSwX  = insLenX + knobW + kSwitchGap * 2;
 
     // Every literal/constant in setBounds wrapped in mu_ui::s() so toggling
     // the UI scale propagates uniformly. Identity at scale = 1.0.
     using mu_ui::s;
+
+    // Each box's controls keep their natural spacing, centred as one block in the box.
+    const auto cols   = columns();
+    const int eucX    = mu_ui::centreBlock(cols.euc, s(kEucBlockW)).getX();
+    const int prePadX = mu_ui::centreBlock(cols.pad, s(padSpan)).getX();
+    const int postPadX = prePadX + s(unitW + kSwitchGap);
+    const int insStX  = mu_ui::centreBlock(cols.ins, s(insSpan)).getX();
+    const int insLenX = insStX + s(knobW + kInsKnobGap);
+    const int insSwX  = insLenX + s(knobW + kSwitchGap * 2);
 
     auto placeRow = [&](int row,
                         KnobWithLabel& steps, KnobWithLabel& hits, KnobWithLabel& rot,
@@ -561,26 +566,25 @@ void EuclideanPanel::resized()
     {
         const int cy  = boxY(row);              // top of the row's boxes
         const int eCy = cy + (kBoxH - eH) / 2;  // Euclid knobs centred in their box
-        steps.setBounds  (s(kOuterL),                          s(eCy), s(eW), s(eH));
-        hits.setBounds   (s(kOuterL + eW + kEucKnobGap),       s(eCy), s(eW), s(eH));
-        rot.setBounds    (s(kOuterL + (eW + kEucKnobGap) * 2), s(eCy), s(eW), s(eH));
-        prePad.setBounds     (s(prePadX),                       s(cy + knobDY), s(knobW), s(knobH));
-        prePadMode.setBounds (s(prePadX + knobW + kSwitchGap),  s(cy + swDY),   s(swW),   s(swH));
-        postPad.setBounds    (s(postPadX),                      s(cy + knobDY), s(knobW), s(knobH));
-        postPadMode.setBounds(s(postPadX + knobW + kSwitchGap), s(cy + swDY),   s(swW),   s(swH));
-        insSt.setBounds  (s(insStX),  s(cy + knobDY), s(knobW), s(knobH));
-        insLen.setBounds (s(insLenX), s(cy + knobDY), s(knobW), s(knobH));
-        insMode.setBounds(s(insSwX),  s(cy + swDY),   s(swW),   s(swH));
+        steps.setBounds  (eucX,                             s(eCy), s(eW), s(eH));
+        hits.setBounds   (eucX + s(eW + kEucKnobGap),       s(eCy), s(eW), s(eH));
+        rot.setBounds    (eucX + s((eW + kEucKnobGap) * 2), s(eCy), s(eW), s(eH));
+        prePad.setBounds     (prePadX,                          s(cy + knobDY), s(knobW), s(knobH));
+        prePadMode.setBounds (prePadX + s(knobW + kSwitchGap),  s(cy + swDY),   s(swW),   s(swH));
+        postPad.setBounds    (postPadX,                         s(cy + knobDY), s(knobW), s(knobH));
+        postPadMode.setBounds(postPadX + s(knobW + kSwitchGap), s(cy + swDY),   s(swW),   s(swH));
+        insSt.setBounds  (insStX,  s(cy + knobDY), s(knobW), s(knobH));
+        insLen.setBounds (insLenX, s(cy + knobDY), s(knobW), s(knobH));
+        insMode.setBounds(insSwX,  s(cy + swDY),   s(swW),   s(swH));
     };
 
     placeRow(0, stepsA, hitsA, rotA, prePadA, postPadA, prePadModeA, postPadModeA, insertStA, insertLenA, insertModeA);
 
-    // Legato over Mono, centred on the panel's height in the column after the Insert sub-panel.
+    // Legato over Mono, centred on the panel's height in the column at the right edge.
     {
-        constexpr int colX  = insX + insPanelW + kModeColPad;
         constexpr int pairY = kOuter + (innerH - (swH * 2 + kModeSwGap)) / 2;
-        legatoCtrl.setBounds(s(colX), s(pairY),                    s(swW), s(swH));
-        monoCtrl  .setBounds(s(colX), s(pairY + swH + kModeSwGap), s(swW), s(swH));
+        legatoCtrl.setBounds(cols.modeX, s(pairY),                    s(swW), s(swH));
+        monoCtrl  .setBounds(cols.modeX, s(pairY + swH + kModeSwGap), s(swW), s(swH));
     }
 
     placeRow(1, stepsB, hitsB, rotB, prePadB, postPadB, prePadModeB, postPadModeB, insertStB, insertLenB, insertModeB);
@@ -593,14 +597,13 @@ void EuclideanPanel::paint(juce::Graphics& g)
     using Id = MuLookAndFeel::ColourIds;
     using mu_ui::s;
 
-    // Match resized()'s constants exactly — see Medium-baseline values in MuLookAndFeel.
-    constexpr int w      = MuLookAndFeel::kEuclidInnerW;
-    constexpr int innerW = w - kOuterL - kOuter;
+    // The same boxes resized() laid out.
+    const auto cols = columns();
 
     // Row names: a name plate above each row's Euclid box, aligned to its left edge.
     const char* rowLabels[3] = { "Euclid A", "Euclid B", "Accent" };
     for (int i = 0; i < 3; ++i)
-        MuLookAndFeel::drawNamePlate(g, { (float) s(kOuterL), (float) s(rowY(i)), (float) s(kPlateW), (float) s(kPlateH) },
+        MuLookAndFeel::drawNamePlate(g, { (float) cols.euc.getX(), (float) s(rowY(i)), (float) s(kPlateW), (float) s(kPlateH) },
                                      rowLabels[i]);
 
     if (rhythmColour == juce::Colours::transparentBlack)
@@ -608,25 +611,14 @@ void EuclideanPanel::paint(juce::Graphics& g)
 
     const juce::Colour appCol = MuLookAndFeel::appAccent(*this);
 
-    // Constants mirror resized() exactly — Euclid box + Pad / Insert split + switch column.
-    constexpr int eW        = MuLookAndFeel::kKnobSize1W;
-    constexpr int eucBlockW = eW * 3 + kEucKnobGap * 2;
-    constexpr int pW        = (innerW - eucBlockW - kPadInsertGap - kModeColW) / 4;
-    constexpr int padX      = kOuterL + eucBlockW + kPadInsertGap;
-    constexpr int padPanelW = pW * 2 - kPadInsertGap / 2;
-    constexpr int insX      = padX + pW * 2 + kPadInsertGap / 2;
-    constexpr int insPanelW = w - kOuter - kModeColW - insX;
-
     // Each row: its Euclid knobs, Pad and Insert controls each in their own raised box.
     // All shadows first, then the faces, so no box's shadow falls on its neighbour.
     std::vector<juce::Rectangle<float>> boxes;
     for (int i = 0; i < 3; ++i)
     {
-        const int cy = boxY(i);
-        const float bh = (float) s(kBoxH);
-        boxes.push_back({ (float) s(kOuterL), (float) s(cy), (float) s(eucBlockW), bh });
-        boxes.push_back({ (float) s(padX),   (float) s(cy), (float) s(padPanelW), bh });
-        boxes.push_back({ (float) s(insX),   (float) s(cy), (float) s(insPanelW), bh });
+        const int cy = s(boxY(i)), bh = s(kBoxH);
+        for (auto box : { cols.euc, cols.pad, cols.ins })
+            boxes.push_back(box.withY(cy).withHeight(bh).toFloat());
     }
     for (const auto& b : boxes) MuLookAndFeel::drawRaisedSubPanelShadow(g, b);
     for (const auto& b : boxes) MuLookAndFeel::drawRaisedSubPanel(g, b, appCol);
