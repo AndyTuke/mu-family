@@ -47,11 +47,12 @@ ShellChrome::~ShellChrome()
 {
     if (liveView != nullptr) liveView->removeListener(this);
 
-    // A resizable window keeps its windowed size for next time; full screen is left first.
+    // A resizable standalone keeps its windowed size for next time; full screen is left first.
+    // Plug-in windows always open at the minimum, so they save nothing.
     if (resizable)
     {
-        if (isFullScreen()) juce::Desktop::getInstance().setKioskModeComponent(nullptr, false);
-        else                backend.setWindowSize({ host.getWidth(), host.getHeight() });
+        if (isFullScreen())                 juce::Desktop::getInstance().setKioskModeComponent(nullptr, false);
+        else if (backend.isStandaloneApp()) backend.setWindowSize({ host.getWidth(), host.getHeight() });
     }
 
     // The backend can outlive the host (a DAW closes the window and keeps the plugin), so no
@@ -207,8 +208,9 @@ void ShellChrome::enableResizing(std::function<void(int minW, int minH)> setLimi
     setSizeLimits = std::move(setLimits);
     applySizeLimits();
 
-    // The last windowed size, else the minimum; never smaller than the minimum.
-    const auto saved = backend.getWindowSize();
+    // A standalone opens at its last windowed size, else the minimum; a plug-in window always opens
+    // at the minimum (the settings file is shared with the standalone, whose size may be much larger).
+    const auto saved = backend.isStandaloneApp() ? backend.getWindowSize() : juce::Point<int>();
     host.setSize(juce::jmax(saved.x, (int) std::round((float) designW * baseScale())),
                  juce::jmax(saved.y, (int) std::round((float) designH * baseScale())));
 }

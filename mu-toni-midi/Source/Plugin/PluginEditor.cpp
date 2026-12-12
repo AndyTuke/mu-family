@@ -96,6 +96,7 @@ PluginEditor::PluginEditor(PluginProcessor& p)
         if (auto* self = safeThis.getComponent())
         {
             mu_ui::scale = scale;
+            self->setResizeLimits(mu_ui::s(kWindowW), mu_ui::s(kWindowH), 16384, 16384);
             self->setSize(mu_ui::s(kWindowW), mu_ui::s(kWindowH));
             self->sendLookAndFeelChange();
             self->resized();
@@ -103,6 +104,10 @@ PluginEditor::PluginEditor(PluginProcessor& p)
         }
     };
 
+    // Opens at the size for the current scale, which is also its minimum; the host's frame can make
+    // it larger, and the modulator panel takes the extra room.
+    setResizable(true, false);
+    setResizeLimits(mu_ui::s(kWindowW), mu_ui::s(kWindowH), 16384, 16384);
     setSize(mu_ui::s(kWindowW), mu_ui::s(kWindowH));
     lookAndFeel.setMetalStyle(true);
     lookAndFeel.setAppAccent(MuLookAndFeel::colour(MuLookAndFeel::appPurple));

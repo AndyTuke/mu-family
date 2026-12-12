@@ -658,6 +658,23 @@ struct ShellChromeResizeTests : juce::UnitTest
             }
         }
 
+        // The settings file is shared by the standalone and the plug-in, so a plug-in must neither take
+        // the standalone's saved size nor overwrite it.
+        beginTest("a plug-in window opens at the minimum, ignores the saved size and saves none");
+        {
+            TestShellBackend b(false);
+            b.uiScale = B::kUiScaleMedium;
+            b.windowSize = { 1500, 1000 };
+            {
+                Rig rig(b);
+                expectEquals(rig.host.getWidth(), kDesignW);
+                expectEquals(rig.host.getHeight(), kDesignH);
+                rig.host.setSize(1400, 950);   // a resize in the host is not saved either
+            }
+            expectEquals(b.windowSizeSets, 0);
+            expect(b.windowSize == juce::Point<int>(1500, 1000), "the standalone's saved size is untouched");
+        }
+
         beginTest("changing the UI size on a resizable window moves the minimum and sets the window to it");
         {
             TestShellBackend b(true);

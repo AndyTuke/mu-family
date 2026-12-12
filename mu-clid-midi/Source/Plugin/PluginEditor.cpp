@@ -141,6 +141,7 @@ PluginEditor::PluginEditor(PluginProcessor& p)
         if (auto* self = safeThis.getComponent())
         {
             mu_ui::scale = scale;
+            self->setResizeLimits(mu_ui::s(kWindowW), mu_ui::s(kWindowH), 16384, 16384);
             self->setSize(mu_ui::s(kWindowW), mu_ui::s(kWindowH));
             self->sendLookAndFeelChange();
             self->resized();
@@ -148,7 +149,10 @@ PluginEditor::PluginEditor(PluginProcessor& p)
         }
     };
 
-    // Window size respects current scale.
+    // The window opens at the size for the current scale, which is also its minimum; the host's
+    // frame can make it larger, and the Euclid panel takes the extra width.
+    setResizable(true, false);
+    setResizeLimits(mu_ui::s(kWindowW), mu_ui::s(kWindowH), 16384, 16384);
     setSize(mu_ui::s(kWindowW), mu_ui::s(kWindowH));
 
     // The family metal look (LCD dropdowns, engraved labels, metal panel).
