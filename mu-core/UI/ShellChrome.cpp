@@ -47,6 +47,13 @@ ShellChrome::~ShellChrome()
 {
     if (liveView != nullptr) liveView->removeListener(this);
 
+    // A resizable window keeps its windowed size for next time; full screen is left first.
+    if (resizable)
+    {
+        if (isFullScreen()) juce::Desktop::getInstance().setKioskModeComponent(nullptr, false);
+        else                backend.setWindowSize({ host.getWidth(), host.getHeight() });
+    }
+
     // The backend can outlive the host (a DAW closes the window and keeps the plugin), so no
     // callback into this object may survive it.
     backend.onLoadError           = nullptr;
@@ -155,10 +162,22 @@ void ShellChrome::applyWindowSize()
 
     // React to runtime scale changes from the settings overlay.
     juce::Component::SafePointer<juce::Component> safeHost(&host);
-    backend.onUiScaleChanged = [safeHost](float newScale)
+    juce::WeakReference<ShellChrome> safeThis(this);
+    backend.onUiScaleChanged = [safeHost, safeThis](float newScale)
     {
         if (auto* h = safeHost.getComponent())
         {
+            // A resizable window: the setting is its minimum, and choosing it sets the window to that size.
+            if (safeThis != nullptr && safeThis->resizable)
+            {
+                if (safeThis->isFullScreen()) safeThis->toggleFullScreen();
+                safeThis->applySizeLimits();
+                h->setSize(juce::roundToInt((float) MuLookAndFeel::kWindowWidth * newScale),
+                           juce::roundToInt((float) MuLookAndFeel::kWindowHeight * newScale));
+                h->resized();
+                h->repaint();
+                return;
+            }
             mu_ui::scale = newScale;
             h->setSize(mu_ui::s(MuLookAndFeel::kWindowWidth), mu_ui::s(MuLookAndFeel::kWindowHeight));
             h->sendLookAndFeelChange();
@@ -166,6 +185,72 @@ void ShellChrome::applyWindowSize()
             h->repaint();
         }
     };
+}
+
+float ShellChrome::baseScale() const noexcept
+{
+    return juce::jlimit(mu_core::ShellBackend::kUiScaleMedium, mu_core::ShellBackend::kUiScaleLarge, backend.getUiScale());
+}
+
+void ShellChrome::applySizeLimits()
+{
+    if (setSizeLimits)
+        setSizeLimits(juce::roundToInt((float) MuLookAndFeel::kWindowWidth * baseScale()),
+                      juce::roundToInt((float) MuLookAndFeel::kWindowHeight * baseScale()));
+}
+
+void ShellChrome::enableResizing(std::function<void(int minW, int minH)> setLimits)
+{
+    resizable = true;
+    setSizeLimits = std::move(setLimits);
+    applySizeLimits();
+
+    // The last windowed size, no smaller than the minimum.
+    const auto saved = backend.getWindowSize();
+    if (saved.x > 0 && saved.y > 0)
+        host.setSize(juce::jmax(saved.x, juce::roundToInt((float) MuLookAndFeel::kWindowWidth * baseScale())),
+                     juce::jmax(saved.y, juce::roundToInt((float) MuLookAndFeel::kWindowHeight * baseScale())));
+}
+
+// The even scale for the current window: the largest that fits both ways, in 5 % steps so a drag
+// mostly relays out without restyling, and never below the UI-size setting. The layouts' flexible
+// areas take the width or height the scale leaves over.
+void ShellChrome::updateScaleFromSize()
+{
+    const float fit = juce::jmin((float) host.getWidth()  / (float) MuLookAndFeel::kWindowWidth,
+                                 (float) host.getHeight() / (float) MuLookAndFeel::kWindowHeight);
+    const float stepped = std::floor(fit * 20.0f + 0.001f) / 20.0f;
+    const float target  = juce::jmax(baseScale(), stepped);
+    if (std::abs(target - mu_ui::scale) < 0.001f) return;
+    mu_ui::scale = target;
+    host.sendLookAndFeelChange();   // fonts and styles re-read the scale
+}
+
+bool ShellChrome::isFullScreen() const
+{
+    auto* top = host.getTopLevelComponent();
+    return top != nullptr && juce::Desktop::getInstance().getKioskModeComponent() == top;
+}
+
+// The standalone window fills the screen with no title bar, or goes back to its windowed size.
+void ShellChrome::toggleFullScreen()
+{
+    auto* window = dynamic_cast<juce::DocumentWindow*>(host.getTopLevelComponent());
+    if (window == nullptr || ! resizable) return;
+    auto& desktop = juce::Desktop::getInstance();
+    const bool entering = ! isFullScreen();
+    if (entering)
+    {
+        savedTitleBarH = window->getTitleBarHeight();
+        window->setTitleBarHeight(0);
+        desktop.setKioskModeComponent(window, false);
+    }
+    else
+    {
+        desktop.setKioskModeComponent(nullptr, false);
+        if (savedTitleBarH >= 0) window->setTitleBarHeight(savedTitleBarH);
+    }
+    statusBar.showParam("Full screen", entering ? "On (F11 or Esc to leave)" : "Off");
 }
 
 void ShellChrome::startVersionCheck() { updateNotice.start(); }
@@ -584,6 +669,14 @@ bool ShellChrome::keyPressed(const juce::KeyPress& key, juce::Component*)
     auto* focused = juce::Component::getCurrentlyFocusedComponent();
     if (dynamic_cast<juce::TextEditor*>(focused)) return false;
 
+    // Full screen: F11 toggles it; Esc leaves it when no overlay wants the key.
+    if (resizable && backend.isStandaloneApp()
+        && (key == juce::KeyPress::F11Key || (key == juce::KeyPress::escapeKey && isFullScreen() && ! anyOverlayVisible())))
+    {
+        toggleFullScreen();
+        return true;
+    }
+
     // Ctrl+P enters Performance mode (or says to choose a performance first); it never leaves it.
     if (isPerformanceKey(key) && transportBar.isPerformanceAvailable())
     {
@@ -785,9 +878,10 @@ void ShellChrome::paintBackground(juce::Graphics& g) const
 void ShellChrome::resized()
 {
     using mu_ui::s;
+    if (resizable) updateScaleFromSize();
     const int w          = host.getWidth();
     const int h          = host.getHeight();
-    const int statusH    = s(MuLookAndFeel::kStatusBarH);
+    const int statusH   = s(MuLookAndFeel::kStatusBarH);
     const int transportH = s(MuLookAndFeel::kTransportBarH);
     const int sidebarW   = (sidebar != nullptr) ? s(MuLookAndFeel::kSidebarW) : 0;
     const int contentH   = h - transportH - statusH;

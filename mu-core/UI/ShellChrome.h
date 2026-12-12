@@ -187,6 +187,14 @@ public:
     // ─── Window ──────────────────────────────────────────────────────────────
     // Fixed window size from the UI scale, re-applied when the scale changes in settings.
     void applyWindowSize();
+    // Resizable window (off by default: a fixed size). The whole UI scales evenly with the window, never below the
+    // UI-size setting, and the layouts' flexible areas take the spare width or height. `setLimits` passes the
+    // minimum size to the host window; the last size is restored here and saved when the chrome closes.
+    void enableResizing(std::function<void(int minW, int minH)> setLimits);
+    bool isResizable() const noexcept { return resizable; }
+    // Standalone, resizable: full screen on / off (F11; Esc also leaves it).
+    void toggleFullScreen();
+    bool isFullScreen() const;
     void paintBackground(juce::Graphics& g) const;
     // Lays out the transport bar, sidebar, main area, overlays, banner and status bar.
     void resized();
@@ -225,6 +233,14 @@ private:
     std::vector<Extra> extras;
     Extra* findExtra(const juce::Component& screen);
     const Extra* findExtra(const juce::Component& screen) const;
+
+    // Resizable window state (see enableResizing).
+    bool resizable = false;
+    std::function<void(int, int)> setSizeLimits;
+    int savedTitleBarH = -1;   // the standalone title bar's height while full screen hides it
+    float baseScale() const noexcept;
+    void applySizeLimits();
+    void updateScaleFromSize();
 
     bool mixerVisible    = false;
     bool aboutVisible    = false;

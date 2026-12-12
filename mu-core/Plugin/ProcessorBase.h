@@ -658,6 +658,8 @@ public:
     // kUiScaleMedium / kUiScaleLarge are declared on ShellBackend.
     float getUiScale() const noexcept override { return uiScale; }
     void  setUiScale(float scale) override;
+    juce::Point<int> getWindowSize() const override;
+    void             setWindowSize(juce::Point<int> size) override;
 
     // Master level (the settings page's Audio row): the mstr_lvl parameter, written through the
     // parameter so the host sees the change.

@@ -101,6 +101,20 @@ void ProcessorBase::setUiScale(float scale)
     if (onUiScaleChanged) onUiScaleChanged(clamped);
 }
 
+juce::Point<int> ProcessorBase::getWindowSize() const
+{
+    if (appSettings == nullptr) return {};
+    return { appSettings->getIntValue("windowW", 0), appSettings->getIntValue("windowH", 0) };
+}
+
+void ProcessorBase::setWindowSize(juce::Point<int> size)
+{
+    if (appSettings == nullptr) return;
+    appSettings->setValue("windowW", size.x);
+    appSettings->setValue("windowH", size.y);
+    appSettings->saveIfNeeded();
+}
+
 void ProcessorBase::setMidiSyncEnabled(bool on)
 {
     midiClockSync.setEnabled(on);

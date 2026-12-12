@@ -67,6 +67,10 @@ public:
     void setMetalStyle(bool metal, juce::Colour appAccent = juce::Colours::transparentBlack);
     // Screws style (metal only): cross-head screws in the corners of panels and sub-panels.
     void setScrews(bool on);
+    // Resizable window: drag to resize (the UI scales evenly, flexible areas take the spare room), the
+    // UI-size setting is the minimum, and the standalone goes full screen with F11. Call at the end of
+    // the product's constructor.
+    void enableWindowResizing();
 
     // Direct access for the product to wire chrome (logo, About credits, etc.)
     // and additional callbacks.

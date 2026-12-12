@@ -76,6 +76,9 @@ public:
     static constexpr float kUiScaleLarge  = 1.25f;
     virtual float  getUiScale() const = 0;
     virtual void   setUiScale(float scale) = 0;
+    // The last size of a resizable window, per user and per product ({0, 0} = none yet).
+    virtual juce::Point<int> getWindowSize() const { return {}; }
+    virtual void             setWindowSize(juce::Point<int> size) { juce::ignoreUnused(size); }
 
     // ─── Master level (the settings page's Audio row) ────────────────────────
     // Linear gain 0..1. A backend with no master level leaves hasMasterLevel false and the page
