@@ -694,13 +694,16 @@ void PatternContent::layoutFilter(const Grid& g, juce::Rectangle<int> box)
     const int row1Y      = box.getY() + (box.getHeight() - twoRowsH) / 2;   // rows centred in the box
     const int row2Y      = row1Y + rowH + s(4);
 
+    // A window wider than the standard gives its spare width to this box; the type selectors keep
+    // their standard width and the whole block is centred in the box (design-ui-family.md §5).
+    const int spare   = juce::jmax(0, g.w - s(MuLookAndFeel::kChannelPanelW));
     const int serBtnD = s(30);
-    const int serBtnX = box.getX() + s(8);
+    const int serBtnX = box.getX() + spare / 2 + s(8);
     fltSeriesBtn.setBounds(serBtnX, box.getY() + (box.getHeight() - serBtnD) / 2, serBtnD, serBtnD);
 
     const int xStart  = serBtnX + serBtnD + s(8);
     const int knobGap = s(2);
-    const int typeW   = (box.getRight() - g.boxClear) - xStart - 5 * g.s2W - 4 * knobGap;
+    const int typeW   = (box.getRight() - spare / 2 - g.boxClear) - xStart - 5 * g.s2W - 4 * knobGap;
 
     // Type labels hidden — the dropdown content is self-explanatory.
     fltTypeLabel .setVisible(false);

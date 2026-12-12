@@ -706,6 +706,8 @@ juce::Rectangle<int> RhythmContent::sampleDisplayRect() const
     // As tall as the header's displays, centred in the strip.
     auto r = sampleRect.reduced(insetX, 0).withSizeKeepingCentre(sampleRect.getWidth() - 2 * insetX,
                                                                   s(MuLookAndFeel::kStripDisplayH));
+    // Room for the Sample / MIDI selector only while it is shown.
+    if (! kMidiOutputUi) return r.withTrimmedRight(outputInsetX() - insetX);
     return r.withTrimmedRight(outputSelectorRect().getWidth() + s(MuLookAndFeel::kSpaceXS) + (outputInsetX() - insetX));
 }
 
