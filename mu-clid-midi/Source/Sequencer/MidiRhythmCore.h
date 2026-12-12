@@ -6,16 +6,29 @@
 #include "Persistence/RhythmParamTable.h"   // kRhythmParamCount for the pending slots
 #include "Sequencer/RhythmPlayState.h"    // shared with RhythmCircle (mu-core)
 #include "Sequencer/StepBoundaryWalk.h"   // mu-core: the in-block step boundaries
+#include "Modulation/MuClidMidiModDest.h"
 
 #include <array>
 #include <atomic>
+#include <string_view>
 #include <thread>
+#include <unordered_map>
 
 namespace mu_clid_midi {
 
 using mu_core::Rhythm;
 using mu_core::RhythmPlayState;
 using mu_core::RhythmSequencer;
+
+// The saved state's child node that holds the modulators.
+inline const juce::Identifier kModulatorNode("MidiRhythmModulators");
+
+// The one rhythm, whose modulators (the control sequences and matrix every mu layer has) may aim only at this product's
+// targets (MuClidMidiModDest.h).
+struct MidiRhythm : Rhythm
+{
+    bool isValidDest(const std::string& id) const override { return isValidModDest(id); }
+};
 
 // Everything mu-Clid MIDI does between the host block and its MIDI output, with no AudioProcessor
 // around it: the one rhythm, the note engine, the parameter sync and the lock that keeps the message
@@ -44,6 +57,9 @@ public:
     // parameters; the caller suspends processing around it. False with `error` set if unreadable.
     bool restoreSession(const juce::String& xml, juce::String& error);
 
+    // Message thread. The session as text: the parameters, plus the modulators as a child node of their own.
+    juce::String saveSession() const;
+
     // Message thread (the 30 Hz timer). Applies the rhythm parameter changes that arrived off the
     // message thread, then rebuilds the pattern if any of them needs it.
     void servicePendingRebuild();
@@ -59,8 +75,24 @@ public:
     juce::CriticalSection& getRhythmLock() noexcept { return rhythmsLock; }
 
     // The one rhythm, owned here and bound to the sequencer's slot 0 (the sequencer does not own rhythms).
-    Rhythm          rhythm;
+    MidiRhythm      rhythm;
     RhythmSequencer sequencer;
+
+    // UI (any thread): a Euclid knob's live modulated value for its arc (mu_ui::EuclidSnap order), NaN when not modulated.
+    float liveModValue(int euclidIndex) const noexcept
+    {
+        return euclidIndex >= 0 && euclidIndex < kNumEuclidDests ? modLive[(size_t) euclidIndex].load(std::memory_order_relaxed)
+                                                                 : std::numeric_limits<float>::quiet_NaN();
+    }
+    // UI (any thread): the modulated Accent in parameter units for the knob's arc, NaN when not modulated.
+    float liveAccent() const noexcept
+    {
+        const float a = modulatedAccent.load(std::memory_order_relaxed);
+        return a >= 0.0f ? a : std::numeric_limits<float>::quiet_NaN();
+    }
+    // UI (message thread): the whole-step Euclid values of the pattern being played, with `active` false when no modulation is
+    // applied (the circle then draws the rhythm's own pattern). False when a write kept the read busy: keep the last drawing.
+    bool appliedOverrides(mu_core::EuclidOverrides& out, bool& active) const noexcept;
 
     // UI play state: written by the audio thread, read by the editor at 30 Hz.
     RhythmPlayState     rhythmPlayState;
@@ -78,6 +110,7 @@ private:
     void syncRhythmFromApvts();
     void pushRhythmToApvts();
     void advanceSequencer(bool playing, double beatPos, juce::MidiBuffer& midi, int numSamples, double beatsPerSample);
+    void applyModulation(double beat) noexcept;
 
     juce::AudioProcessorValueTreeState& apvts;
     MidiOutputEngine midiEngine;
@@ -86,9 +119,9 @@ private:
     // Serialises the message-thread writers of the Rhythm (the drain, a restore). The audio thread
     // never takes it: it reads no Rhythm field (the pattern comes through the sequencer's own
     // snapshot under its pattern lock, the step counts for the UI are published from here), so there
-    // is nothing for it to protect on that side. Nothing here takes Rhythm::voiceParamsLock for the
-    // same reason; it guards voice-engine fields this product does not have. Lock order: this, then
-    // the sequencer's pattern lock.
+    // is nothing for it to protect on that side. The generator writes also hold the rhythm's
+    // voiceParamsLock briefly, which the modulation pass only tries before it reads the generators.
+    // Lock order: this, then voiceParamsLock (released before the rebuild), then the sequencer's pattern lock.
     juce::CriticalSection rhythmsLock;
 
     // Raised for the whole of a restore so the audio thread skips blocks while the parameters, the
@@ -127,6 +160,29 @@ private:
     std::atomic<float>* midiNotePtr  = nullptr;
     std::atomic<float>* accentAmtPtr = nullptr;
 
+    // Modulation (audio thread unless noted). The Euclid targets' ranges follow the generators' layout and are set each block
+    // from a copy of the generators taken under the rhythm's voiceParamsLock (a missed lock keeps the last copy); Accent's range
+    // is its parameter's. The pass runs after each block's step walk, and the modulated pattern goes straight into the
+    // sequencer's own pattern (RhythmSequencer::tryUpdatePatternFromModulation).
+    std::array<const char*, kNumModDests>                    modIds {};
+    std::array<juce::NormalisableRange<float>, kNumModDests> modRange {};
+    std::array<float, kNumModDests>                          modBase {};
+    std::array<float, kNumModDests>                          modOut {};
+    std::unordered_map<std::string_view, float>              modParamValues;   // pre-seeded in the constructor: never inserts here
+    std::array<mu_core::HitGenerator, 3>                     genSnapshot {};
+    mu_core::EuclidOverrides                                 prevOverrides {};
+    bool                                                     prevHadAssignments = false;
+    bool                                                     appliedOnce = false;
+    uint32_t                                                 seenHandOvers = 0;   // the sequencer's base hand-overs at the last apply
+    std::atomic<float>                                       modulatedAccent { -1.0f };   // < 0: use the parameter
+    std::array<std::atomic<float>, kNumEuclidDests>          modLive {};
+
+    // The applied overrides for the UI's circle, as a sequence lock: the audio thread (the only writer) makes the count odd,
+    // writes the fields, makes it even; the reader retries a read that overlapped a write. No lock on the audio side.
+    std::array<std::atomic<int>, 18> uiOverrides {};
+    std::atomic<uint32_t>            uiOverridesSeq { 0 };
+    std::atomic<bool>                uiOverridesActive { false };
+    void publishOverrides(const mu_core::EuclidOverrides& ov, bool active) noexcept;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(MidiRhythmCore)
 };
 

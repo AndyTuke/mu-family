@@ -510,7 +510,8 @@ EuclideanPanel::Columns EuclideanPanel::columns() const
 {
     using mu_ui::s;
     const int w     = juce::jmax(getWidth(), s(MuLookAndFeel::kEuclidInnerW));
-    const int modeL = w - s(kOuter + kModeColW);   // left edge of the Legato / Mono column
+    // Left edge of the Legato / Mono column; with the switches hidden (a MIDI effect) the boxes take its width too.
+    const int modeL = legatoCtrl.isVisible() ? w - s(kOuter + kModeColW) : w - s(kOuter);
     const juce::Rectangle<int> row { s(kOuterL), 0, modeL - s(kOuterL), 0 };
     const auto b = mu_ui::shareRowWidth(row, { s(kEucBlockW), s(kPadPanelW), s(kInsPanelW) }, s(kPadInsertGap));
     return { b[0], b[1], b[2], modeL + s(kModeColPad) };

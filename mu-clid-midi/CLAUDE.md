@@ -25,7 +25,8 @@ mu-clid-midi/Source/
 ├── Persistence/   SessionState (host session text, plus the Lite-era session reader)
 ├── Sequencer/     MidiRhythmCore (the audio path: rhythm, note engine, parameter sync, rhythm lock; no AudioProcessor), AccentVelocity.h
 ├── Tests/         juce::UnitTest suite (layout, session state, accent velocities)
-└── Audio/ License/ Modulation/ UI/    empty (.gitkeep): no audio, no licensing, no modulation yet
+├── Modulation/    MuClidMidiModDest (the target table: mu-Clid's Euclid rows plus Accent), its dropdown provider
+└── Audio/ License/ UI/    empty (.gitkeep): no audio, no licensing
 ```
 
 All code is in namespace `mu_clid_midi`; only `createPluginFilter` is global.
@@ -37,8 +38,9 @@ All code is in namespace `mu_clid_midi`; only `createPluginFilter` is global.
 ## Product rules
 
 - **Layer type stays `Rhythm`, extension `.muRhythm`**, shared with mu-Clid (the one named exception to unique layer-type names).
-- **No licensing glue** (never `initLicensing`), **no modulation targets** (so no `mu_mod::ModTarget` table; `check-mod-targets.ps1` lists the product as modulation-free).
+- **No licensing glue** (never `initLicensing`).
+- **Modulation:** the rhythm's own modulators (eight control sequences and the matrix, shown in the shared `ModulatorPanel`) aim at the table in `Modulation/MuClidMidiModDest.h`: mu-Clid's Euclid rows with the same ids, plus `midi.accent`. `MidiRhythmCore::applyModulation` resolves them on the audio thread after each block's step walk, with the Euclid ranges and whole-step overrides from the shared `mu-core/Modulation/EuclidModulation.h`, and rebuilds the pattern through `RhythmSequencer::tryUpdatePatternFromModulation` under try-locks only. The message thread writes the generators under the rhythm's `voiceParamsLock` for this. The modulators are saved as the `MidiRhythmModulators` child of the session.
 - **One rhythm, slot 0.** The processor owns a `RhythmSequencer` with exactly one `Rhythm`; there is no sidebar, voice section, mixer or preset browser.
-- **Audio-thread rules** as everywhere: `processBlock` allocates nothing, takes no lock (only a block that starts during a session restore is skipped; a skipped or bypassed block still flushes a pending note-off), and reads the two MIDI parameters through cached pointers. `parameterChanged` can run on the audio thread (VST3 automation): it only raises the parameter's dirty flag (found by binary search over a table built in the constructor); the message thread (a 30 Hz timer in `PluginProcessor`) reads the parameter's own raw value, writes the rhythm fields and rebuilds the pattern. `rhythmsLock` only serialises those message-thread writers; `voiceParamsLock` is not used here.
+- **Audio-thread rules** as everywhere: `processBlock` allocates nothing, takes no lock (only a block that starts during a session restore is skipped; a skipped or bypassed block still flushes a pending note-off), and reads the two MIDI parameters through cached pointers. `parameterChanged` can run on the audio thread (VST3 automation): it only raises the parameter's dirty flag (found by binary search over a table built in the constructor); the message thread (a 30 Hz timer in `PluginProcessor`) reads the parameter's own raw value, writes the rhythm fields and rebuilds the pattern. `rhythmsLock` only serialises those message-thread writers; `voiceParamsLock` guards the generator fields against the modulation pass, which only tries it.
 - **New audio-path code goes in `MidiRhythmCore`**, not `PluginProcessor`, so the render tests cover it.
 - The host-session and state-restore code runs on the message thread under `suspendProcessing` + `rhythmsLock`.

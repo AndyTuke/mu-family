@@ -12,6 +12,8 @@
 #include "UI/Components/KnobWithLabel.h"
 #include "UI/AboutOverlay.h"
 #include "UI/UpdateNotice.h"
+#include "UI/ModulatorPanel.h"        // mu-core: the shared modulator panel (Mod A-H + Matrix)
+#include "Modulation/MuClidMidiModDestProvider.h"
 
 namespace mu_clid_midi {
 
@@ -58,12 +60,16 @@ private:
     juce::Label    noteSelectorLabel;
     juce::Label    logicLabel;   // the Logic dropdown itself is euclidPanel's
     KnobWithLabel  accentKnob { "Accent", MuLookAndFeel::knobLevel };
+    ModDestProvider destProvider = makeModDestProvider();
+    ModulatorPanel  modulatorPanel;   // the rhythm's modulators: eight control sequences and the matrix that aims them at the Euclid rows
 
-    // Unscaled window dimensions — multiply by mu_ui::s() / mu_ui::scale at use.
-    static constexpr int kWindowW      = 1110;
-    static constexpr int kWindowH      = 420;
+    // Unscaled window dimensions — multiply by mu_ui::s() / mu_ui::scale at use. The modulator panel adds the family's
+    // modulator height below the rhythm controls.
     static constexpr int kTransportH   = 40;
     static constexpr int kStatusH      = 22;
+    static constexpr int kRhythmAreaH  = 358;   // the circle, Euclid panel and controls row between the bars
+    static constexpr int kWindowW      = 1110;
+    static constexpr int kWindowH      = kTransportH + kRhythmAreaH + MuLookAndFeel::kLayerModulatorH + kStatusH;
     // Circle uses the family constant; kCircleMargin adds left inset so the
     // circle doesn't sit flush against the window edge.
     static constexpr int kCircleMargin = MuLookAndFeel::kSpaceL;
@@ -71,6 +77,8 @@ private:
     static constexpr int kControlsH    = 74;
 
     void refreshCircle();
+    mu_core::EuclidOverrides lastCircleOverrides {};   // the modulated values the circle last drew
+    bool                     circleModulated = false;
     static juce::String midiNoteName(int note);
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PluginEditor)

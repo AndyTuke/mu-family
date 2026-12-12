@@ -61,6 +61,11 @@ public:
     // on the next block (the override values are sticky in PluginProcessor).
     bool tryUpdatePatternFromModulation(int index, const EuclidOverrides& ov);
 
+    // Audio thread: how many base patterns slot `r` has taken from the message thread. Each one replaces a modulated pattern,
+    // so a modulation pass that sees the count move applies its pattern again. Counted where the hand-over happens, so it can
+    // never lag it.
+    uint32_t getBaseHandOverCount(int r) const noexcept { return baseHandOvers[(size_t) r]; }
+
     // Sets the live slot count (state loading pre-expands or trims). The state of every slot that
     // becomes live or stops being live is cleared; nothing is created or destroyed.
     void setNumRhythms(int n);
@@ -217,6 +222,7 @@ private:
     // modulated length does not touch it, so the hot-swap commit rule sees what actually played.
     std::array<bool, MaxRhythms> stepSounded { };
     std::array<bool, MaxRhythms> patternUpdated { };
+    std::array<uint32_t, MaxRhythms> baseHandOvers { };   // audio thread only: see getBaseHandOverCount
 
     // Hand-over from the message thread to the audio thread, guarded by patternLock with
     // patternUpdated. kStart = a hot-swap start (adopt the origin and apply the no-flam rule);

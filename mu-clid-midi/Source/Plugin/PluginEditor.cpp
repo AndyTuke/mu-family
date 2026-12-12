@@ -59,6 +59,11 @@ PluginEditor::PluginEditor(PluginProcessor& p)
         rhythmCircle.setPlayState(&proc.rhythmPlayState,
                                   &proc.sequencerPlaying,
                                   colour);
+        // The knobs' live modulation arcs, while the host plays (set before setRhythm binds them).
+        euclidPanel.modulationSnapshot = [this](int, int snapIndex)
+        {
+            return proc.sequencerPlaying.load() ? proc.liveModValue(snapIndex) : std::numeric_limits<float>::quiet_NaN();
+        };
         euclidPanel.setRhythm(0);
         euclidPanel.setRhythmColour(colour);
         refreshCircle();
@@ -107,6 +112,17 @@ PluginEditor::PluginEditor(PluginProcessor& p)
         statusBar.showParam(name, val);
     };
     addAndMakeVisible(accentKnob);
+
+    // The rhythm's modulators, aimed at the Euclid rows and Accent (MuClidMidiModDest.h).
+    modulatorPanel.setDestProvider(&destProvider);
+    modulatorPanel.setLayer(&proc.getModulatorLayer());
+    addAndMakeVisible(modulatorPanel);
+
+    // The Accent knob's live arc (a modulation target like the Euclid knobs), in its own units while the host plays.
+    accentKnob.bindModulation("midi.accent", &proc.getModulatorLayer().modulationMatrix, [this]
+    {
+        return proc.sequencerPlaying.load() ? proc.liveAccent() : std::numeric_limits<float>::quiet_NaN();
+    });
 
     euclidPanel.onPatternChanged = [this]() { refreshCircle(); };
     euclidPanel.onStatusUpdate   = [this](const juce::String& name, const juce::String& value)
@@ -164,6 +180,8 @@ PluginEditor::PluginEditor(PluginProcessor& p)
 PluginEditor::~PluginEditor()
 {
     stopTimer();
+    modulatorPanel.setLayer(nullptr);   // before the editor goes: the panel must not keep a pointer into the processor
+    accentKnob.clearModBinding();
     proc.onUiScaleChanged = nullptr;
     proc.apvts.removeParameterListener(kAccentAmtId, this);
     proc.apvts.removeParameterListener(kMidiNoteId,  this);
@@ -181,6 +199,13 @@ void PluginEditor::parameterChanged(const juce::String& parameterID, float /*new
 void PluginEditor::timerCallback()
 {
     mu_ui::bindButtonsIn(*this);   // every button reports its clicks to the status bar
+    modulatorPanel.setPlayheadBeat(proc.lastBeatPos.load());
+
+    // The circle follows the pattern being played: redraw when the modulated Euclid values change, or when modulation stops.
+    mu_core::EuclidOverrides ov;
+    bool modulated = false;
+    if (proc.appliedOverrides(ov, modulated) && (modulated != circleModulated || (modulated && ov != lastCircleOverrides)))
+        refreshCircle();
     if (noteDirty.exchange(false, std::memory_order_acq_rel))
         if (const auto* note = proc.apvts.getRawParameterValue(kMidiNoteId))
             noteSelector.setSelectedId((int) note->load() + 1, false);
@@ -219,6 +244,11 @@ void PluginEditor::resized()
 
     statusBar.setBounds(area.removeFromBottom(s(kStatusH)));
 
+    // The rhythm controls keep their fixed band at the top; the modulators take the rest, inset like the layer panels' modulator
+    // strip (at least the family's modulator height, and all the extra height of a taller window).
+    modulatorPanel.setBounds(area.withTrimmedTop(s(kRhythmAreaH)).reduced(s(MuLookAndFeel::kChannelInset)));
+    area = area.removeFromTop(s(kRhythmAreaH));
+
     const int circleSize = juce::jmin(area.getHeight(), s(MuLookAndFeel::kCircleSize));
     rhythmCircle.setBounds(area.removeFromLeft(circleSize + s(kCircleMargin))
                                .withSizeKeepingCentre(circleSize, circleSize));
@@ -253,10 +283,19 @@ void PluginEditor::resized()
 
 void PluginEditor::refreshCircle()
 {
+    // The modulated pattern while modulation is applied (as mu-Clid's circle), else the rhythm's own.
     const mu_core::Rhythm& r = proc.getRhythm();
-    rhythmCircle.setPatterns(r.genA.getStepTypes(),
-                             r.genB.getStepTypes(),
-                             r.genC.getStepTypes());
+    mu_core::EuclidOverrides ov;
+    bool modulated = false;
+    if (proc.appliedOverrides(ov, modulated) && modulated)
+        rhythmCircle.setPatterns(r.genA.getStepTypes(ov.a), r.genB.getStepTypes(ov.b), r.genC.getStepTypes(ov.c));
+    else
+    {
+        modulated = false;
+        rhythmCircle.setPatterns(r.genA.getStepTypes(), r.genB.getStepTypes(), r.genC.getStepTypes());
+    }
+    circleModulated     = modulated;
+    lastCircleOverrides = ov;
 }
 
 juce::String PluginEditor::midiNoteName(int note)

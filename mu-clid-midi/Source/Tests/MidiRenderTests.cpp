@@ -9,6 +9,8 @@
 #include "Persistence/SessionState.h"
 #include "Sequencer/AccentVelocity.h"
 #include "Sequencer/HitGenerator.h"
+#include "Modulation/MuClidMidiModDest.h"
+#include "Modulation/ModTargetChecks.h"   // mu-core: the family's target-table checks
 
 #include <atomic>
 #include <cstdlib>
@@ -724,3 +726,248 @@ public:
 };
 
 static MidiPlaybackContentTest midiPlaybackContentTest;
+
+//==============================================================================
+// The rhythm's modulators through the shipped core: they reach the played notes (the Euclid pattern and the Accent velocities),
+// let go when the assignment goes, and travel with the session. Also the family's target-table checks.
+class MidiModulationTest : public juce::UnitTest
+{
+public:
+    MidiModulationTest() : juce::UnitTest("mu-Clid MIDI modulation", "MidiProduct") {}
+
+    static constexpr double kRate  = 44100.0;
+    static constexpr int    kBlock = 64;
+    static double stepSamples() { return kRate * 0.125; }   // one 1/16 step at 120 BPM
+
+    // Aims modulator 0, held at full output on every step, at `dest` with `depth` %.
+    static bool addFullModulator(Layer& layer, const char* id, const char* dest, float depth)
+    {
+        auto& cs = layer.controlSequences[0];
+        cs.mode     = ControlSequence::Mode::Stepped;
+        cs.polarity = ControlSequence::Polarity::Unipolar;
+        cs.stepValues.assign((size_t) cs.getStepCount(), 100.0f);
+        ModulationAssignment a;
+        a.id = id; a.sourceId = "cs0_output"; a.destinationId = dest; a.depth = depth;
+        return layer.modulationMatrix.addAssignment(a);
+    }
+
+    // The 1/16 step of each note-on in [fromStep, toStep).
+    static std::vector<int> stepsBetween(const Renderer& r, int fromStep, int toStep)
+    {
+        std::vector<int> out;
+        for (const auto& e : r.events)
+        {
+            if (! e.on) continue;
+            const int s = (int) std::floor((double) e.time / stepSamples() + 1.0e-9);
+            if (s >= fromStep && s < toStep) out.push_back(s);
+        }
+        return out;
+    }
+
+    // The steps of `pattern` (repeating) in [fromStep, toStep).
+    static std::vector<int> patternSteps(const std::vector<bool>& pattern, int fromStep, int toStep)
+    {
+        std::vector<int> out;
+        for (int s = fromStep; s < toStep; ++s)
+            if (pattern[(size_t) s % pattern.size()]) out.push_back(s);
+        return out;
+    }
+
+    static juce::String describe(const std::vector<int>& v)
+    {
+        juce::String out;
+        for (int x : v) out << x << " ";
+        return out;
+    }
+
+    // E(2,8) on generator A: hits on steps 0 and 4 of each 8.
+    static void sparse(RenderStub& p) { p.setActual("r0_stepsA", 8.0f); p.setActual("r0_hitsA", 2.0f); }
+
+    void runTest() override
+    {
+        const juce::ScopedJuceInitialiser_GUI initialiser;
+
+        mu_core::HitGenerator base;
+        base.steps = 8; base.hits = 2;
+        const auto baseAll = patternSteps(base.getPattern(), 0, 16);
+
+        beginTest("A modulator aimed at Euclid A Hits changes the fired notes; without one the base pattern plays");
+        {
+            RenderStub plain; sparse(plain);
+            Renderer rp(plain, kRate, kBlock);
+            plain.playing = true;
+            rp.run(1.99);
+            const auto plainSteps = stepsBetween(rp, 0, 16);
+            expect(plainSteps == baseAll, "no modulator plays E(2,8): " + describe(plainSteps));
+
+            // Full output at 100 % depth turns Hits from 2 to the top of its range (8 = every step). The pass runs after each
+            // block's walk, so step 0 (in the first block) plays the base pattern and every later step the modulated one.
+            RenderStub mod; sparse(mod);
+            expect(addFullModulator(mod.core.rhythm, "m1", "euclid.a.hits", 100.0f), "the assignment is accepted");
+            Renderer rm(mod, kRate, kBlock);
+            mod.playing = true;
+            rm.run(1.99);
+            const auto modSteps = stepsBetween(rm, 0, 16);
+            std::vector<int> every;
+            for (int s = 0; s < 16; ++s) every.push_back(s);
+            expect(modSteps == every, "the modulated Hits sound every step: " + describe(modSteps));
+            expectEquals(rm.pairProblem(), juce::String());
+            expectEquals(mod.core.rhythm.genA.hits, 2, "the base Hits value is untouched");
+        }
+
+        beginTest("Removing the assignment returns the rhythm to its base pattern");
+        for (const int block : { 1, 64, 2048 })
+        {
+            RenderStub p; sparse(p);
+            expect(addFullModulator(p.core.rhythm, "m1", "euclid.a.hits", 100.0f));
+            Renderer r(p, kRate, block);
+            p.playing = true;
+            r.run(1.0);                                      // steps 0 to 7 modulated
+            expect(stepsBetween(r, 1, 8).size() == 7, "block " + juce::String(block) + ": modulated before the removal");
+            p.core.rhythm.modulationMatrix.removeAssignment("m1");
+            r.run(3.0);                                      // a step to settle (a 2048 block is 1/3 step), then steps 10 to 31
+            const auto after = stepsBetween(r, 10, 32);
+            expect(after == patternSteps(base.getPattern(), 10, 32),
+                   "block " + juce::String(block) + ": after removal " + describe(after));
+            p.playing = false; r.run(0.1);
+            expectEquals(r.pairProblem(), juce::String());
+        }
+
+        beginTest("A modulator aimed at Accent changes the velocities");
+        {
+            // Every step sounds; generator C accents steps 0 and 4 of each 8. Base Accent 0 gives 100 / 100; full output at 100 %
+            // depth takes it to 100, which gives 127 accented and 75 plain.
+            auto render = [&](bool modulated)
+            {
+                RenderStub p;
+                p.setActual("r0_stepsA", 8.0f); p.setActual("r0_hitsA", 8.0f);
+                p.setActual("r0_stepsC", 8.0f); p.setActual("r0_hitsC", 2.0f);
+                p.setActual("lite_accentAmt", 0.0f);
+                if (modulated) expect(addFullModulator(p.core.rhythm, "m1", "midi.accent", 100.0f));
+                Renderer r(p, kRate, kBlock);
+                p.playing = true;
+                r.run(1.99);
+                std::vector<std::pair<int, int>> out;   // (step, velocity)
+                for (const auto& e : r.events)
+                    if (e.on) out.push_back({ (int) std::floor((double) e.time / stepSamples() + 1.0e-9), e.velocity });
+                return out;
+            };
+            const auto plain = render(false);
+            const auto mod   = render(true);
+            expectEquals((int) plain.size(), 16);
+            expectEquals((int) mod.size(), 16);
+            const auto pv = accentVelocities(0.0f), mv = accentVelocities(100.0f);
+            int checked = 0;
+            for (size_t i = 1; i < mod.size() && i < plain.size(); ++i)   // step 0 is in the first block, before the first pass
+            {
+                const bool accented = mod[i].first % 4 == 0;
+                const int want  = (int) std::lround((accented ? mv.accented : mv.normal) * 127.0f);
+                const int wantP = (int) std::lround((accented ? pv.accented : pv.normal) * 127.0f);
+                expect(std::abs(mod[i].second - want) <= 1,
+                       "step " + juce::String(mod[i].first) + " modulated velocity " + juce::String(mod[i].second) + ", want " + juce::String(want));
+                expect(std::abs(plain[i].second - wantP) <= 1, "step " + juce::String(plain[i].first) + " plain velocity " + juce::String(plain[i].second));
+                ++checked;
+            }
+            expectEquals(checked, 15);
+            expect(mv.normal * 127.0f < 90.0f && pv.normal * 127.0f > 90.0f, "the two Accent values give different plain velocities");
+        }
+
+        beginTest("The modulators round-trip through the session; a target this product has not got is dropped on load");
+        {
+            RenderStub a; sparse(a);
+            auto& la = a.core.rhythm;
+            expect(addFullModulator(la, "keep", "euclid.a.hits", 100.0f));
+            ModulationAssignment acc;
+            acc.id = "acc"; acc.sourceId = "cs0_output"; acc.destinationId = "midi.accent"; acc.depth = 40.0f;
+            ModulationAssignment synth;   // one of mu-Clid's voice targets: a MIDI effect has no filter
+            synth.id = "cut"; synth.sourceId = "cs0_output"; synth.destinationId = "filter.cutoff"; synth.depth = 10.0f;
+            expect(la.modulationMatrix.addAssignment(acc) && la.modulationMatrix.addAssignment(synth),
+                   "the matrix itself takes any id; the product filters on load");
+            la.controlSequences[3].stepValues.assign((size_t) la.controlSequences[3].getStepCount(), -25.0f);
+
+            const auto xml = a.core.saveSession();
+            const auto again = a.core.saveSession();
+            expectEquals(again, xml, "saving twice gives the same text (no stacked node)");
+            if (auto tree = juce::ValueTree::fromXml(xml); tree.isValid())
+            {
+                int nodes = 0;
+                for (const auto& c : tree) if (c.hasType(kModulatorNode)) ++nodes;
+                expectEquals(nodes, 1, "one modulator node in the saved session");
+            }
+            else
+                expect(false, "the saved session is readable XML");
+
+            RenderStub b;
+            juce::String error;
+            expect(b.core.restoreSession(xml, error), "restored: " + error);
+            const auto& got = b.core.rhythm.modulationMatrix.getAssignments();
+            expectEquals((int) got.size(), 2, "the filter target is dropped");
+            bool hits = false, accent = false, cutoff = false;
+            for (const auto& g : got)
+            {
+                hits   = hits   || (g.destinationId == "euclid.a.hits" && std::abs(g.depth - 100.0f) < 0.01f);
+                accent = accent || (g.destinationId == "midi.accent"   && std::abs(g.depth - 40.0f)  < 0.01f);
+                cutoff = cutoff || g.destinationId == "filter.cutoff";
+            }
+            expect(hits && accent && ! cutoff);
+            expect(b.core.rhythm.controlSequences[0].stepValues == la.controlSequences[0].stepValues, "sequence 0 steps");
+            expect(b.core.rhythm.controlSequences[3].stepValues == la.controlSequences[3].stepValues, "sequence 3 steps");
+            expect(! b.apvts.state.getChildWithName(kModulatorNode).isValid(), "the node does not stay in the live parameter tree");
+
+            // And the restored modulator plays: E(2,8) from the restored parameters, every step from the restored Hits modulator.
+            Renderer r(b, kRate, kBlock);
+            b.playing = true;
+            r.run(1.99);
+            expectEquals((int) stepsBetween(r, 1, 16).size(), 15, "the restored modulator drives the pattern");
+        }
+
+        beginTest("A session with no modulator node (older, or mu-Clid Lite) clears the modulators");
+        {
+            RenderStub p;
+            expect(addFullModulator(p.core.rhythm, "m1", "euclid.a.hits", 100.0f));
+            p.core.rhythm.controlSequences[0].stepValues.assign(4, 77.0f);
+            RenderStub source; sparse(source);
+            const auto old = session::toXmlString(source.apvts);   // the parameter tree only, as before modulation
+            juce::String error;
+            expect(p.core.restoreSession(old, error), "restored: " + error);
+            expect(! p.core.rhythm.modulationMatrix.hasAssignments(), "no assignments after an older session");
+            bool cleared = true;
+            for (float v : p.core.rhythm.controlSequences[0].stepValues) cleared = cleared && v != 77.0f;
+            expect(cleared, "the sequence steps are reset too");
+
+            Renderer r(p, kRate, kBlock);
+            p.playing = true;
+            r.run(1.99);
+            const auto played = stepsBetween(r, 0, 16);
+            expect(played == baseAll, "the old session's base pattern plays: " + describe(played));
+        }
+
+        beginTest("The target table: real parameters, depth a proportion of the range, every continuous parameter a target");
+        {
+            tests::StubProcessor stub;
+            // The Euclid rows name r0_ suffixes, Accent a whole parameter id.
+            for (int k = 0; k < kNumModDests; ++k)
+            {
+                const juce::String id = (k < kNumEuclidDests ? juce::String(kRhythmIdPrefix) : juce::String()) + kModDestTable[k].param;
+                expect(stub.apvts.getParameter(id) != nullptr, juce::String(kModDestTable[k].id) + " names " + id);
+            }
+            const auto euclidMissing = mu_mod::checks::missingParams(kModDestTable, stub.apvts, kRhythmIdPrefix);
+            expect(euclidMissing.size() == 1 && euclidMissing[0] == "midi.accent", "only Accent is outside r0_: " + euclidMissing.joinIntoString(", "));
+            expect(mu_mod::checks::depthNotProportional(kModDestTable).isEmpty());
+
+            static constexpr mu_mod::checks::ModExemption exempt[] = {
+                { "lite_midiNote", "integer note number: never required, listed so the table is not empty" },
+            };
+            const auto unlisted = mu_mod::checks::unlistedContinuousParams(kModDestTable, exempt, stub.apvts, "");
+            expect(unlisted.isEmpty(), "continuous parameters that are not modulation targets: " + unlisted.joinIntoString(", "));
+
+            // The rhythm takes this product's targets and nothing else.
+            RenderStub p;
+            for (const auto& d : kModDestTable) expect(p.core.rhythm.isValidDest(d.id), d.id);
+            for (const char* foreign : { "filter.cutoff", "amp.level", "euclid.d.hits", "" })
+                expect(! p.core.rhythm.isValidDest(foreign), juce::String("not a target here: ") + foreign);
+        }
+    }
+};
+
+static MidiModulationTest midiModulationTest;

@@ -84,7 +84,7 @@ PluginProcessor::BlockTransport PluginProcessor::deriveTransport(int numSamples)
 //==============================================================================
 void PluginProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
-    juce::MemoryOutputStream(destData, true).writeString(session::toXmlString(apvts));
+    juce::MemoryOutputStream(destData, true).writeString(core.saveSession());   // the parameters and the modulators
 }
 
 void PluginProcessor::setStateInformation(const void* data, int sizeInBytes)

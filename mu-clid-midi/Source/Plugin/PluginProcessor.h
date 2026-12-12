@@ -83,6 +83,14 @@ public:
     // their per-parameter refresh.
     bool isApvtsLoading() const noexcept { return core.isApvtsLoading(); }
 
+    // The rhythm's modulators, for the editor's modulator panel (message thread).
+    Layer& getModulatorLayer() noexcept { return core.rhythm; }
+    // A Euclid knob's live modulated value for its arc (mu_ui::EuclidSnap order), NaN when not modulated (any thread).
+    float liveModValue(int euclidIndex) const noexcept { return core.liveModValue(euclidIndex); }
+    float liveAccent() const noexcept { return core.liveAccent(); }   // the modulated Accent, NaN when not modulated
+    // The Euclid values of the pattern being played, for the circle (see MidiRhythmCore::appliedOverrides).
+    bool appliedOverrides(mu_core::EuclidOverrides& out, bool& active) const noexcept { return core.appliedOverrides(out, active); }
+
 protected:
     // This product never loads full presets, so a MIDI program change has nothing to do.
     void applyFullMidiPreset(const juce::File&) override {}

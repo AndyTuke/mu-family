@@ -9,6 +9,7 @@
 #include "Modulation/ModulationSkew.h"     // proportion-space skew helpers (shared with test C5)
 #include "Modulation/MuClidModDest.h"  // mu-clid modulation targets
 #include "Modulation/LaneModulation.h"  // mu-core: the shared per-lane resolve
+#include "Modulation/EuclidModulation.h"   // mu-core: the Euclid targets' ranges and whole-step overrides
 
 namespace mu_clid {
 
@@ -172,20 +173,11 @@ void SampleRhythm::resetModulationMemory() noexcept
     lastEuclidOverrides = EuclidOverrides{};
 }
 
-// The Insert Start knob's range for a generator's current layout ([lo, hi], as EuclideanPanel sets it).
-// Modulation depth for Insert Start is a proportion of this range, like the pad knobs.
-static std::pair<int, int> insertStartKnobRange(const HitGenerator& g) noexcept
-{
-    const auto lay = g.clampLayout({ g.hits, g.rotate, g.prePad, g.postPad, g.insertStart, g.insertLength });
-    return HitGenerator::insertStartBounds(g.steps, lay.prePad, lay.postPad, lay.insertLength, g.prePadMode);
-}
-
-// A step-count dependent knob's range for this block: [lo, hi], never empty (an empty range cannot be converted to a proportion).
-static void setDynamicRange(juce::NormalisableRange<float>& r, float lo, float hi) noexcept
-{
-    r.start = lo;
-    r.end   = hi > lo ? hi : lo + 1e-3f;
-}
+// The three generators' Euclid targets, as kTable indices (the shared Euclid helpers in mu-core/Modulation/EuclidModulation.h).
+static constexpr mu_mod::EuclidLanes kEuclidLanes[3] = {
+    { md::euclid_a_hits, md::euclid_a_rotate, md::euclid_a_prePad, md::euclid_a_postPad, md::euclid_a_insSt, md::euclid_a_insLen },
+    { md::euclid_b_hits, md::euclid_b_rotate, md::euclid_b_prePad, md::euclid_b_postPad, md::euclid_b_insSt, md::euclid_b_insLen },
+    { md::euclid_c_hits, md::euclid_c_rotate, md::euclid_c_prePad, md::euclid_c_postPad, md::euclid_c_insSt, md::euclid_c_insLen } };
 
 // Phase 1 — every destination's current value in its own units, and this block's Euclid ranges. Values come from the rhythm's
 // own fields (a staged preset applies there at its boundary, the parameters may lag them).
@@ -214,29 +206,10 @@ void SampleRhythm::fillLaneBase(const VoiceParams& modParams, const MixerEngine:
 
     // Euclid: hits / rotate / pads / insert start and length are proportions of their knobs' CURRENT ranges (the step count and the
     // pad maxima), so 100% modulation is a full knob turn whatever the layout.
-    struct Gen { const HitGenerator& g; int hits, rot, pre, post, insSt, insLen; };
-    const Gen gens[3] = {
-        { genSnapshot[0], md::euclid_a_hits, md::euclid_a_rotate, md::euclid_a_prePad, md::euclid_a_postPad, md::euclid_a_insSt, md::euclid_a_insLen },
-        { genSnapshot[1], md::euclid_b_hits, md::euclid_b_rotate, md::euclid_b_prePad, md::euclid_b_postPad, md::euclid_b_insSt, md::euclid_b_insLen },
-        { genSnapshot[2], md::euclid_c_hits, md::euclid_c_rotate, md::euclid_c_prePad, md::euclid_c_postPad, md::euclid_c_insSt, md::euclid_c_insLen } };
-    for (const auto& e : gens)
-    {
-        const int steps = juce::jmax(1, e.g.steps);
-        const auto padMax = e.g.padKnobMaxima();
-        const auto insRange = insertStartKnobRange(e.g);
-        setDynamicRange(range(e.hits),   0.0f, (float) steps);
-        setDynamicRange(range(e.rot),    0.0f, (float) (steps - 1));
-        setDynamicRange(range(e.pre),    0.0f, (float) padMax.prePad);
-        setDynamicRange(range(e.post),   0.0f, (float) padMax.postPad);
-        setDynamicRange(range(e.insSt),  (float) insRange.first, (float) insRange.second);
-        setDynamicRange(range(e.insLen), 0.0f, (float) padMax.insertLength);
-        base(e.hits)   = (float) e.g.hits;
-        base(e.rot)    = (float) e.g.rotate;
-        base(e.pre)    = (float) e.g.prePad;
-        base(e.post)   = (float) e.g.postPad;
-        base(e.insSt)  = (float) juce::jlimit(insRange.first, insRange.second, e.g.insertStart);
-        base(e.insLen) = (float) e.g.insertLength;
-    }
+    for (int k = 0; k < 3; ++k)
+        mu_mod::seedEuclidLanes(genSnapshot[(size_t) k], kEuclidLanes[k],
+                                [this](int d) -> juce::NormalisableRange<float>& { return range(d); },
+                                [this](int d) -> float& { return base(d); });
 
     // Mixer strip: pan and the FX sends.
     base(md::amp_pan)     = strip.pan.load(std::memory_order_relaxed);
@@ -337,21 +310,11 @@ void SampleRhythm::writeBackModulation(VoiceParams& modParams)
     modParams.accentDb       = out(md::accentDb);
 
     // Euclid values to whole steps, each held inside what the pattern allows.
-    auto toOverrides = [this](EuclidGenOverrides& o, const HitGenerator& g, int hits, int rot, int pre, int post, int insSt, int insLen)
-    {
-        const int steps = juce::jmax(1, g.steps);
-        const auto& insR = range(insSt);
-        o.hits         = juce::jlimit(0, steps,     juce::roundToInt(out(hits)));
-        o.rotate       = juce::jlimit(0, steps - 1, juce::roundToInt(out(rot)));
-        o.prePad       = juce::roundToInt(out(pre));
-        o.postPad      = juce::roundToInt(out(post));
-        o.insertStart  = juce::jlimit(juce::roundToInt(insR.start), juce::roundToInt(insR.start) + juce::jmax(0, (int) std::lround(insR.end - insR.start)),
-                                      juce::roundToInt(out(insSt)));
-        o.insertLength = juce::roundToInt(out(insLen));
-    };
-    toOverrides(lastEuclidOverrides.a, genSnapshot[0], md::euclid_a_hits, md::euclid_a_rotate, md::euclid_a_prePad, md::euclid_a_postPad, md::euclid_a_insSt, md::euclid_a_insLen);
-    toOverrides(lastEuclidOverrides.b, genSnapshot[1], md::euclid_b_hits, md::euclid_b_rotate, md::euclid_b_prePad, md::euclid_b_postPad, md::euclid_b_insSt, md::euclid_b_insLen);
-    toOverrides(lastEuclidOverrides.c, genSnapshot[2], md::euclid_c_hits, md::euclid_c_rotate, md::euclid_c_prePad, md::euclid_c_postPad, md::euclid_c_insSt, md::euclid_c_insLen);
+    EuclidGenOverrides* const ovs[3] = { &lastEuclidOverrides.a, &lastEuclidOverrides.b, &lastEuclidOverrides.c };
+    for (int k = 0; k < 3; ++k)
+        mu_mod::euclidOverridesFrom(genSnapshot[(size_t) k], kEuclidLanes[k],
+                                    [this](int d) -> juce::NormalisableRange<float>& { return range(d); },
+                                    [this](int d) { return out(d); }, *ovs[k]);
 }
 
 void SampleRhythm::applyModulation(double beatPos, MixerEngine::ChannelState& strip, int lastEffectiveStep,

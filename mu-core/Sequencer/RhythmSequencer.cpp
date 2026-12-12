@@ -343,6 +343,7 @@ BlockResult RhythmSequencer::processBlock(double beatPosition)
                     safePatterns[r].assign(cachedPatterns[r].begin(),  cachedPatterns[r].end());
                     safeCPatterns[r].assign(cachedCPatterns[r].begin(), cachedCPatterns[r].end());
                     patternUpdated[r] = false;
+                    ++baseHandOvers[(size_t) r];
 
                     // After a reorder the pattern now here played in another slot: take that slot's "did the
                     // step sound" (audio-owned, so it is copied here rather than swapped with the slots). Done

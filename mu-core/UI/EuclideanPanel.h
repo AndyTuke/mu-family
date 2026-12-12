@@ -64,6 +64,8 @@ public:
     {
         legatoCtrl.setVisible(visible);
         monoCtrl.setVisible(visible);
+        resized();   // a hidden column gives its width to the boxes (columns())
+        repaint();
     }
 
     // Logic dropdown size: the narrowest that still fits the widest item ("B not A")
