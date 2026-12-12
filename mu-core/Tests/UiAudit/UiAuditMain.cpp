@@ -19,6 +19,7 @@
 #include "UI/Components/NudgeInput.h"
 #include "UI/Components/StatusBar.h"
 #include "UI/Components/MuLookAndFeel.h"
+#include "UI/EditorShellBase.h"
 #include "UI/LayerContent.h"
 #include "UI/StatusSink.h"
 #include "Plugin/ProcessorBase.h"
@@ -583,6 +584,62 @@ int auditOne(const juce::String& product, const juce::String& tag, const std::fu
         for (auto* c : contents) std::printf("  content %s: onStatusUpdate %s\n", typeName(*c).toRawUTF8(), c->onStatusUpdate ? "set" : "NULL");
     }
     audit.sweep(true);
+
+    // Overlays: each one the shell can open (mixer, settings, preset browser, About, Save, MIDI), at both UI scales, so an overlay's own layout
+    // is checked too, not only the editor behind it.
+    if (auto* shell = dynamic_cast<EditorShellBase*>(editor.get()))
+    {
+        struct Overlay { const char* name; std::function<void(bool)> show; };
+        const Overlay overlays[] = {
+            { "Mixer",         [shell](bool on) { shell->showMixer(on); } },
+            { "Settings",      [shell](bool on) { shell->showSettings(on); } },
+            { "Preset browser",[shell](bool on) { shell->showPresetBrowser(on); } },
+            { "About",         [shell](bool on) { shell->showAbout(on); } },
+            { "Save",          [shell](bool on) { shell->showSaveDialog(on); } },
+            { "MIDI presets",  [shell](bool on) { shell->showMidiPresets(on); } },
+            { "MIDI map",      [shell](bool on) { shell->showMidiMap(on); } } };
+        for (const float uiScale : { 1.0f, 1.25f })
+        {
+            const int w0 = editor->getWidth(), h0 = editor->getHeight();
+            if (uiScale != 1.0f)
+            {
+                mu_ui::scale = uiScale;
+                editor->setSize(juce::roundToInt((float) w0 * uiScale), juce::roundToInt((float) h0 * uiScale));
+                editor->sendLookAndFeelChange();
+                editor->resized();
+            }
+            for (const auto& o : overlays)
+            {
+                // An overlay covers the editor, so only the overlay's own components are checked (the editor behind it is not on show).
+                std::set<juce::Component*> before;
+                for (auto* c : editor->getChildren()) if (c->isVisible()) before.insert(c);
+                o.show(true);
+                pump(250);
+                layout.state = juce::String(uiScale == 1.0f ? "x1.00" : "x1.25") + " " + o.name + (tag.isNotEmpty() ? " " + tag : juce::String());
+                layout.context = {};
+                int shown = 0;
+                for (auto* c : editor->getChildren())
+                    if (c->isVisible() && before.count(c) == 0)
+                    {
+                        layout.root = c;
+                        layout.check();
+                        ++shown;
+                    }
+                if (uiScale == 1.0f) std::printf("  overlay %-15s %s\n", o.name, shown > 0 ? "checked" : "did not open");
+                layout.root = editor.get();
+                shell->hideAllOverlays();
+                pump(100);
+            }
+            if (uiScale != 1.0f)
+            {
+                mu_ui::scale = 1.0f;
+                editor->setSize(w0, h0);
+                editor->sendLookAndFeelChange();
+                editor->resized();
+                pump(200);
+            }
+        }
+    }
 
     // The Large UI scale: the window and every constant scale up (the same steps ShellChrome takes on a scale change).
     {
