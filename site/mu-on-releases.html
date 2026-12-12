@@ -162,6 +162,10 @@ footer { border-top: 1px solid var(--border); padding: 44px 0 36px; margin-top: 
         <div class="rn-group fixed">
           <h3>Fixed</h3>
           <ul>
+            <li>Fixed level meters missing short, fast hits. Channel, bus, return and master meters now catch peaks that land between screen updates. <span class="ref">(1864)</span></li>
+            <li>Fixed mixer fader, pan, send and sidechain knob moves recording as many small automation moves in your DAW. Each move now records as one clean move. <span class="ref">(1864)</span></li>
+            <li>Fixed a click when you switch a channel&rsquo;s output between the master, a bus and a direct out. It now crossfades, and a channel on a direct out no longer feeds its sends. <span class="ref">(1864)</span></li>
+            <li>Fixed invalid audio from a faulty channel reaching a direct output or the FX return outputs. <span class="ref">(1864)</span></li>
             <li>Fixed knob rows cut off in the Bass and FM Perc panels. Atk/Dec/Sus/Rel and Fold/Noise now show. <span class="ref">(1863)</span></li>
             <li>Fixed the step Fade names &ldquo;Out 50&rdquo; and &ldquo;In 50&rdquo; being cut short. They now read &ldquo;Out &frac12;&rdquo; and &ldquo;In &frac12;&rdquo;. <span class="ref">(1863)</span></li>
             <li>Fixed the Fill button showing on a Rumble track. <span class="ref">(1863)</span></li>
