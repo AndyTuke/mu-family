@@ -121,7 +121,8 @@ private:
     void lockEdited(Control&);
     bool lockMode = false;
     bool refreshingLocks = false;
-    int  heightAt(int sizeIndex, int areaWidth) const;   // the height the controls need at a size index, wrapped at the width
+    int  heightAt(int sizeIndex, int areaWidth, int cellPad) const;   // the height the controls need at a size index and cell gap, wrapped at the width
+    int  cellPadFor(int sizeIndex, int areaWidth) const;   // the widest gap between cells (scaled) that wraps no more rows than the tightest one
     int  minSizeIndex = 0;
 
     juce::AudioProcessorValueTreeState&   apvts;

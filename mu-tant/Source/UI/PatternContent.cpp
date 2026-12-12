@@ -631,7 +631,7 @@ void PatternContent::layoutSourceRow(const Grid& g, int top, int rowH)
 
     const int noiseX = g.right - noiseW;
     noisePanelR = { noiseX, top, noiseW, rowH };
-    noiseTypeLabel.setBounds(0, 0, 0, 0);   // title drawn by paint(), label hidden
+    noiseTypeLabel.setVisible(false);   // title drawn by paint(), label hidden
     noiseTypeDropdown.setBounds(noiseX + boxClear, waveY, noiseDdW, ddH);
     noiseLevelKnob.setBounds(noiseX + noiseW - boxClear - s2W, rowY, s2W, s2H);
 }
@@ -665,8 +665,8 @@ void PatternContent::layoutXMod(const Grid& g, juce::Rectangle<int> box)
     const int row1Y  = box.getY();
     const int row2Y  = row1Y + rowH;
     const int innerX = box.getX() + g.boxClear;
-    const int segW   = s(96);                         // 3-segment mode switch
-    const int togW   = s(32);
+    const int segW   = s(92);                         // 3-segment mode switch
+    const int togW   = s(36);   // wide enough for 'Sync' and 'Fdbk' in the button font
 
     // Place a lane's knob + mode segment; returns the segment's right edge.
     auto layoutLane = [&](int rowY, KnobWithLabel& knob, SegmentControl& seg) -> int
@@ -703,8 +703,8 @@ void PatternContent::layoutFilter(const Grid& g, juce::Rectangle<int> box)
     const int typeW   = (box.getRight() - g.boxClear) - xStart - 5 * g.s2W - 4 * knobGap;
 
     // Type labels hidden — the dropdown content is self-explanatory.
-    fltTypeLabel .setBounds(0, 0, 0, 0);
-    flt2TypeLabel.setBounds(0, 0, 0, 0);
+    fltTypeLabel .setVisible(false);
+    flt2TypeLabel.setVisible(false);
 
     auto layoutRow = [&](int rowY, DropdownSelect& type, std::initializer_list<KnobWithLabel*> knobs)
     {

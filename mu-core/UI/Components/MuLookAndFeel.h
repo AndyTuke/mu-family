@@ -791,7 +791,7 @@ public:
     static constexpr int kSidebarFlatEdge     = 4;
     static constexpr int kSidebarMetalEdge    = 7;
     static constexpr int kSidebarMetalTop     = 4;
-    static constexpr int kSidebarScrewedEdgeX = 11;   // Add button in from the sides
+    static constexpr int kSidebarScrewedEdgeX = 6;    // Add button in from the sides
     static constexpr int kSidebarScrewedItemX = 4;    // layer boxes in from the sides
 
     // Lamp displays (metal style step / LFO editor): lens spacing + corners, curve line widths.

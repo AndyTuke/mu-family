@@ -242,7 +242,9 @@ struct LayoutAudit
             for (auto* child : combo.getChildren())
                 if (auto* inner = dynamic_cast<juce::Label*>(child))
                 {
-                    tooWide(inner->getFont(), combo.getText(), (float) (inner->getWidth() - 4));
+                    // A long chosen name (a wavetable file name, say) is cut with an ellipsis by design; its full text is in the list and the status bar.
+                    if (combo.getText().length() < 12)
+                        tooWide(inner->getFont(), combo.getText(), (float) (inner->getWidth() - 4));
                     break;
                 }
         }

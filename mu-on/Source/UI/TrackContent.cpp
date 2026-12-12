@@ -103,13 +103,13 @@ namespace
             // Rumble processes another track: input low-pass → input drive → 3 delay taps → reverb → filter.
             case EngineType::Rumble:
                 return { { id("inlp"), "In LP" }, { id("drive"), "Drive" }, { id("d1"), "1/16" }, { id("d2"), "2/16" }, { id("d3"), "3/16" },
-                         { id("size"), "Rv Size" }, { id("revmix"), "Rv Mix" }, { id("revlp"), "Rv LP" }, { id("cut"), "Cutoff" }, { id("res"), "Reso" }, { id("fb"), "Feedback" }, { id("fbfilt"), "Fb Filter" } };
+                         { id("size"), "Rv Size" }, { id("revmix"), "Rv Mix" }, { id("revlp"), "Rv LP" }, { id("cut"), "Cutoff" }, { id("res"), "Reso" }, { id("fb"), "Fdbk", {}, {}, {}, {}, false, false, "Feedback" }, { id("fbfilt"), "Fb Filter" } };
             // FM Perc: the Algorithm selector (two cells) then the ten fixed knobs; the tips follow the algorithm.
             case EngineType::FmPerc:
             {
                 const int col = juce::jlimit(0, kNumFmPercAlgorithms - 1, algorithm);
                 const char* ids[10]    = { "tune", "ratio", "index", "idec", "fdbk", "dive", "dtime", "decay", "fold", "noise" };
-                const char* labels[10] = { "Tune", "Ratio", "Index", "FM Env", "Fdbk", "Dive", "Dv Time", "Decay", "Fold", "Noise" };
+                const char* labels[10] = { "Tune", "Ratio", "Index", "F.Env", "Fdbk", "Dive", "D.Time", "Decay", "Fold", "Noise" };
                 std::vector<Spec> specs { { id("algo"), "Algorithm" } };
                 for (int k = 0; k < 10; ++k)
                 {
@@ -293,8 +293,8 @@ TrackContent::TrackContent(ProcessorBase& base, TrackHost& trackHost)
     addChildComponent(stepLevelKnob);
     // The fade across the repeats is picked from preset curves, each drawn as the levels of five hits (louder or quieter along the run).
     static constexpr int kFadePresets[5] = { 0, -50, -100, 50, 100 };
-    static const char* const kFadeNames[5] = { "Flat", "Out 50", "Out", "In 50", "In" };
-    for (int i = 0; i < 5; ++i) fadeSelect.addItem(kFadeNames[i], i + 1);
+    static const char* const kFadeNames[5] = { "Flat", "Out \u00bd", "Out", "In \u00bd", "In" };
+    for (int i = 0; i < 5; ++i) fadeSelect.addItem(juce::String::fromUTF8(kFadeNames[i]), i + 1);
     fadeSelect.setStatusName("Step Repeat Fade");
     fadeSelect.setItemGlyph([](juce::Graphics& g, juce::Rectangle<float> area, int id, juce::Colour colour)
     {
@@ -697,6 +697,7 @@ void TrackContent::rebuild()
     const bool rumble = shownEngine == EngineType::Rumble;
     soloRow.setVisible(locked && ! rumble);   // a locked Rumble has no steps: it follows its source
     soloPager.setVisible(locked && ! rumble);
+    fillButton.setVisible(! rumble);   // a Rumble has no steps to fill, and its step panel is not laid out
     soloPager.refresh();
     soloRow.setFirstStep(soloPager.page() * StepRow::kNumSteps);
     soloRow.setLayer(currentLayer);

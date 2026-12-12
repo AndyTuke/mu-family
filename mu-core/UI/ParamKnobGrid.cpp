@@ -157,11 +157,11 @@ namespace
 
 // The height the controls need at one knob size: the cells flow left to right, wrapping at the width or at a row break; a row is
 // as tall as its tallest control (a small knob is always Size 4).
-int ParamKnobGrid::heightAt(int sizeIndex, int areaWidth) const
+int ParamKnobGrid::heightAt(int sizeIndex, int areaWidth, int cellPad) const
 {
     using mu_ui::s;
     const auto base = knobDims(sizeIndex), small = knobDims(2);
-    const int labelH = s(kLabelH), cellW = base.w + s(6);
+    const int labelH = s(kLabelH), cellW = base.w + cellPad;
     int x = 0, rowH = 0, total = 0;
     for (const auto& c : controls)
     {
@@ -173,6 +173,15 @@ int ParamKnobGrid::heightAt(int sizeIndex, int areaWidth) const
     return total + rowH;
 }
 
+// Cells sit s(6) apart; a row that would only just wrap closes the gap (down to none) rather than push a control out of the panel.
+int ParamKnobGrid::cellPadFor(int sizeIndex, int areaWidth) const
+{
+    const int tightest = heightAt(sizeIndex, areaWidth, 0);
+    for (const int pad : { mu_ui::s(6), mu_ui::s(3) })
+        if (heightAt(sizeIndex, areaWidth, pad) <= tightest) return pad;
+    return 0;
+}
+
 int ParamKnobGrid::fitIndex() const
 {
     if (controls.empty()) return 0;
@@ -180,7 +189,7 @@ int ParamKnobGrid::fitIndex() const
     // Size 2 (the per-channel default used across mu-clid/mu-tant) unless the controls do not fit the area there; then the
     // first smaller standard size (3, then 4) that does.
     for (int index = 0; index < 2; ++index)
-        if (heightAt(index, area.getWidth()) <= area.getHeight()) return index;
+        if (heightAt(index, area.getWidth(), cellPadFor(index, area.getWidth())) <= area.getHeight()) return index;
     return 2;
 }
 
@@ -198,7 +207,7 @@ void ParamKnobGrid::resized()
     const int sizeIndex = juce::jlimit(0, 2, juce::jmax(fitIndex(), minSizeIndex));
     const auto base = knobDims(sizeIndex), small = knobDims(2);
     const int comboH = s(24);
-    const int cellW  = base.w + s(6);
+    const int cellW  = base.w + cellPadFor(sizeIndex, area.getWidth());
 
     // Flow the cells left to right, wrapping at the width. A selector takes two cells so its
     // text fits (the metal style's LCD lettering is wider than one knob).
