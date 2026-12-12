@@ -37,7 +37,13 @@ public:
                         juce::String productDisplayName)
         : juce::StandaloneFilterWindow (title, background, std::move (holder)),
           displayName (std::move (productDisplayName))
-    {}
+    {
+        // A resizable editor gets the standard maximise button beside minimise and close.
+        if (auto* processor = getAudioProcessor())
+            if (auto* editor = processor->getActiveEditor())
+                if (editor->isResizable())
+                    setTitleBarButtonsRequired (juce::DocumentWindow::allButtons, false);
+    }
 
     // Runs first on the Close and Save answers, before the quit or the save: the standalone gives a control
     // surface back here so a slow save never leaves it in its host mode. Not run on Cancel.
