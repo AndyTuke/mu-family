@@ -157,6 +157,11 @@ footer { border-top: 1px solid var(--border); padding: 44px 0 36px; margin-top: 
         <div class="rn-group fixed">
           <h3>Fixed</h3>
           <ul>
+            <li>Fixed the Sync and Fdbk buttons on Pattern layers being slightly too narrow for their text. <span class="ref">(1863)</span></li>
+            <li>Fixed a rare glitch when switching a modulator to Stepped while playing. <span class="ref">(1862)</span></li>
+            <li>Fixed a corrupt or hand-edited preset&rsquo;s modulator settings causing odd values. They are now kept in range when the preset loads. <span class="ref">(1862)</span></li>
+            <li>Fixed the modulator matrix jumping back to page 1 after you removed or retargeted a row. <span class="ref">(1862)</span></li>
+            <li>Fixed LFO curve points dragged very close together misbehaving. <span class="ref">(1862)</span></li>
             <li>Changing the filter type no longer clicks, and the Low Cut no longer adds level or a slight distortion of its own. A bad audio value can no longer silence a filter for good. <span class="ref">(1861)</span></li>
             <li>The drive, clip, fold, tape saturation and compressor inserts no longer play their first moment too loud or uncompressed after stop and play, a reset or an effect change. <span class="ref">(1857)</span></li>
             <li>The Comb effect is now in tune at any Damping setting (it could be up to a semitone flat). Pitch Delay repeats now land on time and sound clean at 0 semitones, and Karplus-Strong no longer slowly drifts off centre. <span class="ref">(1857)</span></li>
