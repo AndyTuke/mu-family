@@ -147,7 +147,7 @@ footer { border-top: 1px solid var(--border); padding: 48px 0 36px; }
       <div class="kicker">User manual &middot; Version 1.2</div>
       <h1>mu-Clid MIDI Manual: Euclidean MIDI Effect User Guide</h1>
       <p class="lede">mu-Clid MIDI: Euclidean MIDI Effect.</p>
-<p>Prefer a file? <a href="manuals/mu-Clid-MIDI-User-Manual.pdf">Download the manual as a PDF</a>. Back to <a href="mu-clid-midi.html">mu-Clid MIDI</a> &middot; <a href="mu-clid-midi-releases.html">release notes</a> &middot; <a href="guides.html">all guides</a>.</p>
+<p>Prefer a file? <a href="manuals/mu-Clid-MIDI-User-Manual.pdf">Download the manual as a PDF</a>. Back to <a href="mu-clid-midi.html">mu-Clid MIDI</a> &middot; <a href="mu-clid-midi-releases.html">release notes</a> &middot; <a href="guides.html">all guides</a> &middot; <a href="mu-effects-mixer-manual.html">mixer, effects and modulators</a>.</p>
 <nav class="toc" aria-label="Contents"><h2>Contents</h2><ol><li><a href="#introduction">Introduction</a></li><li><a href="#what-is-euclidean-sequencing">What is Euclidean Sequencing?</a></li><li><a href="#installation">Installation</a></li><li><a href="#setting-it-up-in-your-daw">Setting It Up in Your DAW</a></li><li><a href="#the-window">The Window</a></li><li><a href="#the-euclidean-panel">The Euclidean Panel</a></li><li><a href="#midi-output">MIDI Output</a></li><li><a href="#saving-and-restoring">Saving and Restoring</a></li><li><a href="#technical-specifications">Technical Specifications</a></li></ol></nav>
 <h2 id="introduction">1. Introduction</h2>
 <p>mu-Clid MIDI is a Euclidean rhythm sequencer that plays other instruments. It is a MIDI effect: it makes no sound of its own, and instead sends a MIDI note every time its rhythm fires. Put it in front of any synth, sampler or drum machine in your DAW and the pattern plays that instrument. It runs as a VST3 plug-in and a CLAP plug-in from Transwarp Development Project. There is no standalone version.</p>
@@ -175,7 +175,7 @@ footer { border-top: 1px solid var(--border); padding: 48px 0 36px; }
 </ul>
 <p>mu-Clid MIDI sends its notes on MIDI channel 1. It is a note generator: it does not use any notes sent into it.</p>
 <h2 id="the-window">5. The Window</h2>
-<p>The window has a transport bar at the top, the Rhythm Circle and Euclidean panel in the middle, a row of controls below them, and a status bar at the bottom that shows the name and value of the control you last touched. A size menu at the top right switches between Normal and Large. There are no presets, mixer or settings pages; your sound design happens in the instrument you are playing, and your pattern is saved with your DAW project.</p>
+<p>The window has a transport bar at the top, the Rhythm Circle and Euclidean panel in the middle, a row of controls below them, and a status bar at the bottom that shows the name and value of the control you last touched. A size menu at the top right switches between Normal and Large. The rhythm&#x27;s modulators sit below the row of controls. There are no presets, mixer or settings pages; your sound design happens in the instrument you are playing, and your pattern is saved with your DAW project.</p>
 <h3 id="transport-bar">Transport Bar</h3>
 <ul>
 <li><strong>mu-Clid MIDI logo</strong> &mdash; click it to open the About panel.</li>
@@ -224,6 +224,9 @@ footer { border-top: 1px solid var(--border); padding: 48px 0 36px; }
 <h3 id="accent-layer">Accent Layer</h3>
 <p>The Accent row has no logic relationship with A or B. When the accent ring fires on the same step as a combined A and B hit, that hit is accented, and is sent with a higher velocity (see MIDI Output).</p>
 <figure><img src="manual-images/mu-clid-midi-manual-euclid-panel.webp" alt="The Euclidean panel with its three rows." width="1100" height="357" loading="lazy"><figcaption>The Euclidean panel with its three rows.</figcaption></figure>
+<h3 id="modulators">Modulators</h3>
+<p>Eight modulators, Mod A to Mod H, and a Matrix tab sit at the bottom of the window. They can move the Euclidean knobs of all three rows while your DAW plays: Hits, Rotate, Pre Pad, Post Pad, Insert Start and Insert Length of Euclid A, Euclid B and the Accent row (listed as Euclid C), and the Accent amount (see MIDI Output). The Rhythm Circle shows the modulated pattern, and the modulators are saved with your project.</p>
+<p>The modulators work the same way in every mu instrument: a Smooth curve or Stepped bars, Uni or Bi polarity, a loop length that follows the tempo, and a list of targets, each with a depth (a percentage of the target knob&#x27;s range) and a curve. To add a point to a Smooth curve, click; drag a point to move it (hold Shift for free placement); right-click a point to remove it; drag the small ring at the middle of a line to bend it. Drawing, the targets, the Matrix tab and how depth works are described in full in the shared manual, mu Effects, Mixer and Modulators (online at transwarp.me/mu-effects-mixer-manual).</p>
 <h2 id="midi-output">7. MIDI Output</h2>
 <p>Two controls in the row at the bottom of the window set what is sent:</p>
 <ul>
@@ -244,7 +247,7 @@ footer { border-top: 1px solid var(--border); padding: 48px 0 36px; }
 </ul>
 <h3 id="hosts-that-do-not-run-an-event-loop">Hosts That Do Not Run an Event Loop</h3>
 <p>mu plugins need the host to run its normal event loop, as every ordinary DAW does. A few headless or offline-only renderers do not. In those, changes made by MIDI or a controller, MIDI program changes, and preset loads made while playing may not take effect until the host runs its event loop. If you hit this, load presets while the transport is stopped, or render with a host that runs its event loop.</p>
-<p>Prefer a file? <a href="manuals/mu-Clid-MIDI-User-Manual.pdf">Download the manual as a PDF</a>. Back to <a href="mu-clid-midi.html">mu-Clid MIDI</a> &middot; <a href="mu-clid-midi-releases.html">release notes</a> &middot; <a href="guides.html">all guides</a>.</p>
+<p>Prefer a file? <a href="manuals/mu-Clid-MIDI-User-Manual.pdf">Download the manual as a PDF</a>. Back to <a href="mu-clid-midi.html">mu-Clid MIDI</a> &middot; <a href="mu-clid-midi-releases.html">release notes</a> &middot; <a href="guides.html">all guides</a> &middot; <a href="mu-effects-mixer-manual.html">mixer, effects and modulators</a>.</p>
     </article>
   </main>
 

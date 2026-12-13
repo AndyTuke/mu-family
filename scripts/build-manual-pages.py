@@ -57,6 +57,12 @@ PRODUCTS = [
      "mu-Link-User-Manual.pdf", "mu-link", "audio-sync-hub-live-mixer-window.png"),
 ]
 
+# The family-shared manual: same fields, but no product page of its own (page is the page slug stem).
+SHARED = ("mu Effects, Mixer and Modulators", "shared",
+          "mu Effects, Mixer and Modulators Manual: Shared User Guide",
+          "User guide for the parts every mu instrument shares: the mixer, the Effect, Delay and Reverb returns, the insert effects, and the modulator panel with its matrix.",
+          "mu-Effects-Mixer-Modulators-Manual.pdf", "mu-effects-mixer", "euclidean-rhythm-sequencer-vst3-full-window.png")
+
 CALL = re.compile(r'^(H1|H2|H3|P|Bullet|Pic)\s+"')
 
 
@@ -207,9 +213,15 @@ def build_page(prod, template):
 
     toc_html = "<nav class=\"toc\" aria-label=\"Contents\"><h2>Contents</h2><ol>%s</ol></nav>" % "".join(
         '<li><a href="#%s">%s</a></li>' % (i, esc(re.sub(r"^\d+\.\s*", "", t))) for i, t in toc)
-    pdf_note = ('<p>Prefer a file? <a href="manuals/%s">Download the manual as a PDF</a>. '
-                'Back to <a href="%s.html">%s</a> &middot; <a href="%s-releases.html">release notes</a> &middot; '
-                '<a href="guides.html">all guides</a>.</p>') % (pdf, page, esc(name), page)
+    shared = prod is SHARED
+    has_pdf = (SITE / "manuals" / pdf).exists()
+    pdf_link = ('Prefer a file? <a href="manuals/%s">Download the manual as a PDF</a>. ' % pdf) if has_pdf else ""
+    if shared:
+        pdf_note = '<p>%sBack to <a href="guides.html">all guides</a>.</p>' % pdf_link
+    else:
+        pdf_note = ('<p>%sBack to <a href="%s.html">%s</a> &middot; <a href="%s-releases.html">release notes</a> &middot; '
+                    '<a href="guides.html">all guides</a> &middot; <a href="mu-effects-mixer-manual.html">mixer, effects and modulators</a>.</p>') % (
+            pdf_link, page, esc(name), page)
 
     head_end = template.index("</head>")
     main_s = template.index("  <main")
@@ -233,8 +245,11 @@ def build_page(prod, template):
         "author": {"@type": "Organization", "name": "Transwarp Development Project"},
         "publisher": {"@type": "Organization", "name": "Transwarp Development Project", "url": BASE},
         "encodingFormat": "text/html",
-        "associatedMedia": {"@type": "MediaObject", "contentUrl": BASE + "manuals/" + pdf, "encodingFormat": "application/pdf"},
     }
+    if shared:
+        del ld["about"]
+    if has_pdf:
+        ld["associatedMedia"] = {"@type": "MediaObject", "contentUrl": BASE + "manuals/" + pdf, "encodingFormat": "application/pdf"}
     extra_head = ('  <meta property="og:description" content="%s">\n  <meta property="og:image" content="%s%s">\n'
                   '  <script type="application/ld+json">\n%s\n  </script>\n') % (esc(desc), BASE, hero, json.dumps(ld, indent=2, ensure_ascii=False))
     h = h.replace('  <link rel="preconnect" href="https://fonts.googleapis.com">',
@@ -254,7 +269,8 @@ def build_page(prod, template):
 def main():
     template = open(SITE / "contact.html", encoding="utf-8", newline="").read()
     # contact.html is the page shell; strip any manual links injected into it by mistake
-    for prod in PRODUCTS:
+    shared_ps = DOCS / SHARED[1] / "create_manual.ps1"
+    for prod in PRODUCTS + ([SHARED] if shared_ps.exists() else []):
         slug, n, pics = build_page(prod, template)
         print("%-28s %4d blocks %3d images" % (slug + ".html", n, pics))
 

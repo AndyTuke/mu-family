@@ -17,6 +17,7 @@ $map = [ordered]@{
     'mu-clid-midi' = @{ Docx = 'mu-Clid MIDI User Manual.docx'; Pdf = 'mu-Clid-MIDI-User-Manual.pdf' }
     'mu-link'      = @{ Docx = 'mu-link User Manual.docx';      Pdf = 'mu-Link-User-Manual.pdf' }
     'mu-tronic'    = @{ Docx = 'mu-Tronic User Manual.docx';    Pdf = 'mu-Tronic-User-Manual.pdf' }
+    'shared'       = @{ Docx = 'mu Effects, Mixer and Modulators.docx'; Pdf = 'mu-Effects-Mixer-Modulators-Manual.pdf' }
 }
 
 New-Item -ItemType Directory -Force $OutDir | Out-Null
