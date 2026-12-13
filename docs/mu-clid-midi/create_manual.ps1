@@ -91,7 +91,7 @@ P "mu-Clid MIDI sends its notes on MIDI channel 1. It is a note generator: it do
 
 # ── 5. The Window ────────────────────────────────────────────────────────────
 H1 "5. The Window"
-P "The window has a transport bar at the top, the Rhythm Circle and Euclidean panel in the middle, a row of controls below them, and a status bar at the bottom that shows the name and value of the control you last touched. A size menu at the top right switches between Normal and Large. There are no presets, mixer or settings pages; your sound design happens in the instrument you are playing, and your pattern is saved with your DAW project."
+P "The window has a transport bar at the top, the Rhythm Circle and Euclidean panel in the middle, a row of controls below them, and a status bar at the bottom that shows the name and value of the control you last touched. A size menu at the top right switches between Normal and Large. The rhythm's modulators sit below the row of controls. There are no presets, mixer or settings pages; your sound design happens in the instrument you are playing, and your pattern is saved with your DAW project."
 
 H2 "Transport Bar"
 Bullet "mu-Clid MIDI logo  —  click it to open the About panel."
@@ -137,6 +137,10 @@ H2 "Accent Layer"
 P "The Accent row has no logic relationship with A or B. When the accent ring fires on the same step as a combined A and B hit, that hit is accented, and is sent with a higher velocity (see MIDI Output)."
 
 Pic "The Euclidean panel with its three rows." "euclid-panel.png"
+
+H2 "Modulators"
+P "Eight modulators, Mod A to Mod H, and a Matrix tab sit at the bottom of the window. They can move the Euclidean knobs of all three rows while your DAW plays: Hits, Rotate, Pre Pad, Post Pad, Insert Start and Insert Length of Euclid A, Euclid B and the Accent row (listed as Euclid C), and the Accent amount (see MIDI Output). The Rhythm Circle shows the modulated pattern, and the modulators are saved with your project."
+P "The modulators work the same way in every mu instrument: a Smooth curve or Stepped bars, Uni or Bi polarity, a loop length that follows the tempo, and a list of targets, each with a depth (a percentage of the target knob's range) and a curve. To add a point to a Smooth curve, click; drag a point to move it (hold Shift for free placement); right-click a point to remove it; drag the small ring at the middle of a line to bend it. Drawing, the targets, the Matrix tab and how depth works are described in full in the shared manual, mu Effects, Mixer and Modulators (online at transwarp.me/mu-effects-mixer-manual)."
 
 # ── 7. MIDI Output ───────────────────────────────────────────────────────────
 H1 "7. MIDI Output"
