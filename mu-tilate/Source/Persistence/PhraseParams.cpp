@@ -13,7 +13,9 @@ void addLayerParams(juce::AudioProcessorValueTreeState::ParameterLayout& layout,
     {
         juce::NormalisableRange<float> r(lo, hi);
         if (skewMid > 0.0f) r.setSkewForCentre(skewMid);
-        layout.add(std::make_unique<juce::AudioParameterFloat>(id(row), name, r, def));
+        // Host text at three decimals, so value -> text -> value -> text reads back the same (float noise stays hidden).
+        layout.add(std::make_unique<juce::AudioParameterFloat>(id(row), name, r, def,
+            juce::AudioParameterFloatAttributes().withStringFromValueFunction([](float v, int) { return juce::String(v, 3); })));
     };
     auto addStepped = [&](int row, const char* name, float lo, float hi, float def, float step)
     {

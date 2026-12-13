@@ -48,7 +48,9 @@ void addLayerParams(juce::AudioProcessorValueTreeState::ParameterLayout& layout,
     using E = EngineType;
 
     layout.add(std::make_unique<AudioParameterChoice>(ParameterID{ layerParamId(slot, "eng"), 1 }, lbl + "Engine", engineNames(), 0));
-    layout.add(std::make_unique<AudioParameterInt>   (ParameterID{ layerParamId(slot, "src"), 1 }, lbl + "Rumble Source", 0, numLayers - 1, 0));
+    // At least 0..1: a one-slot host (mu-Host) would otherwise get an empty range and a NaN normalised default;
+    // a source that is not a live slot is already ignored by the engine.
+    layout.add(std::make_unique<AudioParameterInt>   (ParameterID{ layerParamId(slot, "src"), 1 }, lbl + "Rumble Source", 0, juce::jmax(1, numLayers - 1), 0));
 
     // Kick engine (synthesis)
     flt(E::Kick, "tune",  "Kick Tune",        pitchRange(30.0f, 120.0f), 50.0f, mu_fmt::Unit::HzNote);   // snapped to the master key and scale by the engine
@@ -126,7 +128,15 @@ void addLayerParams(juce::AudioProcessorValueTreeState::ParameterLayout& layout,
                                                      mu_fmt::floatUnit(f(0.0f, 1.0f, 0.001f), mu_fmt::Unit::Percent01)));   // the track's own level, a modulation target (the mixer fader is not)
     // Fill as a modulation target: the track plays its Fill steps while this is half or more (the Fill button does the same).
     layout.add(std::make_unique<AudioParameterFloat>(ParameterID{ layerParamId(slot, "fill"), 1 }, lbl + "Fill", f(0.0f, 1.0f, 0.001f), 0.0f,
-                                                     AudioParameterFloatAttributes().withStringFromValueFunction([](float v, int) { return v >= 0.5f ? String("On") : String("Off"); })));
+                                                     AudioParameterFloatAttributes()
+                                                         .withStringFromValueFunction([](float v, int) { return v >= 0.5f ? String("On") : String("Off"); })
+                                                         .withValueFromStringFunction([](const String& t)   // the On / Off text reads back (hosts round-trip it)
+                                                         {
+                                                             const auto s = t.trim();
+                                                             if (s.equalsIgnoreCase("On"))  return 1.0f;
+                                                             if (s.equalsIgnoreCase("Off")) return 0.0f;
+                                                             return juce::jlimit(0.0f, 1.0f, s.getFloatValue());
+                                                         })));
     // The layer's own clock: how long one step lasts (the repeat rates, 1/16 by default) and the order it plays its steps in. The Play Mode is
     // a modulation target (the nearest of the three); the Speed is a choice, not one.
     {
