@@ -7,7 +7,8 @@ MixerEngine::MixerEngine(const mu_limits::ProcessorLimits& limits)
     : numChannels(limits.layers),
       numBuses(limits.buses),
       numBusInserts(limits.busInserts),
-      externalSidechainOffered(limits.externalSidechain)
+      externalSidechainOffered(limits.externalSidechain),
+      numDirectOuts(limits.directOuts)
 {
     jassert(limits.valid());
     // Every per-layer and per-bus array is sized once here, never on the audio thread.
@@ -264,7 +265,9 @@ void MixerEngine::processBlock(juce::AudioBuffer<float>&    output,
     {
         const auto& ch = channels[r];
         const int assign = ch.busAssign.load(std::memory_order_relaxed);
-        chOut[r] = ch.outputBus.load(std::memory_order_relaxed);
+        // An output this product does not have (an old preset, host automation) counts as Main, so it cannot silence the channel.
+        const int wantedOut = ch.outputBus.load(std::memory_order_relaxed);
+        chOut[r] = wantedOut <= numDirectOuts ? wantedOut : 0;
         chBus[r] = (numBuses > 0 && chOut[r] == 0 && assign >= 1 && assign <= numBuses)
                      ? assign - 1 : -1;
         if (ch.solo.load(std::memory_order_relaxed))

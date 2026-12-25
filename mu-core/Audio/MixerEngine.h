@@ -262,7 +262,8 @@ public:
     const int  numBuses;
     const int  numBusInserts;
     const bool externalSidechainOffered;
-    mu_limits::ProcessorLimits limits() const noexcept { return { numChannels, numBuses, numBusInserts, externalSidechainOffered }; }
+    const int  numDirectOuts;   // separate DAW outputs a channel can be sent to
+    mu_limits::ProcessorLimits limits() const noexcept { return { numChannels, numBuses, numBusInserts, externalSidechainOffered, numDirectOuts }; }
     int extSidechainSrc() const noexcept { return numChannels; }   // the source value that means the DAW sidechain input
     int busSidechainSource(int bus) const noexcept { return mu_mix::busSource(bus, numChannels); }   // the source value that means group bus `bus`
 

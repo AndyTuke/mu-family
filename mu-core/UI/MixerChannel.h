@@ -30,7 +30,7 @@ public:
     // The name of group bus `index` (0-based) as the strips and the Out selector show it.
     static juce::String busName(int index) { return "Bus " + juce::String(index + 1); }
 
-    // `limits` are the owning mixer's counts (buses, layers, external sidechain): they decide the Out selector and the sidechain list.
+    // `limits` are the owning mixer's counts (buses, layers, external sidechain, DAW outputs): they decide the Out selector and the sidechain list.
     MixerChannel(Type type, const juce::String& name, juce::Colour colour,
                  const mu_limits::ProcessorLimits& limits);
     ~MixerChannel() override;
@@ -214,7 +214,9 @@ private:
                                              || channelType == Type::EffectReturn
                                              || channelType == Type::DelayReturn
                                              || channelType == Type::ReverbReturn; }
-    bool hasOutputBus()        const { return channelType == Type::Channel; }
+    // The Out selector: only where the product has somewhere else to send a channel (group buses or DAW outputs).
+    bool offersOutputs()       const { return limits_.buses > 0 || limits_.directOuts > 0; }
+    bool hasOutputBus()        const { return channelType == Type::Channel && offersOutputs(); }
     bool isMaster()            const { return channelType == Type::Master; }
 
     void updateDbLabel(float level);

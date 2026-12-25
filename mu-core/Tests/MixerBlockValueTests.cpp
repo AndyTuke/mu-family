@@ -103,13 +103,15 @@ namespace
     // exact form; it is enabled directly where a test needs it.
     struct Rig
     {
-        MixerEngine mixer { mu_test::kLimits };
+        MixerEngine mixer;
         FXChain     fx;
         juce::AudioBuffer<float> out { 2, kPrepared };
         std::array<Src, mu_test::kLimits.layers> src {};
         MixerEngine::RenderChannelFn render;
 
-        explicit Rig(bool effectReturn = false, bool delayReturn = false)
+        explicit Rig(bool effectReturn = false, bool delayReturn = false) : Rig(mu_test::kLimits, effectReturn, delayReturn) {}
+        explicit Rig(const mu_limits::ProcessorLimits& limits, bool effectReturn = false, bool delayReturn = false)
+            : mixer(limits)
         {
             mixer.prepare(kRate, kPrepared);
 
@@ -509,6 +511,17 @@ struct MixerBlockValueTests : juce::UnitTest
             expectChannel(bus, 1, 64, [&](int i) { return trimmed(r.src[0].right(i)) * 0.5f; }, "bus R");
             expectChannel(r.out, 0, 64, [&](int) { return trimmed(0.25f); }, "master has only the other strip, L");
             expectChannel(r.out, 1, 64, [&](int) { return trimmed(0.25f); }, "master has only the other strip, R");
+        }
+
+        beginTest("a product without direct outs plays a stored Out choice to the master");
+        {
+            auto limits = mu_test::kLimits;
+            limits.directOuts = 0;
+            Rig r(limits);
+            r.src[0] = { 0.5f, false };
+            r.mixer.channels[0].outputBus.store(3);
+            r.run(1, 64);
+            expectChannel(r.out, 0, 64, [&](int i) { return trimmed(r.src[0].left(i)); }, "master L");
         }
 
         beginTest("a strip on a bus nobody supplied is silent (no master, no send)");

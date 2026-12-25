@@ -619,13 +619,23 @@ int auditOne(const juce::String& product, const juce::String& tag, const std::fu
                 layout.state = juce::String(uiScale == 1.0f ? "x1.00" : "x1.25") + " " + o.name + (tag.isNotEmpty() ? " " + tag : juce::String());
                 layout.context = {};
                 int shown = 0;
+                juce::Component* shot = nullptr;
                 for (auto* c : editor->getChildren())
                     if (c->isVisible() && before.count(c) == 0)
                     {
                         layout.root = c;
                         layout.check();
+                        shot = c;
                         ++shown;
                     }
+                // UIAUDIT_SHOT also saves each overlay that opened, painted on its own: off a desktop its fade-in never runs.
+                if (const auto dir = juce::SystemStats::getEnvironmentVariable("UIAUDIT_SHOT", {}); dir.isNotEmpty() && shot != nullptr && uiScale == 1.0f)
+                {
+                    auto file = juce::File(dir).getChildFile(product + (tag.isNotEmpty() ? "-" + tag : juce::String()) + "-" + o.name + ".png");
+                    file.deleteFile();
+                    if (auto png = file.createOutputStream())
+                        juce::PNGImageFormat().writeImageToStream(shot->createComponentSnapshot(shot->getLocalBounds(), true, 1.0f), *png);
+                }
                 if (uiScale == 1.0f) std::printf("  overlay %-15s %s\n", o.name, shown > 0 ? "checked" : "did not open");
                 layout.root = editor.get();
                 shell->hideAllOverlays();

@@ -455,7 +455,7 @@ struct ClipLaunchTests : juce::UnitTest
 
         beginTest("a launch equals loading the same layer preset file directly");
         {
-            auto dir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mu-clip-launch-test");
+            auto dir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile(juce::String("mu-clip-launch-test") + "-" + juce::Uuid().toString());
             dir.createDirectory();
 
             auto srcOwner = std::make_unique<ClipProcessor>();
@@ -475,7 +475,7 @@ struct ClipLaunchTests : juce::UnitTest
 
         beginTest("loadClipFromFile rejects a wrong tag and an unreadable file, raising onLoadError and leaving the bank unchanged");
         {
-            auto dir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mu-clip-launch-test2");
+            auto dir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile(juce::String("mu-clip-launch-test2") + "-" + juce::Uuid().toString());
             dir.createDirectory();
 
             auto pOwner = std::make_unique<ClipProcessor>();
@@ -499,7 +499,7 @@ struct ClipLaunchTests : juce::UnitTest
 
         beginTest("a non-clip layer-preset load clears activeClip; a launch does not");
         {
-            auto dir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mu-clip-launch-test3");
+            auto dir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile(juce::String("mu-clip-launch-test3") + "-" + juce::Uuid().toString());
             dir.createDirectory();
 
             auto pOwner = std::make_unique<ClipProcessor>();

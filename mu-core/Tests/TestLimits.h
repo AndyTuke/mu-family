@@ -22,7 +22,7 @@
 
 namespace mu_test
 {
-    inline constexpr mu_limits::ProcessorLimits kLimits { MU_TEST_LAYERS, MU_TEST_BUSES, MU_TEST_BUS_INSERTS, MU_TEST_EXT_SIDECHAIN != 0 };
+    inline constexpr mu_limits::ProcessorLimits kLimits { MU_TEST_LAYERS, MU_TEST_BUSES, MU_TEST_BUS_INSERTS, MU_TEST_EXT_SIDECHAIN != 0, mu_limits::kMaxDirectOuts };
     static_assert(kLimits.valid(), "the MU_TEST_* counts must be inside the ceilings");
 
     // The sidechain source values for this build's counts (the mixer's own extSidechainSrc() / busSidechainSource()).

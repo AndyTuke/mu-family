@@ -23,22 +23,27 @@ namespace mu_limits
     inline constexpr int kAbsoluteMaxBuses  = 9;
     inline constexpr int kAbsoluteBusInserts = 9;
 
+    inline constexpr int kMaxDirectOuts = 8;   // the range of the "outBus" parameter
+
     // The counts one processor is built with. Each product owns one constant and passes it to its parameter layout and to
     // ProcessorBase, so the two cannot disagree; ProcessorBase keeps it (getLimits()) and everything that needs a count
     // reads it from there. 0 buses declares no bus parameters and shows no mixer Buses page. externalSidechain is false for a
     // Standalone-only product (no host sidechain bus), so the mixer does not list a source that can never carry audio.
+    // directOuts is how many separate DAW outputs ("Out 1"...) a channel can be sent to; with 0 a stored choice plays to the master.
     struct ProcessorLimits
     {
         int  layers = 8;
         int  buses = 0;
         int  busInserts = 2;
         bool externalSidechain = true;
+        int  directOuts = 0;
 
         constexpr bool valid() const noexcept
         {
             return layers >= 1 && layers <= kAbsoluteMaxLayers
                 && buses >= 0 && buses <= kAbsoluteMaxBuses
-                && busInserts >= 1 && busInserts <= kAbsoluteBusInserts;
+                && busInserts >= 1 && busInserts <= kAbsoluteBusInserts
+                && directOuts >= 0 && directOuts <= kMaxDirectOuts;
         }
     };
 

@@ -70,14 +70,14 @@ MixerChannel::MixerChannel(Type t, const juce::String& name, juce::Colour col, c
 
     if (hasOutputBus())
     {
-        // Item id = value + 1: 0 -> Main. A product with group buses lists them ("Bus 1" ...); the others keep
-        // the DAW direct outs ("Out 1" ... "Out 8").
+        // Item id = value + 1: 0 -> Main. A product with group buses lists them ("Bus 1" ...); the others with
+        // DAW direct outs list those ("Out 1" ... "Out 8").
         outBusBox.addItem("Main", 1);
         if (limits_.buses > 0)
             for (int i = 0; i < limits_.buses; ++i)
                 outBusBox.addItem(busName(i), i + 2);
         else
-            for (int i = 1; i <= 8; ++i)
+            for (int i = 1; i <= limits_.directOuts; ++i)
                 outBusBox.addItem("Out " + juce::String(i), i + 1);
         outBusBox.setSelectedId(1, juce::dontSendNotification);
         addAndMakeVisible(outBusBox);
@@ -302,10 +302,11 @@ void MixerChannel::layoutFaderAndButtons(int stripW, int faderY)
     const int h = getHeight();
     // Bottom-anchored sections always reserve their slot so pan/fader/mute
     // align across channel types. Master (no mute/solo) and returns (no
-    // outBus) still leave the slot empty — controls just hide.
+    // outBus) still leave the slot empty — controls just hide. A product with no outputs to choose has no Out
+    // row on any strip, so its faders take the height.
     const int muteY   = h - s(kButtonH);
     const int dbY     = muteY - s(kDbH);
-    const int busY    = dbY - s(kOutBusH);
+    const int busY    = dbY - (offersOutputs() ? s(kOutBusH) : 0);
     const int faderEnd = busY - 2;
     const int faderH  = juce::jmax(s(40), faderEnd - faderY);
 
@@ -398,7 +399,7 @@ void MixerChannel::paint(juce::Graphics& g)
     // Section labels (tiny, top-right of each pane)
     g.setFont(MuLookAndFeel::uiFont(8.0f));
     g.setColour(MuLookAndFeel::colour(Id::mutedText));
-    if (!sidechainPaneBounds.isEmpty() && hasOutputBus())  // "SC" tag only on rhythm strips (others have no output bus label)
+    if (!sidechainPaneBounds.isEmpty() && channelType == Type::Channel)  // "SC" tag only on the layer strips
         g.drawText("SC", sidechainPaneBounds.getRight() - 14, sidechainPaneBounds.getY() + 1,
                    12, 10, juce::Justification::centredRight, false);
 

@@ -136,7 +136,7 @@ void MixerChannel::bindChannel(MixerEngine::ChannelState& state, std::atomic<flo
             outBusBox.onChange = [&state, this] {
                 const int v = outBusBox.getSelectedId() - 1;
                 if (limits_.buses > 0) state.busAssign.store(juce::jlimit(0, limits_.buses, v), std::memory_order_relaxed);
-                else                          state.outputBus.store(juce::jlimit(0, 8, v), std::memory_order_relaxed);
+                else                          state.outputBus.store(juce::jlimit(0, limits_.directOuts, v), std::memory_order_relaxed);
                 if (onStatusUpdate) onStatusUpdate(channelName + " Out", outBusBox.getText(), channelColour);
             };
         }
@@ -319,7 +319,7 @@ void MixerChannel::loadFromApvts(juce::AudioProcessorValueTreeState& apvts,
     {
         const bool hasBuses = limits_.buses > 0;
         if (auto* p = apvts.getRawParameterValue(prefix + (hasBuses ? "bus" : "outBus")))
-            outBusBox.setSelectedId(juce::jlimit(0, hasBuses ? limits_.buses : 8, juce::roundToInt((float) *p)) + 1,
+            outBusBox.setSelectedId(juce::jlimit(0, hasBuses ? limits_.buses : limits_.directOuts, juce::roundToInt((float) *p)) + 1,
                                     juce::dontSendNotification);
     }
     if (hasSidechainControls())

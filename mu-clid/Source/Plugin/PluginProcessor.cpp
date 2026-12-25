@@ -33,7 +33,7 @@ PluginProcessor::PluginProcessor()
           .withOutput("FX Returns",  juce::AudioChannelSet::stereo(), false),
           createParameterLayout(),
           juce::Identifier("MuClidState"),
-          kLimits)
+          limitsFor(juce::PluginHostType::getPluginLoadedAs() == wrapperType_Standalone))
 {
     // Register mu-clid's modulation depth scales with mu-core before any audio runs
     // (once, message thread) — keeps mu-core from enumerating mu-clid param ids.

@@ -107,6 +107,25 @@ struct ClientStripFitTests : juce::UnitTest
 
     void runTest() override
     {
+        beginTest("a channel strip shows the Out selector only where there are outputs or buses to choose");
+        {
+            auto dropdowns = [](int directOuts, int buses)
+            {
+                auto limits = mu_test::kLimits;
+                limits.directOuts = directOuts;
+                limits.buses = buses;
+                MixerChannel strip(MixerChannel::Type::Channel, "Kick", MuLookAndFeel::layerPalette[0], limits);
+                strip.setBounds(0, 0, 100, 500);
+                int n = 0;
+                for (auto* c : strip.getChildren())
+                    if (c->isVisible() && dynamic_cast<juce::ComboBox*>(c) != nullptr) ++n;
+                return n;
+            };
+            expectEquals(dropdowns(0, 0), 1);   // the sidechain source alone
+            expectEquals(dropdowns(8, 0), 2);
+            expectEquals(dropdowns(0, 3), 2);
+        }
+
         beginTest("client strip fits at Small, Medium and Large");
         checkFit(0.85f);
         checkFit(1.0f);
