@@ -55,6 +55,10 @@ public:
     };
     ChannelTap* channelTap = nullptr;
 
+    // The quickest a sidechain duck may close: faster than this (the knob goes down to 0) the duck itself is a click. Changed
+    // only by tests, which need an instant duck for exact values.
+    float minSidechainAttackMs = 1.0f;
+
     // Stage 20: fixed −6 dB pre-fader trim on every channel input. Absorbs the
     // worst-case +18 dB of summing across 8 simultaneous correlated voices and
     // leaves the master with healthy headroom even on hot, normalised samples.

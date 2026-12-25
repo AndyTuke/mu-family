@@ -3,6 +3,7 @@
 #include <juce_audio_basics/juce_audio_basics.h>
 #include "Audio/MultiModeFilter.h"   // mu-core
 #include "Audio/ExpDecay.h"          // mu-core: one-multiply exponential decay
+#include "Audio/PolyBlep.h"
 #include <cmath>
 
 // BassEngine — a deep monophonic bass: a main oscillator (sine / saw / square) plus a
@@ -30,7 +31,8 @@ public:
         filter.setType(0);   // LP12
         active = false;
         carryMul = std::exp(-1.0f / (0.0015f * (float) sampleRate));   // the old note fades out over about 1.5 ms at a retrigger
-        carry = lastGain = 0.0f;
+        carry = carryGain = lastGain = 0.0f;
+        waveStep = 1.0f / (0.005f * (float) sampleRate);
     }
 
     // rootHz: pitch; wave: 0/1/2; sub 0..1; cut Hz; res 0..1; env 0..1 (filter env depth);
@@ -49,7 +51,7 @@ public:
         relMul    = std::exp(-1.0f / juce::jmax(1.0f, relMs * 0.001f * (float) sampleRate));
         glideCoef = glideMs < 1.0f ? 0.0f : 1.0f - std::exp(-3.0f / (glideMs * 0.001f * (float) sampleRate));
         rootFreq = juce::jmax(10.0f, rootHz);
-        wave     = juce::jlimit(0, 2, wave_);
+        waveWanted = juce::jlimit(0, 2, wave_);
         sub      = juce::jlimit(0.0f, 1.0f, sub_);
         baseCut  = cutHz;
         envDepth = juce::jlimit(0.0f, 1.0f, env_);
@@ -80,6 +82,8 @@ public:
     void render(juce::AudioBuffer<float>& buf, int n)
     {
         const int chs = buf.getNumChannels();
+        if (! active) { wave = waveWanted; waveFade = 1.0f; }
+        else if (waveFade >= 1.0f && wave != waveWanted) { waveFrom = wave; wave = waveWanted; waveFade = 0.0f; }   // 5 ms across
 
         // Block-rate filter envelope: cutoff sweeps from base+depth down to base. On the
         // block a trigger lands, t resets to 0 mid-loop — use 0 here too so the filter
@@ -125,9 +129,10 @@ public:
                 {
                     // A new note on a voice still sounding (a step with no gate holds until the next trigger) would drop from its
                     // held level to zero and restart the phase: a step the ear hears as a click, plainest on a sine. Keep the phase
-                    // and let the old level fade out (carry) under the new note's attack.
+                    // and crossfade from the old level to the new note's attack (carry: 1 is all old).
                     const bool wasSounding = active;
-                    carry = wasSounding ? lastGain : 0.0f;
+                    carry = wasSounding ? 1.0f : 0.0f;
+                    carryGain = lastGain;
                     if (! wasSounding) { phase = 0.0f; subPhase = 0.0f; }
                     active = true; t = 0.0f; amp = 0.0f; vel = velTarget = pendingVel; decayEnv.reset(1.0f);
                     curFreq = rootFreq * stepMul; gliding = false; releasing = false; relGain = 1.0f; gateLeft = pendingGate;
@@ -156,11 +161,17 @@ public:
                 if (releasing) relGain *= relMul;
                 amp *= vel * relGain;
 
-                const float main = osc(phase, wave);
+                const float dt = curFreq / (float) sampleRate;
+                float main = osc(phase, wave, dt);
+                if (waveFade < 1.0f)
+                {
+                    main = osc(phase, waveFrom, dt) * (1.0f - waveFade) + main * waveFade;
+                    waveFade = juce::jmin(1.0f, waveFade + waveStep);
+                }
                 const float subS = std::sin(subPhase);
-                s = (main + sub * subS) * (amp + carry);
+                lastGain = amp + (carryGain - amp) * carry;
+                s = (main + sub * subS) * lastGain;
                 carry *= carryMul;
-                lastGain = amp;
 
                 phase    += twoPi * curFreq / (float) sampleRate;         if (phase    > twoPi) phase    -= twoPi;
                 subPhase += twoPi * (curFreq * 0.5f) / (float) sampleRate;  if (subPhase > twoPi) subPhase -= twoPi;
@@ -178,26 +189,27 @@ private:
 
     float attackSamples() const noexcept { return 1.0f / juce::jmax(1.0e-6f, atkInv); }
 
-    static float osc(float ph, int wave) noexcept
+    static float osc(float ph, int wave, float dt) noexcept
     {
         const float x = ph / twoPi;                 // 0..1
         switch (wave)
         {
-            case Saw:    return 2.0f * x - 1.0f;
-            case Square: return x < 0.5f ? 1.0f : -1.0f;
+            case Saw:    return 2.0f * x - 1.0f - polyBlep(x, dt);
+            case Square: return (x < 0.5f ? 1.0f : -1.0f) + polyBlep(x, dt) - polyBlep(x < 0.5f ? x + 0.5f : x - 0.5f, dt);
             default:     return std::sin(ph);       // Sine
         }
     }
 
     MultiModeFilter filter;
     double sampleRate = 44100.0;
-    int    wave = Sine;
+    int    wave = Sine, waveWanted = Sine, waveFrom = Sine;
+    float  waveFade = 1.0f, waveStep = 0.01f;   // 1: settled on `wave`
     float  rootFreq = 41.2f, sub = 0.5f, baseCut = 600.0f, envDepth = 0.4f;
     float  filterEnvInv = 0.004f, atkInv = 0.2f, sustain = 0.0f;
     mu_core::ExpDecay decayEnv;   // amp decay toward the sustain floor
     float  phase = 0.0f, subPhase = 0.0f, t = 0.0f, amp = 0.0f, vel = 1.0f, pendingVel = 1.0f;
     float  fAtkSamples = 0.0f, fSustain = 0.0f, fRelSamples = 0.0f, feHold = 0.0f, feAtRelease = 0.0f, relT = 0.0f;   // the filter envelope's attack, sustain, release and where it stood
-    float  carry = 0.0f, lastGain = 0.0f, carryMul = 0.99f;   // the previous note's level at a retrigger, fading out under the new one
+    float  carry = 0.0f, carryGain = 0.0f, lastGain = 0.0f, carryMul = 0.99f;   // at a retrigger: how much of the previous note's level is left, that level, the level now
     int    pendingOnset = 0, pendingGate = 0, gateLeft = 0;
     float  stepMul = 1.0f, pendingMul = 1.0f, velTarget = 1.0f;   // the step's transposition (now, and for the trigger waiting); the level the velocity eases to
     float  curFreq = 41.2f, relGain = 1.0f, relMul = 0.999f, glideCoef = 0.0f;   // the sounding pitch; the release level and its per-sample step; the glide step

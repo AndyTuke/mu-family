@@ -90,6 +90,8 @@ public:
     void cutSlices() noexcept;
     // Audio thread: fades everything out, the pre-fade too (a stop, a locate).
     void cut() noexcept;
+    // Audio thread: the same in 5 ms whatever the releases, for a loop that is being replaced.
+    void cutFast() noexcept;
     // Audio thread: adds the sounding voices into out[0, n); a mono source goes to every output channel.
     void render(juce::AudioBuffer<float>& out, int n) noexcept;
 
@@ -187,7 +189,7 @@ private:
     static void fetch(const Voice& v, int ch, int from, int count, float* dest) noexcept { fetch(v.src, v.range, ch, from, count, dest); }
     static void fetch(const juce::AudioBuffer<float>* src, SliceRange range, int ch, int from, int count, float* dest) noexcept;
 
-    static constexpr int kVoices = 4;   // one playing plus the ones still fading out
+    static constexpr int kVoices = 5;   // one playing plus the ones still fading out, and one kept free for the next hit
     std::array<Voice, kVoices> voices {};
     std::array<Voice, 2> preVoices {};   // the pre-fades: two, so one swelling into its hit is not cut off by the next (the older is replaced if both are busy)
     std::unique_ptr<StretchState> stretch;

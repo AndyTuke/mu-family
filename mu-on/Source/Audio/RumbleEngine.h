@@ -99,7 +99,10 @@ public:
 
     // Per-block bar-volume level (0..1), evaluated from the drawable bar envelope by the
     // caller (its Track) at the current bar phase.
-    void setBarEnvLevel(float v) noexcept { envLevel = juce::jlimit(0.0f, 1.0f, v); }
+    void setBarEnvLevel(float v) noexcept { envLevel = juce::jlimit(0.0f, 1.0f, v); envCurve = nullptr; }
+    // The envelope inside the next block: its level at the end of each kEnvPiece samples (`levels` must outlive the render).
+    static constexpr int kEnvPiece = 32;
+    void setBarEnvCurve(const float* levels) noexcept { envCurve = levels; }
 
     // Silence the engine: delay line, filters and reverb tail (transport stop, a slot changing hands).
     // Costs nothing when the engine has not rendered since its last reset, so the processor can call
@@ -231,7 +234,18 @@ public:
         }
 
         // 4. Bar-volume envelope — the level evaluated from the drawable bar shape this block.
-        if (envLevel != 1.0f) work.applyGain(envLevel);
+        // Ramped piece by piece and held to a full swing in 5 ms, so a drawn cliff is steep but not a click.
+        if (! envSettled) { envNow = envLevel; envSettled = true; }
+        const float maxStep = (float) kEnvPiece / (0.005f * (float) sampleRate);
+        for (int pos = 0, k = 0; pos < ns; pos += kEnvPiece, ++k)
+        {
+            const float want = envCurve != nullptr ? envCurve[k] : envLevel;
+            const float next = envNow + juce::jlimit(-maxStep, maxStep, want - envNow);
+            if (envNow != 1.0f || next != 1.0f)
+                work.applyGainRamp(pos, juce::jmin(kEnvPiece, ns - pos), envNow, next);
+            envNow = next;
+        }
+        envCurve = nullptr;
 
         // 5. Final filter → add the rumble to the channel output.
         filter.process(work, ns, ch);
@@ -282,6 +296,7 @@ private:
     void clearState() noexcept
     {
         clearRingAhead();
+        envSettled = false;
         validSpan = 0;
         for (auto& z : fbFilterState) z[0] = z[1] = 0.0f;
         inLp.reset();
@@ -324,7 +339,9 @@ private:
     float  inLpCut = kInLpOpen;
     float  fbAmt = 0.0f, fbFilterCoef = 0.0f, fbFilterState[2][2] = {};
     int    fbFilterMode = 0;   // -1 low-pass, 0 none, 1 high-pass
-    float  drv = 0.0f, lvl1 = 0.0f, lvl2 = 0.0f, lvl3 = 0.0f, revMix = 0.5f, envLevel = 1.0f;
+    float  drv = 0.0f, lvl1 = 0.0f, lvl2 = 0.0f, lvl3 = 0.0f, revMix = 0.5f, envLevel = 1.0f, envNow = 1.0f;
+    const float* envCurve = nullptr;   // this block's envelope levels, if the caller gave a curve
+    bool   envSettled = false;         // false: the next block starts at its level instead of moving to it
 };
 
 } // namespace mu_on

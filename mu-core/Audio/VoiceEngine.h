@@ -2,6 +2,7 @@
 
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_audio_basics/juce_audio_basics.h>
+#include "EnvelopeParams.h"
 #include "SamplePlayer.h"
 #include "VoiceParams.h"
 #include "MultiModeFilter.h"
@@ -34,7 +35,9 @@ public:
         bool isValid() const noexcept { return buffer.getNumSamples() > 0 && buffer.getNumChannels() > 0 && sampleRate > 0.0; }
     };
     DecodedSample decodeFile(const juce::File& file);     // empty when the file cannot be read; the engine is untouched
-    void          installSample(DecodedSample&& sample);  // brief: only the buffer swap is under the lock; an empty one changes nothing
+    // Brief: only the buffer swap is under the lock; an empty one changes nothing. What sounds fades out of the old
+    // audio over 5 ms; the next hit plays the new.
+    void          installSample(DecodedSample&& sample);
     DecodedSample takeSample();                           // moves this engine's sample out, leaving it empty
     // `tied` (pattern-legato) — when true, skip the envelope retrigger
     // entirely (env state continues uninterrupted across contiguous hits) and
@@ -64,8 +67,9 @@ public:
 
     // Called from audio thread only (PluginProcessor::processBlock).
     // Applies a fully-computed modulated VoiceParams for this block, bypassing the
-    // message-thread pending mechanism.  Must be called before process().
-    void setActiveParams(const VoiceParams& p);
+    // message-thread pending mechanism.  Must be called before process(). `modulated`: these values hold until the
+    // next call, whatever setParams brings (the caller computes them from the same base); false hands back to setParams.
+    void setActiveParams(const VoiceParams& p, bool modulated = false);
 
     // True when no sample voice is mid-playback (or pending trigger) AND the amp envelope is idle (a retired
     // engine: and either its output has stayed below -100 dBFS for 50 ms, or its 2 s post-idle drain budget is
@@ -106,6 +110,15 @@ private:
     // Written under bufferLock; atomic because hasSample() reads it without the lock.
     std::atomic<bool> sampleLoaded { false };
 
+    // The audio a swap replaced while it may still sound: the audio thread fades its voices out of it, then says so, and
+    // the message thread frees it with the next parameter change. All under bufferLock except the two flags.
+    juce::AudioBuffer<float> outgoing;
+    double            outgoingRatio = 1.0;
+    std::atomic<bool> outgoingFresh { false };   // swapped in since the last rendered block
+    std::atomic<bool> outgoingInUse { false };   // from the swap until the fades out of it have ended
+    void retireBufferLocked(juce::AudioBuffer<float>& freeLater) noexcept;
+    void fadeOutgoing(int numSamples) noexcept;  // audio thread, holding bufferLock
+
     VoiceParams params;        // base params — updated from message thread via setParams()
     VoiceParams activeParams;  // audio thread only — what process() actually uses
                                // (= params unless modulation overrides it each block)
@@ -120,9 +133,9 @@ private:
     // tails ring naturally and drain through the env release. Trade-off: rapid retriggers
     // reset the engine env (no per-voice envelope independence on overlapping voices) —
     // fine for drum-style triggers and pad use is mitigated by pattern legato.
-    juce::ADSR  ampEnv;
-    juce::ADSR  filterEnv;
-    juce::ADSR  pitchEnv;
+    mu_env::Adsr ampEnv;
+    mu_env::Adsr filterEnv;
+    mu_env::Adsr pitchEnv;
     // Set at each envelope's noteOff, cleared at its noteOn: syncEnvelopes leaves the parameters alone while
     // one is set and the envelope is still running (mu_env::applyParameters).
     bool ampReleasing = false, filterReleasing = false, pitchReleasing = false;
@@ -141,7 +154,12 @@ private:
     // inside the pitchRatioBuffer fill loop so fast mod doesn't zipper.
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> smoothedPitchMod;
 
-    float             accentGain = 1.0f;
+    // The output gain, glided: the level over 5 ms, the accent of a hit over a sounding one over 3 ms.
+    juce::SmoothedValue<float> levelGain  { 1.0f };
+    juce::SmoothedValue<float> accentGain { 1.0f };
+    bool silent    = true;    // the last block added nothing and no voice or no envelope is running: the next hit starts at its own gains
+    bool snapLevel = true;
+    bool modulated = false;   // setActiveParams' values are the ones in use
 
     VoiceParams       pendingParams;
     juce::SpinLock    pendingLock;

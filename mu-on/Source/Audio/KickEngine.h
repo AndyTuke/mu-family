@@ -18,6 +18,7 @@ public:
     void prepare(double sr) noexcept
     {
         sampleRate = sr > 0.0 ? sr : 44100.0; active = false; carry = 0.0f;
+        driveCoef = 1.0f - std::exp(-1.0f / (0.003f * (float) sampleRate));
         carryMul = std::exp(-1.0f / (0.0015f * (float) sampleRate));   // the old hit fades out over about 1.5 ms at a retrigger
     }
 
@@ -43,6 +44,7 @@ public:
     void render(juce::AudioBuffer<float>& buf, int n) noexcept
     {
         const int chs = buf.getNumChannels();
+        if (! active && carry <= 1.0e-5f) { driveNow = drive; shaped = juce::jmin(1.0f, drive * 20.0f); }
         for (int i = 0; i < n; ++i)
         {
             // Sample-accurate onset: a step landing mid-block starts the voice at its offset.
@@ -76,7 +78,14 @@ public:
                 oldPhase += oldInc; if (oldPhase > twoPi) oldPhase -= twoPi;
                 carry *= carryMul;
             }
-            if (drive > 0.0f && (active || carry > 1.0e-5f)) s = std::tanh(s * (1.0f + drive * 4.0f)) / (1.0f + drive * 0.5f);
+            driveNow += (drive - driveNow) * driveCoef;
+            shaped   += (juce::jmin(1.0f, drive * 20.0f) - shaped) * driveCoef;
+            if (shaped > 1.0e-5f && (active || carry > 1.0e-5f))
+            {
+                // The shaper is not a straight wire at Drive 0, so the first twentieth of the knob brings it in.
+                const float wet = std::tanh(s * (1.0f + driveNow * 4.0f)) / (1.0f + driveNow * 0.5f);
+                s += (wet - s) * shaped;
+            }
             for (int c = 0; c < chs; ++c) buf.addSample(c, i, s);
         }
     }
@@ -85,7 +94,7 @@ private:
     static constexpr float twoPi = 6.28318530718f;
 
     double sampleRate = 44100.0;
-    float  baseFreq = 50.0f, pitchAmt = 220.0f, drive = 0.2f;
+    float  baseFreq = 50.0f, pitchAmt = 220.0f, drive = 0.2f, driveNow = 0.2f, driveCoef = 0.01f, shaped = 1.0f;
     float  phase = 0.0f, t = 0.0f, pendingVel = 1.0f, stepMul = 1.0f, pendingMul = 1.0f;
     mu_core::ExpDecay pitchEnv, ampEnv;   // pitch sweep (start tune → base) and amp decay
     int    pendingOnset = 0;

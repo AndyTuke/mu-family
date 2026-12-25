@@ -54,7 +54,7 @@ struct FmPercVoicing
     bool  oversample   = false;           // Run the operators at 2x and decimate through the half-band
 };
 
-class FmPercEngine
+class FmPercVoice
 {
 public:
     using Voicing = FmPercVoicing;   // defined above the class: its member initializers must be complete before the constexpr rows below use it (GCC)
@@ -111,6 +111,7 @@ public:
         holdSamples = juce::jmax(1, (int) (0.001 * sampleRate));
         rampSamples = juce::jmax(1, (int) (0.0003 * sampleRate));
         dcCoef = 1.0f - (float) (6.28318530718 * 8.0 / sampleRate);
+        foldCoef = 1.0f - (float) std::exp(-1.0 / (0.003 * sampleRate));
         designHalfBand();
         reset();
     }
@@ -253,7 +254,7 @@ public:
         }
     }
 
-private:
+protected:
     static constexpr float kInvTwoPi = 0.15915494309f;
     static constexpr float kOutGain  = 0.9f;
     static constexpr float kSilence  = 1.0e-5f;
@@ -338,14 +339,20 @@ private:
         hp1x = hp1y = hp2x = hp2y = 0.0f;
     }
 
-    // Soft saturation, sine-folded at the top of the knob; unity-ish at Fold 0.
-    float fold(float x) const noexcept
+    // Soft saturation, sine-folded at the top of the knob. The amount glides, and the first twentieth of the knob brings the
+    // shaper in (tanh is not a straight wire even at no drive).
+    float fold(float x) noexcept
     {
-        if (foldDrive <= 1.0001f) return x;
+        foldNow += (foldAmount - foldNow) * foldCoef;
+        folded  += (juce::jmin(1.0f, foldAmount * 20.0f) - folded) * foldCoef;
+        if (folded <= 1.0e-5f) return x;
+        const float extra = foldMax * foldNow;
+        const float foldDrive = 1.0f + extra, foldMix = foldNow * foldNow;
         const float s = foldDrive * x;
         const float t = std::tanh(s);
         const float f = sine(s * 0.25f);   // one fold per 4 units of drive input
-        return ((1.0f - foldMix) * t + foldMix * f) * foldNorm;
+        const float wet = ((1.0f - foldMix) * t + foldMix * f) / (1.0f + 0.35f * extra);
+        return x + (wet - x) * folded;
     }
 
     // Everything the knobs and the latched voicing decide, once per block (and at the start of a hit).
@@ -412,9 +419,7 @@ private:
         // Output high-pass (two identical one-pole stages).
         hpA = v.hpHz > 0.0f ? 1.0f / (1.0f + 6.2831853f * v.hpHz / sr) : 0.0f;
 
-        foldDrive = 1.0f + v.foldMax * foldAmount;
-        foldMix   = foldAmount * foldAmount;
-        foldNorm  = 1.0f / (1.0f + 0.35f * (foldDrive - 1.0f));
+        foldMax = v.foldMax;
     }
 
     void startVoice() noexcept
@@ -427,6 +432,8 @@ private:
 
         if (! active)
         {
+            foldNow = foldAmount;
+            folded = juce::jmin(1.0f, foldAmount * 20.0f);
             for (int j = 0; j < 3; ++j) cphase[j] = mphase[j] = 0.0f;
             fb1 = fb2 = 0.0f; dcX = dcY = lp = 0.0f;
             clearFilters();
@@ -469,7 +476,7 @@ private:
     int   nPairs = 1, osFactor = 1;
     float cRatio[3] { 1.0f, 1.0f, 1.0f }, mRatio[3] { 1.5f, 1.0f, 1.0f };
     float indexPeak = 0.0f, fbGain = 0.0f, diveStart = 0.0f, skinMix = 0.25f, bodyGain = 0.8f;
-    float lpCoef = 0.2f, noiseGain = 0.0f, noiseFmGain = 0.0f, foldDrive = 1.0f, foldMix = 0.0f, foldNorm = 1.0f;
+    float lpCoef = 0.2f, noiseGain = 0.0f, noiseFmGain = 0.0f, foldMax = 0.0f, foldNow = 0.0f, folded = 0.0f, foldCoef = 0.01f;
     float glitchDepth = 0.0f, hpA = 0.0f;
     int   glitchSamples = 144;
     bool  skinSame = true;
@@ -485,6 +492,64 @@ private:
     std::array<float, kHbPairs> hbSide {};
     std::array<float, kHistMask + 1> hist {};
     int histPos = 0;
+};
+
+// The voice with a clean retrigger: a hit over one still ringing starts from cold, as a first hit does, while a copy of the old
+// one fades out under it over 3 ms. Restarting the envelopes on the running phases would jump the level and the brightness.
+class FmPercEngine : public FmPercVoice
+{
+public:
+    void reset() noexcept { FmPercVoice::reset(); fadeLeft = 0; }
+
+    void prepare(double sr, int maxBlock)
+    {
+        FmPercVoice::prepare(sr, maxBlock);
+        fadeSamples = juce::jmax(1, (int) (0.003 * sampleRate));
+        fadeLeft = 0;
+    }
+
+    void render(juce::AudioBuffer<float>& buf, int n) noexcept
+    {
+        int from = 0;
+        if (pending && active && pendingOnset < n)
+        {
+            from = pendingOnset;
+            pending = false;
+            renderSpan(buf, 0, from);
+            if (active) { ringing = *this; fadeLeft = fadeSamples; }
+            active = false;
+            pending = true;
+            pendingOnset = 0;
+        }
+        renderSpan(buf, from, n);
+    }
+
+private:
+    void renderSpan(juce::AudioBuffer<float>& buf, int from, int to) noexcept
+    {
+        if (to <= from) return;
+        juce::AudioBuffer<float> view(buf.getArrayOfWritePointers(), buf.getNumChannels(), from, to - from);   // a view: no allocation
+        FmPercVoice::render(view, to - from);
+
+        for (int pos = from; pos < to && fadeLeft > 0;)
+        {
+            float mono[64] {};
+            float* chan = mono;
+            const int len = juce::jmin(64, to - pos, fadeLeft);
+            juce::AudioBuffer<float> old(&chan, 1, len);
+            ringing.render(old, len);
+            for (int i = 0; i < len; ++i, --fadeLeft)
+            {
+                const float x = (float) fadeLeft / (float) fadeSamples;
+                const float v = mono[i] * x * x * (3.0f - 2.0f * x);
+                for (int c = 0; c < buf.getNumChannels(); ++c) buf.addSample(c, pos + i, v);
+            }
+            pos += len;
+        }
+    }
+
+    FmPercVoice ringing;   // the hit that was cut, while it fades
+    int fadeLeft = 0, fadeSamples = 144;
 };
 
 } // namespace mu_on

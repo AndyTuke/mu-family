@@ -501,7 +501,7 @@ struct MuOnExtractionPinTests : juce::UnitTest
             setParam(rig.p.apvts, eng(0, EngineType::Bass, "drive"), 0.0f);
         };
 
-        beginTest("Stop edge: the block in which the host stops is silent from its first sample; the engines were reset before the render");
+        beginTest("Stop edge: the voices fade over 5 ms in the block in which the host stops, then it is silent and the engines are reset");
         {
             Rig rig;
             heldBass(rig);
@@ -512,7 +512,8 @@ struct MuOnExtractionPinTests : juce::UnitTest
             const auto stopBlock = rig.block(512);
             const auto after = rig.block(512);
             logMessage("stop block peak " + juce::String(peakOf(stopBlock, 0, 512), 6) + " next " + juce::String(peakOf(after, 0, 512), 6));
-            expectEquals(peakOf(stopBlock, 0, 512), 0.0f, "the stop block is silent in full, not faded");
+            expect(std::abs(stopBlock.getSample(0, 0) - playing.getSample(0, playing.getNumSamples() - 1)) < 0.03f, "the note carries on into the stop block");
+            expectEquals(peakOf(stopBlock, 256, 512), 0.0f, "and is gone 5 ms into it");
             expectEquals(peakOf(after, 0, 512), 0.0f, "and so is every block after");
         }
 
@@ -560,7 +561,7 @@ struct MuOnExtractionPinTests : juce::UnitTest
             expect(rmsOf(playing, 0, 4096) > 0.005f, "the Rumble sounds");
             rumble.host.playing = false;
             const auto stopped = rumble.render(4 * 512);
-            expectEquals(peakOf(stopped, 0, 2048), 0.0f, "the Rumble's taps and reverb are cut at the stop");
+            expectEquals(peakOf(stopped, 256, 2048), 0.0f, "the Rumble's taps and reverb are gone 5 ms after the stop");
         }
 
         beginTest("Stop edge: a 0-frame block that sees the stop does the reset too (and the next playing block has no edge)");
@@ -640,7 +641,7 @@ struct MuOnExtractionPinTests : juce::UnitTest
             rig.render(2 * 512);
             rig.p.layerEditInFlight.store(false);
             const auto first = rig.block(512);
-            expectEquals(peakOf(first, 0, 512), 0.0f, "the first block after the edit sees the stop edge, resets, and is silent");
+            expectEquals(peakOf(first, 256, 512), 0.0f, "the first block after the edit sees the stop edge and fades to silence");
             rig.host.playing = true;
             const auto next = rig.render(4 * 512);
             expectEquals(peakOf(next, 0, 2048), 0.0f, "and the bass does not come back");

@@ -148,6 +148,7 @@ target_sources(mu-tilate-tests PRIVATE
     Source/Tests/AuditionTests.cpp   # audition renders: known tones through the tempo modes and timeline edits, measured, WAVs to tests/_out/tilate
     Source/Tests/PhraseParamsTests.cpp   # the parameter table and the modulation target table
     Source/Tests/PhraseLayerTests.cpp   # the Phrase layer through the shared render contract
+    Source/Tests/SwapClickTests.cpp   # tempo, filter, stop, loop swap and long releases do not click
     Source/Tests/PhraseStateTests.cpp   # saving and loading the slices, timeline and loop reference
     Source/Tests/LengthTextTests.cpp   # the timeline length box: what it accepts and shows
     Source/Tests/PhraseLoadTests.cpp   # loading a loop file (cap, errors) and detecting slices on it

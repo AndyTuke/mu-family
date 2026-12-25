@@ -114,6 +114,7 @@ namespace
             : mixer(limits)
         {
             mixer.prepare(kRate, kPrepared);
+            mixer.minSidechainAttackMs = 0.0f;   // an instant duck: every value below is then exact
 
             // Both delay-style slots: 1 ms, no feedback, no dirt, no spread. Set BEFORE prepare so the 50 ms
             // time glide starts at the target instead of ramping towards it.

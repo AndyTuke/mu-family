@@ -305,9 +305,10 @@ void PluginProcessor::scanNoteMode(const juce::MidiBuffer& midi)
     if (mode != lastNoteMode)
     {
         gateNotes.clear();
-        noteGateGain = (mode == 1) ? 0.0f : 1.0f;
+        if (! noteGateSettled) noteGateGain = (mode == 1) ? 0.0f : 1.0f;   // once audio has run, the gate moves by its ramp
         lastNoteMode = mode;
     }
+    noteGateSettled = true;
 
     if (mode != 1)
         return;
@@ -324,12 +325,13 @@ void PluginProcessor::scanNoteMode(const juce::MidiBuffer& midi)
 
 void PluginProcessor::applyNoteModeGate(juce::AudioBuffer<float>& buffer, int numSamples)
 {
-    if (midiNoteMode.load(std::memory_order_relaxed) != 1)
+    const bool noteMode = lastNoteMode == 1;
+    if (! noteMode && noteGateGain >= 1.0f)
         return;
 
     // Linear amplitude ramp toward 1 (a note held) or 0 (all released), reaching the
     // target over ~8 ms so the held→silent edge fades instead of clicking.
-    const float target   = gateNotes.numHeld() > 0 ? 1.0f : 0.0f;
+    const float target   = ! noteMode || gateNotes.numHeld() > 0 ? 1.0f : 0.0f;
     const float fadeSecs  = 0.008f;
     const float gainStep = 1.0f / (float) juce::jmax(1.0, fadeSecs * currentSampleRate.load(std::memory_order_relaxed));
 

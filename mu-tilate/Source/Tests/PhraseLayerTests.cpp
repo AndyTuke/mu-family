@@ -150,15 +150,16 @@ struct PhraseLayerTests : public juce::UnitTest
             expectWithinAbsoluteError(r.out.getSample(0, 100), 0.1f, 1.0e-3f);   // slice 1 = 0.2, half level
         }
 
-        beginTest("a replaced loop drops the voices that point into the old one");
+        beginTest("a replaced loop fades the voices that point into the old one, then drops them");
         {
             Rig r;
             r.layer.setData(makeData({ 3 }));
             r.block(); r.block();
             expectWithinAbsoluteError(r.out.getSample(0, 100), 0.4f, 1.0e-3f);
             r.layer.setData(makeData({}));                          // an empty timeline: nothing is placed
+            r.block(); r.block();                                   // the 5 ms fade
             r.block();
-            expectEquals(r.out.getMagnitude(0, kBlock), 0.0f);      // the old slice stopped, no read of freed audio
+            expectEquals(r.out.getMagnitude(0, kBlock), 0.0f);      // the old slice is gone
         }
 
         beginTest("a stop fades the sounding slice out, and the next start plays again from the top");
@@ -185,7 +186,7 @@ struct PhraseLayerTests : public juce::UnitTest
             expect(r.layer.renderRetiring(contextAt(r.beat), r.out, kBlock, rs));
         }
 
-        beginTest("the tail of a layer whose loop was replaced while it was parked does not read the old audio");
+        beginTest("the tail of a layer whose loop was replaced while it was parked fades the old audio out and drops it");
         {
             auto constant = [](float v)
             {
@@ -199,12 +200,16 @@ struct PhraseLayerTests : public juce::UnitTest
             r.layer.setData(constant(0.9f));
             r.block(); r.block();                                    // voices sounding the 0.9 loop
             r.layer.onParkedBlock(contextAt(r.beat));                // the layer is parked ...
-            r.layer.setData(constant(0.2f));                         // ... and its loop is replaced (the old audio is freed)
+            r.layer.setData(constant(0.2f));                         // ... and its loop is replaced (the layer keeps the old audio for the fade)
             mu_core::RetireState rs {};
             rs.samplesLeft = 4800; rs.gainStep = 1.0f / 4800.0f; rs.exclusive = 1; rs.maxSamples = 96000;
             r.out.clear();
-            expect(r.layer.renderRetiring(contextAt(r.beat), r.out, kBlock, rs));
-            expectLessOrEqual(r.out.getMagnitude(0, kBlock), 0.2f + 1.0e-3f);   // the dropped voices are silent; nothing of the 0.9 loop
+            for (int k = 0; k < 4; ++k)
+            {
+                r.out.clear();
+                expect(r.layer.renderRetiring(contextAt(r.beat), r.out, kBlock, rs));
+            }
+            expectLessOrEqual(r.out.getMagnitude(0, kBlock), 0.2f + 1.0e-3f);   // after the 5 ms fade nothing of the 0.9 loop
         }
 
         beginTest("a block with a loop allocates nothing");

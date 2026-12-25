@@ -188,7 +188,15 @@ private:
     juce::String loadedPath;
 
     std::shared_ptr<const PhraseData> data;        // guarded by dataLock
+    // The data before the last change of audio, guarded by dataLock too: its audio is kept so that what still sounds from it can
+    // fade out. One loop's worth, until the next load.
+    std::shared_ptr<const PhraseData> previous;
     mutable CopyableSpinLock          dataLock;
+    void swapData(std::shared_ptr<const PhraseData>& d) noexcept;   // under dataLock; `d` leaves with what is to be freed
+    // Audio thread, holding dataLock: notes a change of audio since the last block (the voices point into the old one).
+    void followAudio(const PhraseData* d, int n, double sampleRate) noexcept;
+    uint64_t fadingAudioId = 0;    // the old audio still fading, and how many samples of the fade are left
+    int      audioFadeLeft = 0;
     static constexpr int              kDataLockSpins = 256;   // the audio thread's retries before it gives the block up (trySpinLockBounded)
     uint64_t                          lastAudioId = 0;      // audio thread: the audio the voices were started from (0 = none)
     std::atomic<double>               loopLengthBeats { -1.0 };

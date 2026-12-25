@@ -250,6 +250,7 @@ private:
     std::atomic<int> midiNoteMode { 0 };
     HeldNoteStack    gateNotes;              // the keys held, every host block (last-note priority)
     float            noteGateGain   = 1.0f;  // ramped amplitude gate (anti-click)
+    bool             noteGateSettled = false;   // a block has run
     int              lastNoteMode   = 0;     // detects a Free↔Note switch → reset state
     // Scans note on/off of the whole host block into the gate's held-note stack. Run before the render (also
     // for a block the driver does not render). No-op in Free mode.

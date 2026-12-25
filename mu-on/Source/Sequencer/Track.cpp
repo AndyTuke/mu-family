@@ -127,6 +127,9 @@ void Track::prepare(double sampleRate, int blockSize)
     preparedBlock = juce::jmax(1, blockSize);
     silence.setSize(2, preparedBlock);
     silence.clear();
+    rumbleCurve.assign((size_t) (preparedBlock / RumbleEngine::kEnvPiece + 1), 1.0f);
+    fadeSamples = juce::jmax(1, (int) (0.005 * preparedRate));
+    stopLeft = 0;
     tailScratch.setSize(2, preparedBlock);
     tailScratch.clear();
     for (auto& e : engines)
@@ -258,6 +261,8 @@ void Track::resetEngines() noexcept
 {
     for (auto& e : engines)
         if (e != nullptr) e->reset();
+    stopLeft = 0;
+    insertTail = 0;
     insert.reset();   // a stop or an engine change also ends the insert's tail
     drumFilter.reset();
     drumEnvAge = 1 << 30;
@@ -291,7 +296,7 @@ void Track::applyDrumFilter(juce::AudioBuffer<float>& out, int n, int e) noexcep
     const auto k = (size_t) e;
     if (! filterCutRow[k].isBound()) return;   // not a drum or percussion engine
     constexpr int kIdle = 1 << 30, kSub = 32;
-    const int type = juce::jlimit(0, decltype(drumFilter)::kNumFilterAlgos - 1, juce::roundToInt(filterTypeRow[k].load(0.0f)));
+    const int type = juce::jlimit(0, decltype(drumFilter)::kNumFilterAlgos - 1, filterTypeNow);
     const float cut = juce::jlimit(20.0f, 20000.0f, filterNow[0]);
     const float depthOct = filterNow[4] * kDrumFilterEnvOctaves;
     if (type == 0 && cut >= 19990.0f && std::abs(depthOct) < 0.01f) { drumEnvAge = kIdle; return; }
@@ -356,14 +361,20 @@ void Track::resolve(int e, double beat, float* outValues, const mu_core::LockSee
 
 // The Rumble envelope level (0..1) at `beat`, evaluated under its try-lock; on contention with a UI edit, the
 // last value stands.
-float Track::evaluateRumbleEnv(double beat) noexcept
+float Track::evaluateRumbleEnv(double beat, double beatsPerSample, int n) noexcept
 {
+    const int pieces = juce::jmin((int) rumbleCurve.size(), (n + RumbleEngine::kEnvPiece - 1) / RumbleEngine::kEnvPiece);
+    std::fill_n(rumbleCurve.begin(), pieces, lastRumbleEnv);
+    float first = lastRumbleEnv;
     if (mu_core::trySpinLock(rumbleEnvLock))
     {
-        lastRumbleEnv = juce::jlimit(0.0f, 1.0f, rumbleEnv.evaluate(beat) * 0.01f);
+        auto level = [this](double at) { return juce::jlimit(0.0f, 1.0f, rumbleEnv.evaluate(at) * 0.01f); };
+        first = level(beat);
+        for (int k = 0; k < pieces; ++k)
+            lastRumbleEnv = rumbleCurve[(size_t) k] = level(beat + beatsPerSample * (double) ((k + 1) * RumbleEngine::kEnvPiece));
         mu_core::spinUnlock(rumbleEnvLock);
     }
-    return lastRumbleEnv;
+    return first;
 }
 
 // One step's length in beats: the Speed choice (an index into the repeat rates: 1/4 .. 1/64, 1/16 by default).
@@ -543,6 +554,36 @@ bool Track::previousPlayed(int step, long long pass, bool fill) const noexcept
     return false;
 }
 
+// None still runs for a tenth of a second after an effect, so the processor crossfades from it instead of cutting it.
+void Track::applyInsert(juce::AudioBuffer<float>& out, int n, double bpm, int algo) noexcept
+{
+    if (algo > 0)            insertTail = (int) (0.1 * preparedRate);
+    else if (insertTail > 0) insertTail -= n;
+    else                     return;
+    VoiceParams vp;
+    vp.insertAlgo = algo;
+    vp.insertSync = insertSyncNow;
+    for (int k = 0; k < VoiceParams::kInsertSlotCount; ++k) vp.insertParam[k] = insertNow[k];
+    insert.setTempo(bpm);
+    insert.process(out, n, juce::jmin(2, out.getNumChannels()), vp);
+}
+
+// The engine the track has just left, for up to 5 ms at the settings it last had, fading out into tailScratch. Returns its length.
+int Track::renderOldEngineTail(int n, double bpm) noexcept
+{
+    TrackEngine* old = current >= 0 ? engines[(size_t) current].get() : nullptr;
+    if (old == nullptr) return 0;
+    const int len = juce::jmin(n, fadeSamples, tailScratch.getNumSamples());
+    juce::AudioBuffer<float> tail(tailScratch.getArrayOfWritePointers(), 2, 0, len);
+    tail.clear();
+    old->render(tail, len, silence, false);
+    drumTrigCount = 0;
+    applyDrumFilter(tail, len, current);
+    applyInsert(tail, len, bpm, insertAlgoNow);
+    tail.applyGainRamp(0, len, lastLevel, 0.0f);
+    return len;
+}
+
 void Track::render(const mu_core::RenderContext& ctx, juce::AudioBuffer<float>& out, int n)
 {
     const int e = toIndex(engineSetting());
@@ -561,10 +602,11 @@ void Track::render(const mu_core::RenderContext& ctx, juce::AudioBuffer<float>& 
     }
 
     // Phase 1: a slot that has just gone live (or was prepared since) starts from silence, so a tail left by
-    // an earlier state (a sustaining bass has no note-off) never resumes; an engine change stops the old one dead.
+    // an earlier state (a sustaining bass has no note-off) never resumes; an engine change fades the old one out.
     // Both silence every engine the track holds, as the per-slot engines' reset always did.
     if (parked) { resetEngines(); current = -1; lastResolved.reset(); activeLockStep = -1; modeNow.store(juce::jlimit(0, 2, juce::roundToInt(modeRow.load(0.0f))), std::memory_order_relaxed); parked = false; }   // the first block's look-ahead plays the parameter's mode
-    if (current != e) { resetEngines(); current = e; }
+    int oldTail = 0;
+    if (current != e) { oldTail = renderOldEngineTail(n, ctx.bpm); resetEngines(); current = e; }
 
     // Phase 2: this block's parameters through the modulation matrix, at the call's beat.
     // A step that fires in this block sets which locks apply (an unlocked one ends the previous lock's tail); with none firing the
@@ -590,12 +632,14 @@ void Track::render(const mu_core::RenderContext& ctx, juce::AudioBuffer<float>& 
     lock.kickFineCents = kickFineRow.load(0.0f);
     lock.bassFineCents = bassFineRow.load(0.0f);
     lock.bassFilterType = juce::roundToInt(bassFilterTypeRow.load(0.0f));
-    eng->setParams(p, engineChoice, ctx.bpm, rumble ? evaluateRumbleEnv(ctx.startBeat) : 1.0f, lock);
+    eng->setParams(p, engineChoice, ctx.bpm, rumble ? evaluateRumbleEnv(ctx.startBeat, ctx.playing ? ctx.beatsPerSample : 0.0, n) : 1.0f, lock);
+    if (rumble) eng->setRumbleEnvCurve(rumbleCurve.data());
 
-    // Phase 3: the stop edge silences the voice after the block's parameters are in (a sustaining bass has no
-    // note-off), so values set in the stop block survive the reset. A stop hidden in blocks that rendered
-    // nothing arrives as stoppedUnrendered (the transport has restarted since).
-    if (ctx.justStopped || ctx.stoppedUnrendered) resetEngines();
+    // Phase 3: the stop edge silences the voice (a sustaining bass has no note-off) over 5 ms, finished in phase 7. A stop
+    // hidden in blocks that rendered nothing arrives as stoppedUnrendered: the transport has restarted since, as it can
+    // inside the fade, and the new notes start from silence at once.
+    if (ctx.stoppedUnrendered || (ctx.playing && stopLeft > 0)) resetEngines();
+    else if (ctx.justStopped) stopLeft = fadeSamples;
 
     // Phase 4: the row's steps in this call trigger the engine (before the render, so a step sounds in its own block).
     drumTrigCount = 0;
@@ -619,23 +663,33 @@ void Track::render(const mu_core::RenderContext& ctx, juce::AudioBuffer<float>& 
     }
     else
         renderWithTriggers(*eng, out, n);
+    filterTypeNow = juce::roundToInt(filterTypeRow[(size_t) e].load(0.0f));
     applyDrumFilter(out, n, e);   // a Kick, Hat, Snare or FM Perc through its filter (open: untouched)
 
     // Phase 6: the track's insert effect on the block just rendered (None skips it).
-    if (const int algo = juce::roundToInt(insAlgoRow.load(0.0f)); algo > 0)
-    {
-        VoiceParams vp;
-        vp.insertAlgo = algo;
-        vp.insertSync = insSyncRow.load(0.0f) > 0.5f;
-        for (int k = 0; k < VoiceParams::kInsertSlotCount; ++k) vp.insertParam[k] = insertNow[k];
-        insert.setTempo(ctx.bpm);
-        insert.process(out, n, juce::jmin(2, out.getNumChannels()), vp);
-    }
+    insertAlgoNow = juce::roundToInt(insAlgoRow.load(0.0f));
+    insertSyncNow = insSyncRow.load(0.0f) > 0.5f;
+    applyInsert(out, n, ctx.bpm, insertAlgoNow);
 
     // The track's Level, ramped across the block from where the last one ended (unity leaves the block untouched).
     if (levelNow != 1.0f || lastLevel != 1.0f)
         for (int c = 0; c < juce::jmin(2, out.getNumChannels()); ++c) out.applyGainRamp(c, 0, n, lastLevel, levelNow);
     lastLevel = levelNow;
+
+    // Phase 7: the fades that stand in for a hard cut, each after its own Level.
+    if (stopLeft > 0)
+    {
+        const int len = juce::jmin(n, stopLeft);
+        const float from = (float) stopLeft / (float) fadeSamples, to = (float) (stopLeft - len) / (float) fadeSamples;
+        for (int c = 0; c < out.getNumChannels(); ++c)
+        {
+            out.applyGainRamp(c, 0, len, from, to);
+            if (len < n) out.clear(c, len, n - len);
+        }
+        stopLeft -= len;
+        if (stopLeft == 0) resetEngines();
+    }
+    for (int c = 0; oldTail > 0 && c < juce::jmin(2, out.getNumChannels()); ++c) out.addFrom(c, 0, tailScratch, c, 0, oldTail);
 
     mu_core::spinUnlock(engineLock);
 }
@@ -643,7 +697,7 @@ void Track::render(const mu_core::RenderContext& ctx, juce::AudioBuffer<float>& 
 // The tail of a track that left its slot (docs/mu-tronic/design.md 2.1.11 point 3). It reads no parameter: the
 // engine of the last rendered block (`current`, audio-thread state) still holds the parameters it was given, and
 // is rendered with no trigger and no setParams, so a ringing voice or reverb dies away under the bin's fade.
-bool Track::renderRetiring(const mu_core::RenderContext&, juce::AudioBuffer<float>& out, int n, mu_core::RetireState& rs)
+bool Track::renderRetiring(const mu_core::RenderContext& ctx, juce::AudioBuffer<float>& out, int n, mu_core::RetireState& rs)
 {
     if (current < 0) return false;   // never rendered live: nothing can sound
     if (! mu_core::trySpinLock(engineLock)) return true;   // an install is running: silent this call, the fade runs on
@@ -663,6 +717,11 @@ bool Track::renderRetiring(const mu_core::RenderContext&, juce::AudioBuffer<floa
 
     // A Rumble has no peer in a tail: it processes the silence buffer, as a Rumble with no source does.
     eng->render(buf, frames, silence, false);
+    // Through the filter, insert and Level it was playing through, or leaving the slot would itself be a jump.
+    drumTrigCount = 0;
+    applyDrumFilter(buf, frames, current);
+    applyInsert(buf, frames, ctx.bpm, insertAlgoNow);
+    if (lastLevel != 1.0f) buf.applyGain(0, frames, lastLevel);
     mu_core::applyLinearFade(buf, frames, rs);
 
     if (rs.exclusive == 0)

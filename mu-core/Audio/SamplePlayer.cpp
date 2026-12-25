@@ -2,12 +2,16 @@
 
 #include <algorithm>
 
-void SamplePlayer::trigger(int fadeInSamples)
+// The last samples of a file fade out, so one that does not end at zero stops without a step.
+static constexpr int kEndFadeSamples = 64;
+
+void SamplePlayer::trigger(int fadeInSamples, int fadeOutSamples)
 {
     // store fade-in length before flipping `triggered`. The audio thread
     // consumes both in process() — exchange on triggered acts as the release
     // barrier that publishes pendingFadeInSamples.
     pendingFadeInSamples.store(fadeInSamples, std::memory_order_relaxed);
+    pendingFadeOutSamples.store(fadeOutSamples, std::memory_order_relaxed);
     triggered.store(true, std::memory_order_release);
 }
 
@@ -27,12 +31,51 @@ void SamplePlayer::skip(const double* ratios, int numSamples) noexcept
     // The same per-sample advance as process(), with nothing read or written.
     for (int s = 0; s < numSamples; ++s)
         playPos += safeRatio(ratios[s]);
+    tailRemaining = std::max(0, tailRemaining - numSamples);
     fadeInRemaining = std::max(0, fadeInRemaining - numSamples);
 }
 
 bool SamplePlayer::isActive() const
 {
     return playPos >= 0.0 || triggered.load();
+}
+
+// One interpolated sample at `pos` (inside the file), with the fade at the file's end.
+static float readSample(const juce::AudioBuffer<float>& source, int channel, double pos) noexcept
+{
+    const int   len  = source.getNumSamples();
+    const int   i0   = static_cast<int>(pos);
+    const int   i1   = std::min(i0 + 1, len - 1);
+    const float frac = static_cast<float>(pos - i0);
+    const float smp  = source.getSample(channel, i0) * (1.0f - frac) + source.getSample(channel, i1) * frac;
+    const double left = static_cast<double>(len) - pos;
+    return len > 4 * kEndFadeSamples && left < kEndFadeSamples ? smp * static_cast<float>(left / kEndFadeSamples) : smp;
+}
+
+void SamplePlayer::stopWithFade(int fadeSamples) noexcept
+{
+    if (playPos >= 0.0 && fadeSamples > 0)
+    {
+        tailPos = playPos;
+        tailRemaining = tailTotal = fadeSamples;
+    }
+    playPos = -1.0;
+}
+
+void SamplePlayer::processTail(const juce::AudioBuffer<float>& source, const double* ratios, double ratioScale,
+                               juce::AudioBuffer<float>& output, int numSamples) noexcept
+{
+    const int srcChan = source.getNumChannels(), outChan = output.getNumChannels();
+    if (ratios == nullptr || srcChan == 0) { tailRemaining = 0; return; }
+    for (int s = 0; s < numSamples && tailRemaining > 0; ++s, --tailRemaining)
+    {
+        if (tailPos >= static_cast<double>(source.getNumSamples())) { tailRemaining = 0; return; }
+        const float x    = static_cast<float>(tailRemaining) / static_cast<float>(tailTotal);
+        const float gain = x * x * (3.0f - 2.0f * x);   // no corner at either end
+        for (int ch = 0; ch < outChan; ++ch)
+            output.addSample(ch, s, readSample(source, ch % srcChan, tailPos) * gain);
+        tailPos += safeRatio(ratios[s] * ratioScale);
+    }
 }
 
 void SamplePlayer::process(const juce::AudioBuffer<float>& source,
@@ -42,6 +85,7 @@ void SamplePlayer::process(const juce::AudioBuffer<float>& source,
 {
     if (triggered.exchange(false, std::memory_order_acquire))
     {
+        stopWithFade(pendingFadeOutSamples.load(std::memory_order_relaxed));
         playPos = 0.0;
         // latch the pending fade-in length into audio-thread-only state.
         // Reset both `remaining` and `total` so each new trigger starts at the
@@ -66,10 +110,6 @@ void SamplePlayer::process(const juce::AudioBuffer<float>& source,
             break;
         }
 
-        const int   i0   = static_cast<int>(playPos);
-        const int   i1   = std::min(i0 + 1, srcLen - 1);
-        const float frac = static_cast<float>(playPos - i0);
-
         // linear fade-in ramp. When fadeInRemaining == 0 the multiplier
         // is 1.0 (no-op for the common, untied trigger path).
         float fadeGain = 1.0f;
@@ -80,12 +120,7 @@ void SamplePlayer::process(const juce::AudioBuffer<float>& source,
         }
 
         for (int ch = 0; ch < outChan; ++ch)
-        {
-            const int   sc  = ch % srcChan;
-            const float smp = source.getSample(sc, i0) * (1.0f - frac)
-                            + source.getSample(sc, i1) * frac;
-            output.addSample(ch, s, smp * fadeGain);
-        }
+            output.addSample(ch, s, readSample(source, ch % srcChan, playPos) * fadeGain);
 
         playPos += safeRatio(ratios[s]);
     }

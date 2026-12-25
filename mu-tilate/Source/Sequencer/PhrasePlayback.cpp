@@ -11,7 +11,8 @@ void PhrasePlayback::prepare(double sampleRate, int maxBlock, bool shortWindow)
 {
     player.prepare(sampleRate, maxBlock, shortWindow);
     layerFilter.prepare(sampleRate, std::max(maxBlock, kFilterPiece), 2);
-    reset();
+    filterStep = (float) (1.0 / std::max(1.0, 0.005 * sampleRate));
+    hardReset();
 }
 
 // Renders `len` frames of the player into `view`, then runs the layer's filter over them in short pieces: each piece takes the
@@ -19,8 +20,11 @@ void PhrasePlayback::prepare(double sampleRate, int maxBlock, bool shortWindow)
 void PhrasePlayback::renderPiece(juce::AudioBuffer<float>& view, int len, const PhraseSettings& s) noexcept
 {
     const int code = filterCodeOfChoice(s.filterType);
-    if (code < 0) { player.render(view, len); return; }
-    layerFilter.setType(code);
+    const float target = code < 0 ? 0.0f : 1.0f;
+    if (! filterSettled) { filterMix = target; filterSettled = true; }
+    if (target == 0.0f && filterMix == 0.0f) { player.render(view, len); return; }
+    if (code >= 0) layerFilter.setType(code);   // fading out to Off keeps the type it had
+    const int nch = std::min(2, view.getNumChannels());
     for (int off = 0; off < len; off += kFilterPiece)
     {
         const int m = std::min(kFilterPiece, len - off);
@@ -30,14 +34,30 @@ void PhrasePlayback::renderPiece(juce::AudioBuffer<float>& view, int len, const 
         player.filterModulation(octaves, resAdd);
         layerFilter.setCutoff(juce::jlimit(20.0f, 20000.0f, s.cutoffHz * std::exp2(octaves)));
         layerFilter.setResonance(juce::jlimit(0.0f, 1.0f, s.resonance + resAdd));
-        layerFilter.process(sub, m, std::min(2, view.getNumChannels()));
+        if (filterMix == target) { layerFilter.process(sub, m, nch); continue; }
+
+        float dry[2][kFilterPiece];
+        for (int c = 0; c < nch; ++c) std::copy_n(sub.getReadPointer(c), m, dry[c]);
+        layerFilter.process(sub, m, nch);
+        for (int i = 0; i < m; ++i)
+        {
+            filterMix = target > filterMix ? std::min(target, filterMix + filterStep) : std::max(target, filterMix - filterStep);
+            for (int c = 0; c < nch; ++c) sub.setSample(c, i, dry[c][i] + (sub.getSample(c, i) - dry[c][i]) * filterMix);
+        }
     }
+    if (filterMix == 0.0f) layerFilter.reset();   // the next time on starts clean
 }
 
 void PhrasePlayback::reset() noexcept
 {
-    layerFilter.reset();
-    player.cut();   // everything, the pre-fade too
+    player.cut();   // everything, the pre-fade too; the filter runs on, since what fades still goes through it
+    anchored = false;
+    cutPending = false;
+}
+
+void PhrasePlayback::loopReplaced() noexcept
+{
+    player.cutFast();
     anchored = false;
     cutPending = false;
 }
@@ -45,6 +65,7 @@ void PhrasePlayback::reset() noexcept
 void PhrasePlayback::hardReset() noexcept
 {
     layerFilter.reset();
+    filterSettled = false;
     player.reset();
     anchored = false;
     cutPending = false;
@@ -175,9 +196,13 @@ void PhrasePlayback::render(const PhraseLoop& loop, const PhraseSettings& s, con
     const double bps = c.beatsPerSample;
 
     // A transport jump (locate, host loop): re-anchor, the sounding slice leaves through the cut fade.
+    // A tempo change inside the last call lands a little off the expected beat too: up to most of a call's length is drift,
+    // and the walk below picks up where the last call left off instead of cutting the slice.
     bool fresh = ! anchored;   // a start or a jump: a block just behind the first sample (a start a hair past its beat) still fires
-    if (anchored && std::abs(c.startBeat - expectedBeat) > std::max(2.0 * bps, 1.0e-6))
+    double drift = anchored ? c.startBeat - expectedBeat : 0.0;
+    if (std::abs(drift) > std::max({ 0.9 * (double) n * bps, 2.0 * bps, 1.0e-6 }))
     {
+        drift = 0.0;
         player.cut();
         cutPending = false;
         fresh = true;
@@ -204,7 +229,9 @@ void PhrasePlayback::render(const PhraseLoop& loop, const PhraseSettings& s, con
         // A segment that begins at a start, a jump or a wrap (its first frame a fraction of a sample past the beat) still fires a block on that beat.
         // A call that carries on from the last one looks back just under one sample: a block whose beat fell inside the last call's final
         // sample lands on this call's first (the last call only fires what lies a whole sample or more before its end), so it is not skipped.
-        const double startTol = (fresh || done > 0) ? bps : bps * (1.0 - 1.0e-6);
+        // After drift the look back starts from where that call really ended, so no block is skipped or fired twice.
+        const double startTol = (fresh || done > 0) ? bps : bps * (1.0 - 1.0e-6) + drift;
+        const double cutTol   = done > 0 ? 1.0e-9 : 1.0e-9 + std::max(0.0, drift);
         int bi = startsAt(pos - startTol);   // the blocks are sorted by start
 
         // The blocks whose pre-fade can start inside this segment: the longest pre-fade is a second, so only blocks starting
@@ -225,7 +252,7 @@ void PhrasePlayback::render(const PhraseLoop& loop, const PhraseSettings& s, con
                 const int f = done + std::max(0, (int) std::ceil((blocks[(size_t) bi].start - pos) / bps - 1.0e-9));
                 if (f < nextFrame) { nextFrame = f; what = Block; }
             }
-            if (cutPending && cutBeat >= pos - 1.0e-9 && cutBeat < segEndPos - 1.0e-9)
+            if (cutPending && cutBeat >= pos - cutTol && cutBeat < segEndPos - 1.0e-9)
             {
                 const int f = done + std::max(0, (int) std::ceil((cutBeat - pos) / bps - 1.0e-9));
                 if (f <= nextFrame) { nextFrame = f; what = Cut; }   // a cut at the same frame as a block goes first

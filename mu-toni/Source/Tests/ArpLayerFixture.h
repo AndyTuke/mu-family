@@ -66,6 +66,6 @@ namespace mu_toni_fixture
     };
 
     // The stream's hash as recorded (both targets must reproduce it). Re-recorded when the shared voice filters were
-    // rebuilt (zero-delay-feedback ladder, cutoff glide inside each block).
-    constexpr std::uint64_t kRecordedHash = 0x507ebce3159f6755ull;
+    // rebuilt (zero-delay-feedback ladder, cutoff glide inside each block) and when levels and switches became smoothed.
+    constexpr std::uint64_t kRecordedHash = 0xea8255c2241bf0e5ull;
 }

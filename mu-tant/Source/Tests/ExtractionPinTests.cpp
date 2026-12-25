@@ -222,6 +222,19 @@ struct MuTantExtractionPinTests : juce::UnitTest
 
     void noteModeReleasePins()
     {
+        beginTest("Changing Free to Note, with no key held, closes the gate over 8 ms instead of cutting the drone");
+        {
+            Rig free;
+            free.dcVoice(0);
+            const auto drone = free.render(4096);
+            free.p.setMidiNoteMode(1);
+            const auto closing = free.render(1024);
+            const float level = peakOf(drone, 3584, 4096);
+            expectGreaterThan(level, 0.01f);
+            expectGreaterThan(peakOf(closing, 0, 8), 0.8f * level);
+            expectEquals(peakOf(closing, kRampSamples + 8, 1024), 0.0f);
+        }
+
         beginTest("Note mode: All Notes Off, All Sound Off, a bypass and a re-prepare each let go of the held note");
         for (int how = 0; how < 4; ++how)
         {

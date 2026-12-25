@@ -69,6 +69,9 @@ public:
     // audio) or a slot that has just gone live; a stop uses reset.
     void hardReset() noexcept;
 
+    // Audio thread: the loop is being replaced and the old audio is still held for a moment: fade it out in 5 ms.
+    void loopReplaced() noexcept;
+
     // Audio thread: adds the call's audio into out[0, n).
     void render(const PhraseLoop& loop, const PhraseSettings& settings, const PhraseClock& clock,
                 juce::AudioBuffer<float>& out, int n) noexcept;
@@ -104,6 +107,8 @@ private:
     static constexpr int kFilterPiece = 64;   // frames between updates of the layer filter's cutoff
     SlicePlayer player;
     MultiModeFilter layerFilter;               // the layer's filter (the family's sixteen types)
+    float  filterMix = 0.0f, filterStep = 0.005f;   // how much of the filter is heard: off and on crossfade over 5 ms
+    bool   filterSettled = false;               // false: the next piece starts at the setting
     bool   anchored    = false;   // expectedBeat is valid
     double expectedBeat = 0.0;    // where the next call should start if the transport ran on
     int    examined    = 0;       // see preBlocksExamined

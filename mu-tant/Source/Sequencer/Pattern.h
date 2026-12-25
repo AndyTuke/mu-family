@@ -239,6 +239,8 @@ private:
         HeldNoteStack held;
         int   lastMode = 0;
         float gateGain = 1.0f;
+        int   lastNote = -1;    // the last key pressed: the pitch stays there while its release fades
+        int   silentFor = 1 << 30;   // samples since the last key went up
         bool  seeded = false;   // the gate has been settled by a first block (or initNoteMode): a later mode switch ramps it
     } notes;
 

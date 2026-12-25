@@ -200,6 +200,7 @@ target_sources(mu-tant-tests PRIVATE
     Source/Tests/InsertStageTests.cpp
     Source/Tests/ScalesTests.cpp
     Source/Tests/ControlSequenceTests.cpp
+    Source/Tests/SwitchClickTests.cpp   # levels, tables, cross-mod switches and Note mode do not click
     Source/Tests/SynthVoiceTests.cpp
     Source/Tests/PerSampleCostTests.cpp   # perf probe (mu-tant-perf, run by name): gate and idle-noise per-sample costs
     Source/Tests/MuTantPersistTests.cpp

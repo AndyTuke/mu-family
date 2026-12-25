@@ -8,6 +8,9 @@ void VoiceEngine::prepare(double sampleRate, int blockSize)
 {
     sr = sampleRate > 0 ? sampleRate : 44100.0;
     oscs.prepare(sr);
+    for (auto& g : gains) g.reset(sr, 0.005);
+    dip.prepare(sr);
+    haveBlock = false;
     filter1.prepare(sr, blockSize, 1);
     filter1.reset();
     filter2.prepare(sr, blockSize, 1);
@@ -50,11 +53,7 @@ void VoiceEngine::setConfig(const VoiceConfig& c)
     tgtMidi2 = midi2;
     oscs.osc1.setFrequency(midiToFreq(midi1));
     oscs.osc2.setFrequency(midiToFreq(midi2));
-    // Position is a 0..255 frame index; normalise to the osc's 0..1 scan input.
-    oscs.osc1.setPosition(cfg.osc1Pos / 255.0f);
-    oscs.osc2.setPosition(cfg.osc2Pos / 255.0f);
-    oscs.osc1.setTable(cfg.osc1Wavetable);
-    oscs.osc2.setTable(cfg.osc2Wavetable);
+    wanted = { cfg.osc1Wavetable, cfg.osc2Wavetable, cfg.noiseType, cfg.xmodPhaseMode, cfg.xmodAmpMode, cfg.sync, cfg.xmodFeedback };
 
     filter1.setType(cfg.filterType);
     filter1.setCutoff(cfg.filterCutoff);
@@ -68,10 +67,25 @@ void VoiceEngine::setConfig(const VoiceConfig& c)
     filter2.setDrive(cfg.filter2Drive);
     filter2.setLowCut(cfg.filter2LowCutHz);
 
-    gain      = juce::Decibels::decibelsToGain(cfg.levelDb,      -60.0f);
-    osc1Gain  = juce::Decibels::decibelsToGain(cfg.osc1LevelDb,  -60.0f);
-    osc2Gain  = juce::Decibels::decibelsToGain(cfg.osc2LevelDb,  -60.0f);
-    noiseGain = juce::Decibels::decibelsToGain(cfg.noiseLevelDb, -60.0f);
+    const float db[4] = { cfg.osc1LevelDb, cfg.osc2LevelDb, cfg.noiseLevelDb, cfg.levelDb };
+    for (size_t k = 0; k < gains.size(); ++k)
+        gains[k].setTargetValue(juce::Decibels::decibelsToGain(db[k], -60.0f));
+}
+
+void VoiceEngine::applySwitches() noexcept
+{
+    live = wanted;
+    oscs.osc1.setTable(live.table1);
+    oscs.osc2.setTable(live.table2);
+}
+
+mu_wavetable::XModSettings VoiceEngine::xmodNow() const noexcept
+{
+    mu_wavetable::XModSettings xm;
+    xm.phaseMode = live.phaseMode;  xm.index = cfg.xmodIndex;  xm.sync = live.sync;
+    xm.feedback  = live.feedback;   xm.ampMode = live.ampMode; xm.depth = cfg.xmodDepth;
+    xm.ssbHz     = cfg.xmodSsbHz;
+    return xm;
 }
 
 void VoiceEngine::process(juce::AudioBuffer<float>& out, int numSamples)
@@ -80,21 +94,23 @@ void VoiceEngine::process(juce::AudioBuffer<float>& out, int numSamples)
     if (ns <= 0) return;
 
     float* m = mono.getWritePointer(0);
-    const auto noiseType = static_cast<NoiseGen::Type>(cfg.noiseType);
 
     // Osc 1 + Osc 2 through the shared 2-lane X-Mod (Lane A phase / index, Lane B amplitude),
     // then the per-source levels + noise into the mono work buffer.
-    mu_wavetable::XModSettings xm;
-    xm.phaseMode = cfg.xmodPhaseMode;  xm.index = cfg.xmodIndex;  xm.sync    = cfg.sync;
-    xm.feedback  = cfg.xmodFeedback;   xm.ampMode = cfg.xmodAmpMode; xm.depth = cfg.xmodDepth;
-    xm.ssbHz     = cfg.xmodSsbHz;
+    const float tgtPos1 = cfg.osc1Pos / 255.0f, tgtPos2 = cfg.osc2Pos / 255.0f;   // a 0..255 frame index as the scan's 0..1
     if (! haveBlock)
     {
-        curMidi1 = tgtMidi1;  curMidi2 = tgtMidi2;
-        haveBlock = true;
+        curPos1 = tgtPos1;  curPos2 = tgtPos2;
+        for (auto& g : gains) g.setCurrentAndTargetValue(g.getTargetValue());
+        applySwitches();
+        dip.reset();
     }
+    else if (! (wanted == live)) dip.start();
+    if (! haveBlock || pitchSnap) { curMidi1 = tgtMidi1;  curMidi2 = tgtMidi2; }
+    haveBlock = true;
+    pitchSnap = false;
     const bool pitchMoves = curMidi1 != tgtMidi1 || curMidi2 != tgtMidi2;
-    oscs.beginBlock(xm, ns);
+    oscs.beginBlock(xmodNow(), ns);
     for (int start = 0; start < ns; start += kRampChunk)
     {
         const int end = juce::jmin(ns, start + kRampChunk);
@@ -105,14 +121,26 @@ void VoiceEngine::process(juce::AudioBuffer<float>& out, int numSamples)
             oscs.osc1.setFrequency(midiToFreq(curMidi1 + (tgtMidi1 - curMidi1) * f));
             oscs.osc2.setFrequency(midiToFreq(curMidi2 + (tgtMidi2 - curMidi2) * f));
         }
+        const float f = (float) end / (float) ns;
+        oscs.osc1.setPosition(curPos1 + (tgtPos1 - curPos1) * f);
+        oscs.osc2.setPosition(curPos2 + (tgtPos2 - curPos2) * f);
         for (int i = start; i < end; ++i)
         {
+            float dipGain = 1.0f;
+            if (dip.isActive())
+            {
+                bool atBottom = false;
+                dipGain = dip.next(atBottom);
+                if (atBottom) { applySwitches(); oscs.beginBlock(xmodNow(), ns); }
+            }
             const auto o = oscs.next();
-            const float n = noise.render(noiseType);
-            m[i] = (o.carrier * osc1Gain + o.modulator * osc2Gain + n * noiseGain) * gain;
+            const float n = noise.render(static_cast<NoiseGen::Type>(live.noiseType));
+            const float mix = o.carrier * gains[0].getNextValue() + o.modulator * gains[1].getNextValue() + n * gains[2].getNextValue();
+            m[i] = mix * gains[3].getNextValue() * dipGain;
         }
     }
     oscs.endBlock();
+    curPos1 = tgtPos1;  curPos2 = tgtPos2;
     curMidi1 = tgtMidi1;  curMidi2 = tgtMidi2;
 
     // Dual filter, series or parallel. A cutoff that moved since the last block (the filter envelope, modulation) glides

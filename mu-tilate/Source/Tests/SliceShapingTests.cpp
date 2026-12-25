@@ -152,7 +152,7 @@ struct SliceShapingTests : public juce::UnitTest
             juce::AudioBuffer<float> out(1, 100);
             float peak = 0.0f;
             bool finite = true;
-            for (int i = 0; i < 40; ++i)                                  // a retrigger every 100 samples: far more than four voices
+            for (int i = 0; i < 40; ++i)                                  // a retrigger every 100 samples: far more than there are voices
             {
                 sp.trigger(&src, { 0, 9600 }, p);
                 out.clear();
@@ -160,7 +160,7 @@ struct SliceShapingTests : public juce::UnitTest
                 for (int k = 0; k < 100; ++k) { finite = finite && std::isfinite(out.getSample(0, k)); peak = std::max(peak, std::abs(out.getSample(0, k))); }
             }
             expect(finite);
-            expectLessThan(peak, 4.0f * 0.5f + 0.01f);                   // at most four voices of 0.5 each
+            expectLessThan(peak, 5.0f * 0.5f + 0.01f);                   // at most five voices of 0.5 each (one of them the 3 ms end of a cut one)
             expect(sp.isActive());
         }
 

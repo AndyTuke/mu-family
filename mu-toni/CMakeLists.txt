@@ -154,6 +154,7 @@ target_sources(mu-toni-tests PRIVATE
     Source/Tests/TestMain.cpp
     Source/Tests/ApvtsLayoutTests.cpp
     Source/Tests/ArpSequencerTests.cpp   # T1 — arp engine (Sequencer/ArpSequencer.h)
+    Source/Tests/SwitchClickTests.cpp   # levels and cross-mod switches do not click
     Source/Tests/ToniVoiceTests.cpp     # T2 — wavetable voice + X-Mod render
     Source/Tests/ArpRunnerTests.cpp     # T3 — arp step timing (beat grid / MIDI trigger)
     Source/Tests/ProcessorSeamTests.cpp  # the real PluginProcessor, headless (layer ownership)

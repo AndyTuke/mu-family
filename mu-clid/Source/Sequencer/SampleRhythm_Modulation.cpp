@@ -396,7 +396,7 @@ void SampleRhythm::applyModulation(double beatPos, MixerEngine::ChannelState& st
     // pure waste — re-syncing ADSR + filter every block for no change.
     // A missed modLock leaves modParams at the unmodulated base, so pushing it would jump the voice for a block.
     if (modulationRan && engine != nullptr)
-        engine->setActiveParams(modParams);
+        engine->setActiveParams(modParams, matrixHasAssignments);
 }
 
 } // namespace mu_clid

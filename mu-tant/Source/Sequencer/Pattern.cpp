@@ -250,9 +250,10 @@ int Pattern::hearNotes(const mu_core::RenderContext& ctx) noexcept
     if (mode != notes.lastMode)
     {
         notes.held.clear();
-        // A layer that has not rendered yet starts with its gate settled for the mode; a live one keeps its gain on
-        // Free to Note, so the own-output ramp closes it over 8 ms instead of snapping a sounding drone to silence.
-        if (mode != 1 || ! notes.seeded) notes.gateGain = (mode == 1) ? 0.0f : 1.0f;
+        // A layer that has not rendered yet starts with its gate settled for the mode; a live one keeps its gain, so the
+        // own-output ramp moves it over 8 ms instead of snapping.
+        if (! notes.seeded) notes.gateGain = (mode == 1) ? 0.0f : 1.0f;
+        notes.lastNote = -1;
         notes.lastMode = mode;
     }
     notes.seeded = true;
@@ -425,8 +426,8 @@ void Pattern::applyPitchEnvelope(bool playing, double beat, VoiceConfig& cfg) no
 // held, 0 when none is, on the layer's output. Off in the mu-Tant standalone, which gates the final mix.
 void Pattern::applyOwnNoteGate(juce::AudioBuffer<float>& out, int n, int mode, double sampleRate) noexcept
 {
-    if (mode != 1) return;
-    const float target   = notes.held.numHeld() > 0 ? 1.0f : 0.0f;
+    if (mode != 1 && notes.gateGain >= 1.0f) return;
+    const float target   = mode != 1 || notes.held.numHeld() > 0 ? 1.0f : 0.0f;
     const float gainStep = 1.0f / (float) juce::jmax(1.0, kNoteGateFadeSecs * sampleRate);
     float* l = out.getWritePointer(0);
     float* r = out.getNumChannels() > 1 ? out.getWritePointer(1) : nullptr;
@@ -468,8 +469,13 @@ void Pattern::render(const mu_core::RenderContext& ctx, juce::AudioBuffer<float>
 
     // Note-mode pitch track: transpose the voice so its tonal centre lands on the held MIDI note. Free-mode
     // centre = root + 12*kBaseOctave (octave 0, root → C3); scale intervals + per-osc oct/semi/fine still apply.
-    if (mode == 1 && notes.held.newest() >= 0)
-        cfg.pitchOffsetSemis = (float) (notes.held.newest() - (cfg.root + 12 * kBaseOctave));
+    const int  key   = mode == 1 ? notes.held.newest() : -1;
+    const bool fresh = key >= 0 && notes.silentFor > (int) (kNoteGateFadeSecs * ctx.sampleRate);   // the gate had closed
+    notes.silentFor  = key >= 0 ? 0 : juce::jmin(1 << 30, notes.silentFor + n);
+    if (key >= 0) notes.lastNote = key;
+    if (mode == 1 && notes.lastNote >= 0)
+        cfg.pitchOffsetSemis = (float) (notes.lastNote - (cfg.root + 12 * kBaseOctave));
+    if (fresh) engine->snapPitch();
 
     lastPitchOffset = cfg.pitchOffsetSemis;
     engine->setConfig(cfg);

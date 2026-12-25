@@ -14,7 +14,8 @@ public:
     // @ 48 kHz) so the sample-voice restart doesn't click against a running
     // envelope tail. Atomic so the audio thread sees the value alongside the
     // triggered flag.
-    void trigger(int fadeInSamples = 0);
+    // `fadeOutSamples`: a voice still sounding fades its old position out over this many samples under the new start.
+    void trigger(int fadeInSamples = 0, int fadeOutSamples = 0);
     // per-sample playback ratios so the caller can deliver a sample-accurate
     // pitch envelope without restructuring the inner mix loop. With a constant ratio
     // (no envelope/mod), every entry in `ratios` is identical and the behaviour is
@@ -23,6 +24,14 @@ public:
                  const double*                    ratios,
                  juce::AudioBuffer<float>&        output,
                  int                             numSamples);
+
+    // Stops the voice with a fade of its position over `fadeSamples` (audio thread). The tail is rendered by
+    // processTail, from whatever buffer the voice was playing, which the caller may have replaced since.
+    void stopWithFade(int fadeSamples) noexcept;
+    bool hasTail() const noexcept { return tailRemaining > 0; }
+    // Adds the fading old position, read from `source` at `ratioScale` times `ratios`.
+    void processTail(const juce::AudioBuffer<float>& source, const double* ratios, double ratioScale,
+                     juce::AudioBuffer<float>& output, int numSamples) noexcept;
     // A block that keeps time without reading the sample (the engine's buffer lock was busy): a running voice's
     // position and fade-in advance by `ratios` as a rendered block would; a pending trigger waits for the next
     // process(). The source's length is not known here, so a voice that passed its end stops at the next process().
@@ -38,4 +47,8 @@ private:
     std::atomic<int>    pendingFadeInSamples { 0 };
     int                 fadeInRemaining = 0;
     int                 fadeInTotal     = 0;
+    std::atomic<int>    pendingFadeOutSamples { 0 };
+    double              tailPos       = 0.0;    // the old position, fading out; audio thread only
+    int                 tailRemaining = 0;
+    int                 tailTotal     = 0;
 };

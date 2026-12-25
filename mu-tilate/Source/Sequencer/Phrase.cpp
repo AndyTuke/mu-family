@@ -28,10 +28,36 @@ void Phrase::setData(std::shared_ptr<const PhraseData> d)
     const double beats = d != nullptr ? d->timeline.lengthBeats() : -1.0;
     {
         mu_core::ScopedSpinLock<CopyableSpinLock> lock(dataLock);
-        data.swap(d);
+        swapData(d);
     }
     loopLengthBeats.store(beats, std::memory_order_relaxed);
-    // `d` now holds the old data and is released here, on the message thread, outside the lock.
+    // `d` now holds what nothing reads any more and is released here, on the message thread, outside the lock.
+}
+
+void Phrase::swapData(std::shared_ptr<const PhraseData>& d) noexcept
+{
+    const bool newAudio = data != nullptr && (d == nullptr || d->audioId != data->audioId);
+    data.swap(d);
+    if (newAudio) previous.swap(d);
+}
+
+void Phrase::followAudio(const PhraseData* d, int n, double sampleRate) noexcept
+{
+    const uint64_t audioId = d != nullptr ? d->audioId : 0;
+    const auto held = [this](uint64_t id) { return previous != nullptr && previous->audioId == id; };
+    if (audioId != lastAudioId)
+    {
+        if (audioFadeLeft <= 0 && held(lastAudioId))
+        {
+            playback->loopReplaced();
+            fadingAudioId = lastAudioId;
+            audioFadeLeft = (int) (0.006 * sampleRate) + n;   // the 5 ms fade and a little over
+        }
+        else { playback->hardReset(); audioFadeLeft = 0; }
+        lastAudioId = audioId;
+    }
+    else if (audioFadeLeft > 0 && ! held(fadingAudioId)) { playback->hardReset(); audioFadeLeft = 0; }   // replaced twice inside the fade
+    audioFadeLeft = juce::jmax(0, audioFadeLeft - n);
 }
 
 std::shared_ptr<const PhraseData> Phrase::getData() const
@@ -314,7 +340,7 @@ void Phrase::refreshResampled(double sampleRate)
         bool replaced = false;
         {
             mu_core::ScopedSpinLock<CopyableSpinLock> lock(dataLock);
-            if (data == cur) { data.swap(next); replaced = true; }
+            if (data == cur) { swapData(next); replaced = true; }
         }
         if (replaced) break;   // the copy keeps the timeline, so the loop length is unchanged; `next` (the old data) is freed here, outside the lock
     }
@@ -335,6 +361,7 @@ void Phrase::prepare(double sampleRate, int blockSize)
     tailScratch.setSize(2, juce::jmax(1, blockSize));
     tailScratch.clear();
     parked = true;
+    audioFadeLeft = 0;
     lastAudioId = 0;
     lastResolved.reset();   // a prepare is a fresh start: no held modulated values
 }
@@ -433,7 +460,7 @@ void Phrase::renderBlock(const PhraseData* d, PhraseClock clock, juce::AudioBuff
 void Phrase::render(const mu_core::RenderContext& ctx, juce::AudioBuffer<float>& out, int n)
 {
     // A slot that has just gone live (or was prepared since) starts from silence.
-    if (parked) { playback->hardReset(); lastAudioId = 0; lastResolved.reset(); parked = false; }
+    if (parked) { playback->hardReset(); audioFadeLeft = 0; lastAudioId = 0; lastResolved.reset(); parked = false; }
     if (stopRequested) { playback->reset(); stopRequested = false; }
 
     readParams(ctx.startBeat);
@@ -442,8 +469,7 @@ void Phrase::render(const mu_core::RenderContext& ctx, juce::AudioBuffer<float>&
     // copy or swap the pointer, so a few retries ride out a UI read landing on the same instant.
     if (! mu_core::trySpinLockBounded(dataLock, kDataLockSpins)) return;
     const PhraseData* d = data.get();
-    const uint64_t audioId = d != nullptr ? d->audioId : 0;
-    if (audioId != lastAudioId) { playback->hardReset(); lastAudioId = audioId; }   // the voices point into the old audio: drop them
+    followAudio(d, n, ctx.sampleRate);
 
     PhraseClock clock;
     clock.playing        = ctx.playing != 0;
@@ -479,10 +505,7 @@ bool Phrase::renderRetiring(const mu_core::RenderContext& ctx, juce::AudioBuffer
     const bool locked = mu_core::trySpinLockBounded(dataLock, kDataLockSpins);
     const PhraseData* d = locked ? data.get() : nullptr;
     if (locked)
-    {
-        const uint64_t audioId = d != nullptr ? d->audioId : 0;
-        if (audioId != lastAudioId) { playback->hardReset(); lastAudioId = audioId; }
-    }
+        followAudio(d, frames, ctx.sampleRate);
     if (locked)   // the voices read the loop's audio, which the lock protects: a missed lock leaves this block's tail silent
     {
         renderBlock(d, idle, buf, frames);

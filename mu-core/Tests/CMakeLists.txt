@@ -83,6 +83,7 @@ set(MU_CORE_TEST_SOURCES
     AliasMeasureTests.cpp           # logged alias measures: voice filter drive (plain vs ADAA), wavetable oscillator plain and under FM
     SpectralBehaviourTests.cpp      # Fold / SoftClip / HardClip level, Notch12 / Bp12 response, Vocoder, SSB image, Karplus pitch
     StereoParityTests.cpp           # identical L / R in gives identical L / R out while a parameter ramps
+    VoiceClickTests.cpp             # VoiceEngine: retriggers, gains and sample swaps do not click
     EnvelopeReleaseTests.cpp        # mu_env::applyParameters and the VoiceEngine release tail
     FxAlgoSwitchTests.cpp           # eff_algo / rev_algo by automation pushes the knob values
     ReverbDecayTests.cpp            # reverb Decay presets, tail length, Size independence

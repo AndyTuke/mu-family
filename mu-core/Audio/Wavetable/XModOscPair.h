@@ -48,6 +48,7 @@ public:
         lastA  = 0.0f;
         ssbCos = 1.0f; ssbSin = 0.0f;
         indexSm = depthSm = ssbHzSm = 0.0f;
+        productMean = 0.0f;
     }
 
     // Per block: take the settings, work out the smoothing coefficient and (SSB) the per-sample
@@ -57,6 +58,7 @@ public:
         set    = s;
         idxTgt = juce::jlimit(0.0f, 1.0f, s.index);
         depTgt = juce::jlimit(-1.0f, 1.0f, s.depth);
+        meanCoef = 1.0f - std::exp(-juce::MathConstants<float>::twoPi * 3.0f / (float) sr);
         smCoef = 1.0f - std::exp(-1.0f / (kXModSmoothMs * 0.001f * (float) sr));
         rotC = 1.0f; rotS = 0.0f;
         if (set.ampMode == 2)
@@ -112,16 +114,20 @@ public:
         else if (depthSm != 0.0f)
         {
             // AM keeps the carrier; RM crossfades dry → ring so the carrier is suppressed at full
-            // depth. Depth is bipolar (centre = off; sign flips the modulator phase).
+            // depth. Depth is bipolar (centre = off; sign flips the modulator phase). Two oscillators in tune multiply to a
+            // wave that sits off centre, which would thump when a gate opens: the product's mean (below 3 Hz) is taken out.
+            const float product = a * b;
+            productMean += meanCoef * (product - productMean);
+            const float ring = product - productMean;
             if (set.ampMode == 0)
             {
-                a *= 1.0f + depthSm * b;
+                a += depthSm * ring;
             }
             else
             {
                 const float k   = std::abs(depthSm);
                 const float sgn = depthSm < 0.0f ? -1.0f : 1.0f;
-                a = a * (1.0f - k) + sgn * (a * b) * k;
+                a = a * (1.0f - k) + sgn * ring * k;
             }
         }
         return { a, b };
@@ -155,6 +161,7 @@ private:
     float  lastA   = 0.0f;
     float  ssbCos  = 1.0f, ssbSin = 0.0f;
     float  indexSm = 0.0f, depthSm = 0.0f, ssbHzSm = 0.0f;
+    float  productMean = 0.0f, meanCoef = 0.0f;
 };
 
 } // namespace mu_wavetable

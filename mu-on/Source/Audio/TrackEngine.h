@@ -115,6 +115,9 @@ public:
             ch->setParams(engineChoice, p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9], p[10], p[11], lock.root, lock.scale);
     }
 
+    // The Rumble's bar envelope inside the next block (RumbleEngine::setBarEnvCurve).
+    void setRumbleEnvCurve(const float* levels) noexcept { if (auto* r = std::get_if<RumbleEngine>(&engine)) r->setBarEnvCurve(levels); }
+
     // Fire the engine at `sampleOffset` in the block (a Rumble does not step). `open` is the step's Open flag: only the Hat uses it.
     void trigger(float velocity, int sampleOffset, bool open = false, bool tied = false, int gateSamples = 0, float semitones = 0.0f,
                  const ChordHit* chordHit = nullptr) noexcept

@@ -1,8 +1,10 @@
 #pragma once
 
 #include <juce_audio_basics/juce_audio_basics.h>
+#include <array>
 #include "Audio/Wavetable/XModOscPair.h"   // mu-core: wavetable oscs + 2-lane X-Mod (shared with mu-Toni)
 #include "Audio/MultiModeFilter.h"          // mu-core (reused unchanged)
+#include "Audio/SwitchDip.h"
 #include "Audio/NoiseSeed.h"               // mu-core: per-slot, per-instance noise seeding
 
 // mu-tant per-layer voice (design-voice.md "Per-slot voice chain").
@@ -133,6 +135,8 @@ public:
     void setSlotIndex(int slot, juce::int64 salt = 0) noexcept { noise.setSlotIndex(slot, salt); }   // per-slot, per-instance noise seed
     void reset();   // clears filter, smoother, noise and cross-modulation memory without allocating (oscillator phase runs on)
     void setConfig(const VoiceConfig& c);   // recomputes osc frequencies + filter
+    // The next block starts at its own pitch: a note that begins from silence does not slide in from the last one.
+    void snapPitch() noexcept { pitchSnap = true; }
 
     // Renders the voice and ADDS it into `out` (stereo). numSamples <= prepared block size.
     void process(juce::AudioBuffer<float>& out, int numSamples);
@@ -145,10 +149,24 @@ private:
     juce::AudioBuffer<float> mono;    // primary 1-channel work buffer
     juce::AudioBuffer<float> mono2;   // second buffer for parallel filter path
     double                   sr   = 44100.0;
-    float                    gain = 1.0f;
-    float                    osc1Gain = 1.0f;
-    float                    osc2Gain = 0.5f;
-    float                    noiseGain = 0.0f;
+
+    // The levels, glided over 5 ms: osc 1, osc 2, noise, slot.
+    std::array<juce::SmoothedValue<float>, 4> gains;
+
+    // The settings that jump the wave when they change (tables, cross-mod modes, noise colour): taken at the bottom of a dip.
+    struct Switches
+    {
+        int  table1 = 0, table2 = 0, noiseType = 0, phaseMode = 1, ampMode = 0;
+        bool sync = false, feedback = false;
+        bool operator==(const Switches& o) const noexcept
+        {
+            return table1 == o.table1 && table2 == o.table2 && noiseType == o.noiseType && phaseMode == o.phaseMode
+                && ampMode == o.ampMode && sync == o.sync && feedback == o.feedback;
+        }
+    } wanted, live;
+    mu_core::SwitchDip dip;
+    void applySwitches() noexcept;
+    mu_wavetable::XModSettings xmodNow() const noexcept;
 
     // The block-rate pitch (pitch envelope and modulation) ramps from the last block's value to this block's across the
     // block, so a fast envelope does not step once per block and the sound does not depend on the host buffer size (the
@@ -156,7 +174,8 @@ private:
     // asked for; haveBlock is false until a block has run (and after reset), so the first block starts at its target.
     static constexpr int kRampChunk = 32;   // samples between control updates inside a block
     float curMidi1 = 0.0f, curMidi2 = 0.0f, tgtMidi1 = 0.0f, tgtMidi2 = 0.0f;
-    bool  haveBlock = false;
+    float curPos1 = 0.0f, curPos2 = 0.0f;   // the wavetable positions, 0..1, ramped the same way
+    bool  haveBlock = false, pitchSnap = false;
 };
 
 } // namespace mu_tant

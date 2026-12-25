@@ -381,7 +381,7 @@ void MixerEngine::processBlock(juce::AudioBuffer<float>&    output,
         // External DAW sidechain always active; internal respects mute/solo state.
         const bool sourceActive = isExt || chAudible[src];
         sidechainGR[r].store(applySidechainDuck(srcL, srcR, sourceActive, nullptr, nullptr, numSamples, scAmt,
-                                                ch.sidechainAttackMs.load(std::memory_order_relaxed),
+                                                juce::jmax(minSidechainAttackMs, ch.sidechainAttackMs.load(std::memory_order_relaxed)),
                                                 ch.sidechainReleaseMs.load(std::memory_order_relaxed),
                                                 sampleRate, scEnv[r], scGain.getWritePointer(r)));
         ducked[r] = true;
@@ -535,7 +535,7 @@ void MixerEngine::processBlock(juce::AudioBuffer<float>&    output,
                 float* tgtR = buf.getNumChannels() > 1 ? buf.getWritePointer(1) : nullptr;
                 const bool sourceActive = isExt || (isBus ? busAudible[srcBus] : chAudible[src]);
                 busSidechainGR[b].store(applySidechainDuck(srcL, srcR, sourceActive, tgtL, tgtR, numSamples, scAmt,
-                                                                    bus.sidechainAttackMs.load(std::memory_order_relaxed),
+                                                                    juce::jmax(minSidechainAttackMs, bus.sidechainAttackMs.load(std::memory_order_relaxed)),
                                                                     bus.sidechainReleaseMs.load(std::memory_order_relaxed),
                                                                     sampleRate, scBusEnv[b]));
             }
@@ -641,7 +641,7 @@ void MixerEngine::processBlock(juce::AudioBuffer<float>&    output,
         float* tgtR = retBuf.getNumChannels() > 1 ? retBuf.getWritePointer(1) : nullptr;
         const bool sourceActive = isExt || (isBus ? busAudible[srcBus] : chAudible[src]);
         returnSidechainGR[ri].store(applySidechainDuck(srcL, srcR, sourceActive, tgtL, tgtR, numSamples, scAmt,
-                                                       ret.sidechainAttackMs.load(std::memory_order_relaxed),
+                                                       juce::jmax(minSidechainAttackMs, ret.sidechainAttackMs.load(std::memory_order_relaxed)),
                                                        ret.sidechainReleaseMs.load(std::memory_order_relaxed),
                                                        sampleRate, scRetEnv[ri]));
     }

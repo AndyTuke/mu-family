@@ -4,6 +4,7 @@
 #include "Audio/MultiModeFilter.h"   // mu-core
 #include "Audio/ExpDecay.h"          // mu-core: one-multiply exponential decay
 #include "Audio/ChordVoicing.h"
+#include "Audio/PolyBlep.h"
 #include <cmath>
 
 // ChordEngine — a chord player for dub-techno stabs and pads: up to six notes of one chord on band-limited oscillators
@@ -26,6 +27,7 @@ public:
         filter.prepare(sampleRate, maxBlock, 2);
         filter.setType(0);   // LP12
         carryMul = std::exp(-1.0f / (0.0015f * (float) sampleRate));   // the old chord fades out over about 1.5 ms at a retrigger
+        waveStep = 1.0f / (0.005f * (float) sampleRate);
         active = false; carry = 0.0f;
     }
 
@@ -39,7 +41,7 @@ public:
         fAtkSamples = juce::jmax(1.0f, fatkMs * 0.001f * (float) sampleRate);
         fSustain    = juce::jlimit(0.0f, 1.0f, fsus_);
         fRelSamples = juce::jmax(1.0f, frelMs * 0.001f * (float) sampleRate);
-        wave     = juce::jlimit(0, 2, wave_);
+        waveWanted = juce::jlimit(0, 2, wave_);
         baseCut  = cutHz;
         envDepth = juce::jlimit(0.0f, 1.0f, env_);
         filterEnvInv = 1.0f / juce::jmax(1.0f, edecMs * 0.001f * (float) sampleRate);
@@ -66,6 +68,8 @@ public:
     void render(juce::AudioBuffer<float>& buf, int n)
     {
         const int chs = buf.getNumChannels();
+        if (! active && carry <= 1.0e-5f) { wave = waveWanted; waveFade = 1.0f; }
+        else if (waveFade >= 1.0f && wave != waveWanted) { waveFrom = wave; wave = waveWanted; waveFade = 0.0f; }
 
         // Block-rate filter envelope (A/D/S/R): the cutoff rises to base + depth over the attack, falls to the sustain level over the
         // decay, and after the gate falls away over the release; a new chord restarts it.
@@ -111,6 +115,7 @@ public:
                 releasing = false; relGain = 1.0f; gateLeft = pendingGate; relT = 0.0f; feAtRelease = 0.0f;
             }
 
+            if (waveFade < 1.0f) waveFade = juce::jmin(1.0f, waveFade + waveStep);
             float s = 0.0f;
             if (active)
             {
@@ -155,27 +160,28 @@ public:
 private:
     float attackSamples() const noexcept { return 1.0f / juce::jmax(1.0e-6f, atkInv); }
 
-    // PolyBLEP: the correction that removes a hard edge's aliasing (Valimaki and Huovilainen 2007).
-    static float polyBlep(float x, float dt) noexcept
+    // The wave in use; a change of wave crossfades from the last one over 5 ms.
+    float osc(float x, float dt) const noexcept
     {
-        if (x < dt)        { x /= dt; return x + x - x * x - 1.0f; }
-        if (x > 1.0f - dt) { x = (x - 1.0f) / dt; return x * x + x + x + 1.0f; }
-        return 0.0f;
+        const float now = shape(wave, x, dt);
+        return waveFade >= 1.0f ? now : shape(waveFrom, x, dt) * (1.0f - waveFade) + now * waveFade;
     }
 
-    float osc(float x, float dt) const noexcept
+    static float shape(int wave, float x, float dt) noexcept
     {
         if (wave == Saw) return 2.0f * x - 1.0f - polyBlep(x, dt);
         const float width = wave == Pulse ? 0.25f : 0.5f;
         float y = x < width ? 1.0f : -1.0f;
         y += polyBlep(x, dt);
         float x2 = x - width; if (x2 < 0.0f) x2 += 1.0f;
-        return y - polyBlep(x2, dt);
+        return y - polyBlep(x2, dt) - (2.0f * width - 1.0f);   // centred: a narrow pulse sits off zero, and that offset thumps with the envelope
     }
 
     MultiModeFilter filter;
     double sampleRate = 44100.0;
-    int    wave = Saw, keyRoot = 0, keyScale = mu_audio::kNumScales - 1;
+    int    wave = Saw, waveWanted = Saw, waveFrom = Saw;
+    float  waveFade = 1.0f, waveStep = 0.01f;   // 1: settled on `wave`
+    int    keyRoot = 0, keyScale = mu_audio::kNumScales - 1;
     float  fAtkSamples = 1.0f, fSustain = 0.0f, fRelSamples = 11025.0f, feHold = 0.0f, feAtRelease = 0.0f, relT = 0.0f;   // the filter envelope's A / S / R and where it stands
     float  baseCut = 900.0f, envDepth = 0.5f, filterEnvInv = 0.0005f, atkInv = 0.1f, sustain = 0.6f, relMul = 0.999f;
     mu_core::ExpDecay decayEnv;

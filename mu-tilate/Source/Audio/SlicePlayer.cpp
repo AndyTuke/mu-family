@@ -158,6 +158,14 @@ void SlicePlayer::cut() noexcept
         if (pv.active && ! pv.fading) { pv.fading = true; pv.cutStep = cutStep; }
 }
 
+void SlicePlayer::cutFast() noexcept
+{
+    cut();
+    const float step = (float) (1.0 / (0.005 * sr));
+    for (auto& v : voices)     v.cutStep = std::max(v.cutStep, step);
+    for (auto& pv : preVoices) pv.cutStep = std::max(pv.cutStep, step);
+}
+
 void SlicePlayer::triggerPre(const juce::AudioBuffer<float>* src, SliceRange range, const SliceParams& p) noexcept
 {
     if (src == nullptr) return;
@@ -295,6 +303,18 @@ void SlicePlayer::trigger(const juce::AudioBuffer<float>* src, SliceRange range,
         for (auto& v : voices)
             if (v.cutGain < slot->cutGain) slot = &v;
     }
+
+    // Taking a voice that still sounds is a click, so this hit must not leave the next one without a free voice: when it
+    // takes the last, the furthest faded of the others ends through the short cut fade, whatever its release.
+    Voice* oldest = nullptr;
+    int busy = 0;
+    for (auto& v : voices)
+        if (v.active && &v != slot)
+        {
+            ++busy;
+            if (oldest == nullptr || v.cutGain < oldest->cutGain) oldest = &v;
+        }
+    if (busy == kVoices - 1) oldest->cutStep = cutStep;
 
     // The pitch settings as a rate: semitones and cents. A stretched slice takes them as the stretcher's transposition.
     const double pitch = pitchRatio(p.own);

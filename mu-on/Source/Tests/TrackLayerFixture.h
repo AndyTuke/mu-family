@@ -76,7 +76,7 @@ namespace mu_on_fixture
 
     // The streams' hash as recorded (both targets must reproduce it). Re-recorded when the shared voice filters were
     // rebuilt (zero-delay-feedback ladder, cutoff glide inside each block).
-    constexpr std::uint64_t kRecordedHash = 0x8f67319106d56cf3ull;
+    constexpr std::uint64_t kRecordedHash = 0xa36339ff216dfb38ull;
 
     // ── One non-Rumble Track alone ───────────────────────────────────────────────────────────────────────────────
     // The same scenario on slot 0 for each of the six engines a mu-Tronic slot can lock (Kick, Bass, Hat, Snare, FM Perc, Chord): the
@@ -128,9 +128,10 @@ namespace mu_on_fixture
     }
 
     // The hash of channel 0's stream for each engine, indexed by EngineType (Rumble has none: it processes another track).
-    // Bass and Chord were re-recorded when the shared voice filters were rebuilt; the other engines' streams did not move.
-    constexpr std::uint64_t kSingleHash[7] = { 0x41e61fbc8a23a0d9ull, 0xaab1befe3c9c87c1ull, 0x3dff7f90daaacc9dull, 0x1714860532348ffdull,   // Kick, Bass, Hat, Snare
+    // Bass and Chord were re-recorded when the shared voice filters were rebuilt; all but Chord when hits and
+    // switches were given their fades.
+    constexpr std::uint64_t kSingleHash[7] = { 0x579144ef69ff0b2dull, 0xe8612c0368be61adull, 0x678e260e9272ca79ull, 0x5b0704f56adfd5ddull,   // Kick, Bass, Hat, Snare
                                                0ull,                                                                                      // Rumble: none
-                                               0xcf9d8b87c609bcd1ull,                                                                      // FM Perc
+                                               0xb6b63c220cdb93d5ull,                                                                      // FM Perc
                                                0xc8908e5238f65d81ull };                                                                     // Chord
 }

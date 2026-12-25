@@ -166,8 +166,16 @@ private:
     // The step the block's clock will fire (the first that plays), looked at without moving the clock: -1 if none. Locks need it
     // before the modulation resolve, which comes first in the block.
     int   peekFiringStep(const mu_core::RenderContext& ctx, int engine, int n) const noexcept;
-    float evaluateRumbleEnv(double beat) noexcept;                       // the bar envelope, under its try-lock
+    float evaluateRumbleEnv(double beat, double beatsPerSample, int n) noexcept;   // the bar envelope through the block into rumbleCurve; returns its start
+    std::vector<float> rumbleCurve;   // its level at the end of each RumbleEngine::kEnvPiece samples (sized at prepare)
     void  clockRow(const mu_core::RenderContext& ctx, TrackEngine* fireInto, int engine, int n) noexcept;
+    // The insert on a block: `algo` 0 passes it through, but keeps being called for a moment so the last effect crossfades out.
+    void  applyInsert(juce::AudioBuffer<float>& out, int n, double bpm, int algo) noexcept;
+    // The 5 ms fades that replace a hard cut: the old engine when the track changes to another, and every voice at Stop.
+    int   renderOldEngineTail(int n, double bpm) noexcept;
+    int   fadeSamples = 240, stopLeft = 0;   // stopLeft: samples of the Stop fade still to play
+    int   insertAlgoNow = 0, insertTail = 0;
+    bool  insertSyncNow = false;
     void  resetEngines() noexcept;   // every held engine's voice silenced (the per-slot engines' reset rule)
 
     mu_core::ParamBinding engineRow, sourceRow, bassWaveRow, algoRow, chordWaveRow, swingRow, accentRow, ghostRow;
@@ -177,6 +185,7 @@ private:
     // The drum and percussion filter (not modulation targets): per engine its type, cutoff and resonance rows, and the filter.
     std::array<mu_core::ParamBinding, kNumEngineTypes> filterTypeRow, filterCutRow;   // type (a choice) and a "is a drum engine" mark
     float filterNow[5] { 20000.0f, 0.2f, 0.5f, 150.0f, 0.0f };   // this block's resolved cutoff, resonance, env attack, decay and depth
+    int   filterTypeNow = 0;                                     // and its type
     float ghostNow = 0.35f;                                      // this block's resolved Ghost level
     MultiModeFilter drumFilter;
     int drumEnvAge = 1 << 30;                                    // samples since the filter envelope last restarted (huge: idle)
