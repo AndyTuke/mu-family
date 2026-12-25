@@ -6,9 +6,13 @@
 #include "Audio/FmPercEngine.h"
 #include "Audio/KickEngine.h"
 #include "Audio/RumbleEngine.h"
+
 #include "Plugin/PluginProcessor.h"
-#include "Tests/ClickMeter.h"        // mu-core
+#include "Tests/GoldenRender.h"      // mu-core: MockHost
+#include "Tests/ParamJump.h"
 #include "Tests/ProcessorSeamHelpers.h"
+#include "Tests/ClickMeter.h"        // mu-core
+
 
 using namespace mu_on;
 
@@ -175,6 +179,31 @@ struct MuOnClickTests : juce::UnitTest
         }), 45, -45.0);
     }
 
-    void runTest() override { bass(); chord(); drums(); rumble(); track(); }
+    void presetJumps()
+    {
+        beginTest("a preset landing on a held note: no parameter of the layer jumps");
+        mu_seam_test::TempStorage storage;
+        mu_seam_test::ScopedEnvVar quiet("MU_DETERMINISTIC_NOISE", "1");
+        PluginProcessor p;
+        mu_golden::MockHost host;
+        host.bpm = 30.0;
+        p.setPlayHead(&host);
+        p.setRateAndBufferSizeDetails(kSr, kBlock);
+        p.prepareToPlay(kSr, kBlock);
+        const auto pre = layerParamPrefix(0);
+        auto set = [&](const char* id, float v) { mu_seam_test::setParam(p.apvts, pre + id, v); };
+        auto bass = [&](const char* id, float v) { mu_seam_test::setParam(p.apvts, engineParamId(0, EngineType::Bass, id), v); };
+        set("eng", (float) toIndex(EngineType::Bass));
+        bass("wave", 0.0f); bass("sub", 0.0f); bass("cut", 150.0f); bass("res", 0.0f); bass("env", 0.0f);
+        bass("sus", 1.0f); bass("drive", 0.0f); bass("atk", 20.0f);
+        for (int s = 0; s < StepRow::kMaxSteps; ++s) { p.getTrack(0).row.setOn(s, s < 16); p.getTrack(0).row.setTied(s, s > 0 && s < 16); }
+        const auto jumps = mu_click::jumpEveryParam(p, pre, kSr, kBlock, [&](int n) { host.ppq += n * host.bpm / (60.0 * kSr); host.timeInSamples += n; }, {});
+        for (const auto& j : jumps)
+            expect(j.worst < -42.0 || j.worst < j.settled + 2.0, j.id + ": jump " + juce::String(j.worst, 1) + " dB, settled " + juce::String(j.settled, 1) + " dB");
+        p.setPlayHead(nullptr);
+        p.releaseResources();
+    }
+
+    void runTest() override { presetJumps(); bass(); chord(); drums(); rumble(); track(); }
 };
 static MuOnClickTests muOnClickTests;

@@ -88,10 +88,10 @@ public:
     // rises faster than the cap).
     static constexpr float kMinAttackMs = 10.0f;
 
-    // The falling edge is limited the same way, much faster: a region that ends at a non-zero level, a stop, a
-    // bypass-off or an emptied pattern would otherwise fall 1 -> 0 in one sample, an audible click. 1.5 ms is
-    // below a drawn decay anyone can hear as a shape, so drawn decays pass unchanged.
-    static constexpr float kMinReleaseMs = 1.5f;
+    // The falling edge is limited the same way, twice as fast: a region that ends at a non-zero level, a stop, a
+    // bypass-off or an emptied pattern would otherwise fall 1 -> 0 in one sample, an audible click. 1.5 ms still ticked
+    // (15 dB under a low drone); 5 ms does not, and drawn decays slower than that pass unchanged.
+    static constexpr float kMinReleaseMs = 5.0f;
 
     Subdivision subdivision = Subdivision::Sixteenth;
     std::vector<GateEnvelope> envelopes;   // sorted by startCell, non-overlapping

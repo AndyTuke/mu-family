@@ -451,6 +451,7 @@ public:
                     lastHeartbeat[slot] = 0;
                     staleFrames[slot]   = 0;
                     clientEqWasOn[slot] = false;   // the next tenant's first armed block resets the EQ state
+                    stripPrimed[slot]   = false;   // and its strip starts at its own settings
                     // Drop what the previous tenant left unread: a client claims a slot only once its ring
                     // is empty, so the next tenant never plays the last one's audio. We are the consumer,
                     // so moving readPos is ours to do. The cursor is taken BEFORE re-checking the slot is
@@ -512,6 +513,11 @@ public:
                 const float pan     = clientPan[slot].load(std::memory_order_relaxed);
                 const float gainL   = gain * (pan > 0.0f ? 1.0f - pan : 1.0f);
                 const float gainR   = gain * (pan < 0.0f ? 1.0f + pan : 1.0f);
+                // Fader, pan, mute and solo ramp across the block from where the last one ended.
+                if (! stripPrimed[slot]) { stripNow[slot][0] = gainL; stripNow[slot][1] = gainR; stripPrimed[slot] = true; }
+                const float from[2] = { stripNow[slot][0], stripNow[slot][1] };
+                const float step[2] = { got > 0 ? (gainL - from[0]) / (float) got : 0.0f, got > 0 ? (gainR - from[1]) / (float) got : 0.0f };
+                if (got > 0) { stripNow[slot][0] = gainL; stripNow[slot][1] = gainR; }
 
                 // De-interleave the frames we got, apply the strip, and add into the master,
                 // tracking this client's post-fader peak. A mono ring feeds every output
@@ -542,12 +548,12 @@ public:
 
                     for (int ch = 0; ch < chans; ++ch)
                     {
-                        const float  g     = (ch == 1) ? gainR : gainL;
+                        const float  g0 = from[ch == 1 ? 1 : 0], dg = step[ch == 1 ? 1 : 0];
                         const float* src   = eqScratch.getReadPointer(ch);
                         float* const outCh = output[ch];
                         for (int i = 0; i < got; ++i)
                         {
-                            const float v = src[i] * g;
+                            const float v = src[i] * (g0 + dg * (float) (i + 1));
                             outCh[i] += v;
                             if (ch < 2) chPk[ch] = std::max(chPk[ch], std::fabs(v));
                         }
@@ -559,11 +565,11 @@ public:
                     for (int ch = 0; ch < chans; ++ch)
                     {
                         const int   rch = ch < rc ? ch : rc - 1;
-                        const float g   = (ch == 1) ? gainR : gainL;
+                        const float g0 = from[ch == 1 ? 1 : 0], dg = step[ch == 1 ? 1 : 0];
                         float* const outCh = output[ch];
                         for (int i = 0; i < got; ++i)
                         {
-                            const float v = tmp[(std::size_t) i * (std::size_t) rc + (std::size_t) rch] * g;
+                            const float v = tmp[(std::size_t) i * (std::size_t) rc + (std::size_t) rch] * (g0 + dg * (float) (i + 1));
                             outCh[i] += v;
                             if (ch < 2) chPk[ch] = std::max(chPk[ch], std::fabs(v));
                         }
@@ -584,7 +590,11 @@ public:
         for (int w = 0; w < kMasterInserts; ++w)
         {
             const int algo = masterInsAlgo[w].load(std::memory_order_relaxed);
-            if (algo <= 0 || maxBlockFrames <= 0) continue;   // not prepared yet: nothing to chunk by
+            if (maxBlockFrames <= 0) continue;   // not prepared yet: nothing to chunk by
+            // An insert set to None runs on for a moment, so it crossfades to the dry sound instead of dropping out.
+            if (algo > 0)                      masterInsertTail[w] = (int) (0.1 * sr);
+            else if (masterInsertTail[w] > 0)  masterInsertTail[w] -= numFrames;
+            else                               { masterInsert[w].beenDry(); continue; }
             masterVp.insertAlgo = algo;
             for (int s = 0; s < VoiceParams::kInsertSlotCount; ++s)
                 masterVp.insertParam[s] = masterInsParam[w][s].load(std::memory_order_relaxed);
@@ -598,14 +608,17 @@ public:
 
         // Apply the master gain + safety soft-clip, then take the block peak for the meter.
         const float masterGain = masterGainLevel.load(std::memory_order_relaxed);
+        if (masterGainNow < 0.0f) masterGainNow = masterGain;   // the first block starts where the fader is
+        const float masterStep = (masterGain - masterGainNow) / (float) std::max(1, numFrames);
         float masterPkCh[2] = { 0.0f, 0.0f };   // per output channel (L, R) for the stereo meter
         for (int ch = 0; ch < chans; ++ch)
             for (int i = 0; i < numFrames; ++i)
             {
-                const float v = masterSoftClip(output[ch][i] * masterGain);
+                const float v = masterSoftClip(output[ch][i] * (masterGainNow + masterStep * (float) (i + 1)));
                 output[ch][i] = v;
                 if (ch < 2) masterPkCh[ch] = std::max(masterPkCh[ch], std::fabs(v));
             }
+        masterGainNow = masterGain;
         if (chans == 1) masterPkCh[1] = masterPkCh[0];
         masterPeakLevel .store(std::max(masterPkCh[0], masterPkCh[1]), std::memory_order_relaxed);
         masterPeakLevelL.store(masterPkCh[0], std::memory_order_relaxed);
@@ -719,6 +732,10 @@ private:
     // Two master-bus inserts (message thread writes params, audio thread reads/runs).
     std::atomic<int>           masterInsAlgo[kMasterInserts] { };                       // 0 = None
     std::atomic<float>         masterInsParam[kMasterInserts][VoiceParams::kInsertSlotCount] { };
+    float                      stripNow[kMaxClients][2] {};           // audio thread only: the strip gains (L, R) the last block ended at
+    bool                       stripPrimed[kMaxClients] {};
+    float                      masterGainNow = -1.0f;                 // audio thread only; negative = no block yet
+    int                        masterInsertTail[kMasterInserts] {};   // audio thread only: frames left to run an insert set to None
     InsertProcessor            masterInsert[kMasterInserts];          // audio-thread DSP state
     VoiceParams                masterVp;                              // shared param carrier
 };

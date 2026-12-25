@@ -124,8 +124,19 @@ void ProcessorBase::applyComposedState(const juce::ValueTree& state)
     {
         jassert(getLayerAccess() == mu_core::LayerAccess::TryLock);
         const juce::ScopedLock lw(layoutWriteLock);
-        if (newCount < numLayers.load(std::memory_order_relaxed))
+        if (const int oldCount = numLayers.load(std::memory_order_relaxed); newCount < oldCount)
         {
+            // The dropped layers fade out where they are: each spare is parked in place with the serial the count store
+            // below carries, so the block that still sees the old count plays it live and the next one plays its fade. What
+            // the fade needs is frozen now, before the parameters move; a fade already running keeps its own.
+            if (retireBin.countPolicy() == mu_core::RetireBin::CountPolicy::RenderPastCount)
+            {
+                const uint32_t activation = nextLayoutSerial();
+                for (int s = newCount; s < oldCount; ++s)
+                    if (auto* layer = layers[(size_t) s].get();
+                        layer != nullptr && retireBin.parkInPlace(s, *layer, activation, false) == mu_core::RetireBin::ParkResult::Parked)
+                        layer->beginRetire();
+            }
             storeLayerCount(newCount);
             shrinkStored = true;
         }

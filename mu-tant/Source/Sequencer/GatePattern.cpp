@@ -242,9 +242,17 @@ void applyGateBlock(GatePattern& pattern, float* left, float* right, int numSamp
 
     if (mode == GateMode::Pass)
     {
+        // Coming from a closed gate, open at the usual rate; from there on the buffer is left untouched.
+        const float rise = sampleRate > 0.0 ? (float) (1000.0 / ((double) GatePattern::kMinAttackMs * sampleRate)) : 1.0f;
+        for (int i = 0; i < numSamples && pattern.gateLevel < 1.0f; ++i)
+        {
+            pattern.gateLevel = std::min(1.0f, pattern.gateLevel + rise);
+            if (left)  left[i]  *= pattern.gateLevel;
+            if (right) right[i] *= pattern.gateLevel;
+        }
+        if (pattern.gateLevel < 1.0f) { pattern.heldLevel = pattern.gateLevel; return; }
         pattern.heldLevel = 1.0f;                  // a lock miss right after a bypass stays open
-        pattern.gateLevel = 1.0f;                  // and a later Silence or Envelope falls from fully open, not from a stale level
-        return;                                    // leave the buffer untouched
+        return;
     }
 
     // Max gate fall per sample: the falling edge is limited to kMinReleaseMs so a gate that closes (a drawn region

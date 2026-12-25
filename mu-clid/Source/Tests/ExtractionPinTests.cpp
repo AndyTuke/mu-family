@@ -4,7 +4,7 @@
 // trigger lands in a block, where sample files are read, and the order of the MIDI a block emits). Written on the
 // unmodified tree; a stage that moves the behaviour must pass them unedited, and a stage that has to edit one has
 // changed behaviour, which goes to Andy as a deliberate, signed update. E5.5e (the tails into the shared RetireBin)
-// is such an update for P2 (stop at Done, the flush at prepare), P3 (count policy CutAtCount) and P4 (30 s cap).
+// is such an update for P2 (stop at Done, the flush at prepare), P3 (dropped slots close quickly) and P4 (30 s cap).
 //
 // Part 1, the bit-exact golden renders, is GoldenRenderTests.cpp.
 
@@ -304,7 +304,7 @@ struct MuClidExtractionPinTests : juce::UnitTest
         }
     }
 
-    // ── P3: tails when the layer count moves (E5.5e: count policy CutAtCount) ─────────────────────────────
+    // ── P3: tails when the layer count moves ─────────────────────────────
     void countPolicyPins()
     {
         // Three rhythms of four steps, each on a Karplus that rings for minutes; at block 4 each is swapped for a
@@ -323,7 +323,7 @@ struct MuClidExtractionPinTests : juce::UnitTest
             return silent;
         };
 
-        beginTest("P3: a count-reducing full preset cuts the tails of the dropped slots; a regrow starts silent");
+        beginTest("P3: a count-reducing full preset closes the tails of the dropped slots; a regrow starts silent");
         {
             Rig rig;
             auto& p = rig.p;
@@ -346,11 +346,11 @@ struct MuClidExtractionPinTests : juce::UnitTest
                 if (b == 150)
                 {
                     expectEquals(p.getNumRhythms(), 1, "the full preset has landed: one rhythm");
-                    expect(! slotHolds(p, 1, tails[1]) && ! slotHolds(p, 2, tails[2]), "the tails of the dropped slots 1 and 2 were cut at the count store");
+                    expect(! slotHolds(p, 1, tails[1]) && ! slotHolds(p, 2, tails[2]), "the tails of the dropped slots 1 and 2 have closed");
                     expectEquals(chPeak(p, 1), 0.0f, "slot 1's channel is silent");
                     expectEquals(chPeak(p, 2), 0.0f, "slot 2's channel is silent");
                     logMessage("P3 slot 0's tail after the count store: channel peak " + juce::String(chPeak(p, 0), 4));
-                    // A real Karplus ring (above -60 dBFS), against the exact silence of the cut slots.
+                    // A real Karplus ring (above -60 dBFS), against the exact silence of the closed slots.
                     expect(chPeak(p, 0) > 0.001f, "slot 0's own tail goes on ringing");
                 }
                 if (b == 400) { p.addLayer(); p.addLayer(); }

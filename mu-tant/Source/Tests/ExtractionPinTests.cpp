@@ -401,7 +401,7 @@ struct MuTantExtractionPinTests : juce::UnitTest
 
     void retirePins()
     {
-        beginTest("Retire: a restore with fewer voices while playing fades the dropped voice over exactly 1200 samples, linearly; while stopped, or by removeLayer, it is cut");
+        beginTest("Retire: a restore with fewer voices while playing fades the dropped voice over exactly 1200 samples, linearly, playing or stopped; removeLayer cuts it");
         {
             RetireRig r(3, 2);
             auto& rig = r.rig;
@@ -431,8 +431,11 @@ struct MuTantExtractionPinTests : juce::UnitTest
             rig.host.playing = false;
             rig.block(64);          // the block that tells the swapper the transport stopped
             rig.restore(rig.blob(2));
-            const auto after = rig.block(256);
-            expectEquals(peakOf(after, 0, 256), 0.0f, "stopped: the dropped voice is cut at once, no fade");
+            const auto after = rig.block(1500);
+            const int last = lastNonZero(after);
+            expect(last < kRetireSamples, "stopped: nothing outlasts the fade");
+            for (int i = 1; i <= last; ++i)
+                if (after.getSample(0, i) > after.getSample(0, i - 1)) { expect(false, "stopped: the dropped voice only falls"); break; }
         }
 
         {

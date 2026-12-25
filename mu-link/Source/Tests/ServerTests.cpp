@@ -13,6 +13,7 @@
 #include "../Clock/MidiClockOut.h"
 #include "../Clock/MidiClockInput.h"
 #include "Link/MuLinkSharedMemory.h"
+#include "Tests/ClickMeter.h"        // mu-core
 #include "Plugin/MidiClockSync.h"   // mu-core: the receiver the round-trip test feeds
 
 #ifdef _WIN32
@@ -690,11 +691,57 @@ public:
             engine.renderBlock(out.data(), 2, 64);
             expectWithinAbsoluteError(out.storage[0][0], 0.5f, 1.0e-6f);   // 1.0 x 0.5 gain
 
-            // Refill (the block was consumed) and mute -> silence.
+            // Refill (the block was consumed) and mute: it falls across one block, then silence.
             mem.ring(0).writeFrames(in.data(), 64);
             engine.setClientMute(0, true);
             engine.renderBlock(out.data(), 2, 64);
+            float last = 0.5f, biggestStep = 0.0f;
+            for (int i = 0; i < 64; ++i) { biggestStep = std::max(biggestStep, std::fabs(out.storage[0][(size_t) i] - last)); last = out.storage[0][(size_t) i]; }
+            expect(biggestStep < 0.5f / 64.0f + 1.0e-5f, "a mute falls in even steps: " + juce::String(biggestStep, 4));
+            mem.ring(0).writeFrames(in.data(), 64);
+            engine.renderBlock(out.data(), 2, 64);
             expectWithinAbsoluteError(out.storage[0][0], 0.0f, 1.0e-6f);
+        }
+
+        beginTest("mixer: faders and the master inserts do not click on a low, sounding note");
+        {
+            const auto check = [this](const juce::String& what, auto&& before, auto&& change)
+            {
+                MuLinkServerMemory mem;
+                expect(mem.create(), "server memory failed");
+                ServerEngine engine;
+                engine.attachMemory(&mem);
+                engine.prepare(48000.0, 256, 120.0);
+                engine.setPlaying(true);
+                mem.registry().slots[0].active.store(1);
+                before(engine);
+                std::vector<float> all;
+                double phase = 0.0;
+                OutputBuffers out(2, 256);
+                for (int b = 0; b < 120; ++b)
+                {
+                    if (b == 60) change(engine);
+                    std::vector<float> in(256 * kMaxChannels);
+                    for (int i = 0; i < 256; ++i, phase += 60.0 / 48000.0)
+                        for (int c = 0; c < kMaxChannels; ++c) in[(size_t) (i * kMaxChannels + c)] = 0.4f * (float) std::sin(juce::MathConstants<double>::twoPi * phase);
+                    mem.ring(0).writeFrames(in.data(), 256);
+                    engine.renderBlock(out.data(), 2, 256);
+                    all.insert(all.end(), out.storage[0].begin(), out.storage[0].begin() + 256);
+                }
+                // Some inserts are bright themselves: then the change may be no brighter than they were.
+                const double db = mu_click::clickDb(all, 48000.0, 60 * 256);
+                const double before2k = mu_click::clickDb({ all.begin(), all.begin() + 60 * 256 }, 48000.0, 40 * 256);
+                logMessage(what + ": click " + juce::String(db, 1) + " dB, before it " + juce::String(before2k, 1) + " dB");
+                expect(db < -42.0 || db < before2k + 2.0, what + ": " + juce::String(db, 1) + " dB, before it " + juce::String(before2k, 1) + " dB");
+            };
+            const auto nothing = [](ServerEngine&) {};
+            const auto dry = [](ServerEngine& e) { e.setMasterInsertAlgo(0, 0); };
+            check("client fader", nothing, [](ServerEngine& e) { e.setClientGain(0, 0.1f); });
+            check("client mute",  nothing, [](ServerEngine& e) { e.setClientMute(0, true); });
+            check("master fader", nothing, [](ServerEngine& e) { e.setMasterGain(0.2f); });
+            for (int algo = 1; algo < InsertProcessor::kNumInsertAlgos; ++algo)
+                check("insert " + juce::String(algo) + " to None",
+                      [algo](ServerEngine& e) { e.setMasterInsertAlgo(0, algo); for (int k = 0; k < 4; ++k) e.setMasterInsertParam(0, k, 0.7f); }, dry);
         }
 
         beginTest("mixer: solo isolates the soloed client");

@@ -95,5 +95,5 @@ namespace mu_clid_fixture
     // became sample-accurate (each on its step's own frame, not the next block start), and again when the voice filter's
     // cutoff began gliding inside each block (the fixture's stepped modulator moves it), and when
     // hits cut each other with a rounded fade.
-    constexpr std::uint64_t kRecordedHash = 0x7961a53d73523b15ull;
+    constexpr std::uint64_t kRecordedHash = 0x0f95b02ddad1a28dull;
 }

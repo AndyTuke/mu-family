@@ -140,7 +140,18 @@ footer { border-top: 1px solid var(--border); padding: 44px 0 36px; margin-top: 
         <div class="rn-group improved">
           <h3>Improved</h3>
           <ul>
-            <li>Nothing yet. Changes for the next version will appear here as we make them.</li>
+            <li>The mixer shows the Out 1-8 choice only where those outputs exist (mu-Clid in a DAW). <span class="ref">(1872)</span></li>
+          </ul>
+        </div>
+        <div class="rn-group fixed">
+          <h3>Fixed</h3>
+          <ul>
+            <li>The window always opens at a size that fits the screen; a badly saved size could make it open blank or far too big. <span class="ref">(1874)</span></li>
+            <li>Switching the plugin off and on in the DAW (bypass) fades instead of clicking, and no longer lets a sidechain signal through. <span class="ref">(1879)</span></li>
+            <li>Notes no longer hang when a key is let go while the plugin is bypassed, or when the DAW restarts its audio. <span class="ref">(1875)</span></li>
+            <li>Loading a preset with fewer patterns fades out the ones that go instead of cutting them off. <span class="ref">(1879)</span></li>
+            <li>Loading a preset, or making a big knob move, while a note sounds no longer clicks. <span class="ref">(1879)</span></li>
+            <li>Changing waveforms and modes, moving levels, and gates that open or close on a low drone no longer click. <span class="ref">(1877)</span></li>
           </ul>
         </div>
       </section>

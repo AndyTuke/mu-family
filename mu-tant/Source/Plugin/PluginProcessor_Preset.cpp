@@ -236,34 +236,8 @@ void PluginProcessor::applyFullPresetTree(const juce::ValueTree& state)
     // for the whole commit (the hot-swap glitch). Without it, a concurrent block sees
     // old-or-new per structure (≤1 block, inaudible) instead.
 
-    // Structural edits run on the message thread; a host may restore state from its own thread.
-    const int oldN = numLayers.load(std::memory_order_relaxed);
-    const int nv = savedLayerCount(state);
-
-    // Retire tail: when this preset drops voices while playing, each dropped voice's spare Pattern stays in its
-    // slot and is parked IN PLACE in the shared retire bin with the serial the count store in applyComposedState
-    // will carry, so the block that still sees the old count renders it live and the first that sees the new one
-    // renders its 25 ms fade (no block with both, none with neither). Its OLD engine + insert config is frozen now,
-    // before the new params land, and after the park: no block renders the entry until the store lands. A slot
-    // whose fade is still armed (AlreadyActive) keeps it and its snapshot, as the old countdown did (pin P1). The
-    // parks and the store share one hold of the layout writer lock (re-entrant; message / host threads only, never
-    // the audio thread), so no other count store can take that serial.
-    if (layerSwapper.isRunning() && nv < oldN)
-    {
-        const juce::ScopedLock lw(layoutWriteLock);
-        const uint32_t activation = nextLayoutSerial();
-        for (int v = nv; v < oldN; ++v)
-        {
-            auto& p = getPattern(v);
-            if (retireBin.parkInPlace(v, p, activation, false) == mu_core::RetireBin::ParkResult::Parked)
-                p.beginRetire();
-        }
-        applyComposedState(state);   // also stores the count (carrying `activation`) and restores the colours
-    }
-    else
-    {
-        applyComposedState(state);   // also stores the count and restores the colours
-    }
+    // Also stores the count and restores the colours; layers this preset drops fade out (applyComposedState).
+    applyComposedState(state);
     syncAllFxParams();   // re-seed mixer/FX engine state (unchanged values skip listeners)
 }
 

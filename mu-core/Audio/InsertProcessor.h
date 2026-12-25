@@ -45,6 +45,10 @@ public:
     // filter for cases 0–5) in place.
     void process(juce::AudioBuffer<float>& buf, int ns, int nCh, const VoiceParams& p);
 
+    // Audio thread: the owner has been passing its sound through without calling process(), so the next algorithm crossfades
+    // in from the dry sound as it would from None.
+    void beenDry() noexcept { if (lastIdx < 0) lastIdx = 0; }
+
     // Audio thread: clear only the algorithm that ran last (the idle ones hold no live signal); cheap next to reset().
     void resetActive() noexcept;
 

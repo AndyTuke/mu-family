@@ -571,6 +571,23 @@ struct RetireBinRulesTests : juce::UnitTest
             expect(r.retireBin.stateOf(3, 0) == Bin::Parked);
         }
 
+        beginTest("closeAtOrAbove ends the tails above the count within the declick time and leaves the ones below ringing");
+        {
+            auto pBox = std::make_unique<FakeLayerHost>(2); auto& p = *pBox;
+            p.setUseLayerRenderForTest(true);
+            Driver d(p);
+            for (const int slot : { 1, 3 })
+                p.retireBin.park(slot, std::unique_ptr<mu_core::RetireTail>(new ProbeTail()), p.layoutSerial(), false);
+            d.block(256);
+            expect(p.retireBin.stateOf(1, 0) == Bin::Draining && p.retireBin.stateOf(3, 0) == Bin::Draining);
+            p.retireBin.closeAtOrAbove(2);
+            d.block(64);
+            expect(p.retireBin.stateOf(3, 0) == Bin::Draining, "it fades rather than stopping dead");
+            for (int i = 0; i < 3; ++i) d.block(256);
+            expect(p.retireBin.stateOf(3, 0) == Bin::Done || p.retireBin.stateOf(3, 0) == Bin::Empty, "then it is over");
+            expect(p.retireBin.stateOf(1, 0) == Bin::Draining, "a tail below the count goes on");
+        }
+
         beginTest("R4: a failed LayerBlock changes no entry; an entry cut after phase 0 renders silence, not last block's samples");
         {
             auto pBox = std::make_unique<FakeLayerHost>(1); auto& p = *pBox;

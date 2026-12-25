@@ -40,7 +40,7 @@
 //
 // Clean under modulation: a cutoff or resonance that moved since the last call glides there across the call in kStep-sample
 // steps (geometric in Hz), whatever the caller's block size; a type change crossfades from the old algorithm to the new
-// over kFadeSamples; a non-finite output resets the filter instead of leaving it silent.
+// over kFadeSamples; drive and low cut blend in and out over a few milliseconds; a non-finite output resets the filter instead of leaving it silent.
 class MultiModeFilter
 {
 public:
@@ -61,9 +61,24 @@ public:
     void setCutoff(float hz) noexcept       { cutoffHz = hz; }
     void setResonance(float r) noexcept     { resonance = r; }
     // Pre-filter valve saturation depth (0 = bypass, 1 = full warmth).
-    void setDrive(float d) noexcept         { smoothedDrive.setTargetValue(juce::jlimit(0.0f, 1.0f, d)); }
+    void setDrive(float d) noexcept
+    {
+        const float drive = juce::jlimit(0.0f, 1.0f, d);
+        smoothedDrive.setTargetValue(drive);
+        driveBlend.setTargetValue(drive > 0.001f ? 1.0f : 0.0f);
+    }
     // Post-filter 4-pole Butterworth high-pass cutoff in Hz (0 = bypass).
-    void setLowCut(float hz) noexcept       { smoothedLowCutHz.setTargetValue(juce::jmax(0.0f, hz)); }
+    void setLowCut(float hz) noexcept
+    {
+        const bool on = hz > 0.5f;
+        lowCutBlend.setTargetValue(on ? 1.0f : 0.0f);
+        if (! on) return;   // fading out, it stays at the cutoff it had
+        if (lowCutBlend.getCurrentValue() <= 0.0f) smoothedLowCutHz.setCurrentAndTargetValue(hz);
+        else                                       smoothedLowCutHz.setTargetValue(hz);
+    }
+    // The shortest time a cutoff move may take (0: the length of the call it arrives in). For a caller whose blocks can be
+    // much shorter than 5 ms and whose cutoff may jump.
+    void setMinCutoffGlide(double seconds) noexcept { minCutoffGlide = seconds; }
 
     // Apply the configured filter in-place to the buffer (first numChannels
     // channels, numSamples samples). Allocation-free.
@@ -79,6 +94,10 @@ private:
     static constexpr int kStep = 32;           // samples between cutoff / resonance updates inside a call
     float  curCutoffHz   = 1000.0f;            // the cutoff and resonance the last call ended at
     float  curResonance  = 0.1f;
+    float  aimCutoffHz   = 1000.0f;            // where the glides in progress end, and the samples left to get there
+    float  aimResonance  = 0.1f;
+    int    cutoffLeft    = 0, resonanceLeft = 0;
+    double minCutoffGlide = 0.0;
     bool   primed        = false;              // false: the next call starts at its values (no glide from stale ones)
 
     // The type-change crossfade: the old algorithm keeps running on a copy of the input while it fades out.
@@ -94,10 +113,13 @@ private:
     // the stage ran last block (a stage switching on starts its average from the block's first sample).
     double driveYPrev[MaxChannels] = {};
     bool   driveWasOn = false;
+    // How much of the curve is in the sound: the curve bends the signal even at drive 0, so switching it is a crossfade.
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> driveBlend;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> smoothedLowCutHz;
     mu_core::TptSvf lowCut[2];   // two Butterworth high-pass sections (Q 0.541 and 1.307): 24 dB/oct, flat passband
     float lowCutHzNow = 0.0f;
     bool  lowCutOn    = false;
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> lowCutBlend;   // filtered against dry: 0 = bypassed
 
     std::array<std::unique_ptr<FilterAlgorithmBase>, kNumFilterAlgos> algorithms;
 

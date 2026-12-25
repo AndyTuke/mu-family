@@ -40,9 +40,9 @@ PluginProcessor::PluginProcessor()
 
     initAppSettings("muClid");   // settings file + saved UI size / MIDI clock (ProcessorBase)
 
-    // A hot-swap's retired engines sound out in the shared RetireBin only in live slots: a count-reducing store
-    // cuts the tails of the slots it drops (they were silent there before too, and a regrow starts clean).
-    setRetireCountPolicy(mu_core::RetireBin::CountPolicy::CutAtCount);
+    // Retired engines sound out in the shared RetireBin past the count too: a load with fewer rhythms closes the
+    // dropped ones over a few milliseconds instead of cutting them, and a regrown slot starts clean.
+    setRetireCountPolicy(mu_core::RetireBin::CountPolicy::RenderPastCount);
 
     midiNoteMode.store(appSettings->getIntValue("midiNoteMode", 0), std::memory_order_relaxed);
 

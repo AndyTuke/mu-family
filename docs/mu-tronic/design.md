@@ -546,7 +546,8 @@ snapshot resumes. The cut is accepted as the fix, with a signed golden update at
 | `RenderPastCount` | `max(view.numLive, highestActiveSlot + 1)` | tails above the count keep rendering into their strips | mu-Tant (today's `renderCount` rule) |
 | `CutAtCount` | `view.numLive` | `cutAtOrAbove(newCount)` under `binMutex`, after the count store | mu-Clid today renders retired engines only for slots below the active count (`MixerEngine.cpp:166-194`) |
 
-mu-Clid's choice is made at E5 after pin P3 shows what today does when the count drops while tails ring and then regrows (whether the unrendered engines
+mu-Clid was `CutAtCount` until December 2026 and is now `RenderPastCount`: a load with fewer rhythms closes the dropped ones in 10 ms (`closeAtOrAbove`), as a cut clicked.
+Its first choice was made at E5 after pin P3 shows what today does when the count drops while tails ring and then regrows (whether the unrendered engines
 resume); if `CutAtCount` differs from it, the difference is a signed golden update at E5.4d. mu-Toni and mu-On park nothing, so the policy is moot;
 mu-Tronic's is chosen at T1 with its remove path. **Phase 4 renders bin rows only for `s < mixCount`** under either policy: under `CutAtCount` a Draining
 entry above the count must not render in the window between the count store and `cutAtOrAbove`.
@@ -952,8 +953,8 @@ type reaches only `RetireTail.h` (design-naming §3). (b) `BlockTransport::beatW
   `Persistence/PresetIO.cpp` (shrink and grow in the full-preset apply) and `Persistence/PresetIO_HostState.cpp` (both stores). Each is converted in the
   product's first code-moving commit (E2.1, E3.1, E4.1, E5.2), under `layoutWriteLock` where it can race an edit. After E5 no `numLayers.store` remains outside
   `ProcessorCore::storeLayerCount`; checker rule 7 enforces it.
-- **Each product sets its `RetireBin` count policy in its constructor** (`setRetireCountPolicy`): mu-Tant `RenderPastCount` (E4.6); mu-Clid decided at E5 after
-  pin P3 (E5.4d); mu-Toni and mu-On park nothing, so they leave the default.
+- **Each product sets its `RetireBin` count policy in its constructor** (`setRetireCountPolicy`): mu-Tant `RenderPastCount` (E4.6); mu-Clid too since December 2026;
+  mu-Toni and mu-On leave the default, under which a load with fewer layers fades the dropped ones in place.
 - **mu-Clid's `VoiceEngine::bufferLock`** (`mu-core/Audio/VoiceEngine.cpp`, `tryEnterRead` in `process`) is a `juce::ReadWriteLock`, whose reader bookkeeping
   can allocate on the audio thread. It is replaced, in `mu-core` (it is the shared engine) and by a mechanism the `dsp-steward` signs, **before mu-Clid renders
   through the contract**: a gate item of E5.0, so that `SampleRhythm::render` and the tails pass the AllocationProbe.

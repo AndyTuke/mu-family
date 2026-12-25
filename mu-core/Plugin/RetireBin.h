@@ -175,6 +175,15 @@ namespace mu_core
                 for (auto& e : rows[(size_t) s]) cutLocked(e);
         }
 
+        // The same rows, but each tail closes in kRetireDeclickMs on the audio thread instead of stopping dead: for a load
+        // that drops layers, whose tails should not ring on for their natural length either.
+        void closeAtOrAbove(int count)
+        {
+            BinLock g(binMutex);
+            for (int s = juce::jmax(0, count); s < rowCount; ++s)
+                for (auto& e : rows[(size_t) s]) e.closing.store(true, std::memory_order_seq_cst);
+        }
+
         // Structural edits, with the audio thread excluded (layersLock in TryLock mode, quiesce in Published):
         // owned tails follow their slot; in-place entries are CUT, never moved (their spare does not move).
         void swapRows(int a, int b)
@@ -359,6 +368,7 @@ namespace mu_core
             RetireState rs {};               // ditto; the audio thread's after Parked
             RetirePolicy::Kind kind = RetirePolicy::Kind::None;   // ditto
             uint8_t     closeDeclick = 0;    // ditto: RetirePolicy::closeWithDeclick
+            std::atomic<bool> closing { false };   // closeAtOrAbove asked for a quick end; cleared while Empty
             bool        doneSeen = false;    // message thread: service has stamped this Done
             uint64_t    doneStamp = 0;
             uint64_t    parkSeq = 0;         // message thread: park order (global-budget eviction)
@@ -587,6 +597,7 @@ namespace mu_core
             e.rs.maxSamples = juce::jmax<int64_t>(1, (int64_t) (sr * life));
             e.kind = pol.kind;
             e.closeDeclick = pol.kind == RetirePolicy::Kind::Natural && pol.closeWithDeclick ? 1 : 0;
+            e.closing.store(false, std::memory_order_relaxed);
             e.doneSeen = false;
             e.doneStamp = 0;
             e.parkSeq = ++parkCounter;
@@ -623,6 +634,9 @@ namespace mu_core
             std::swap(a.rs, b.rs);
             std::swap(a.kind, b.kind);
             std::swap(a.closeDeclick, b.closeDeclick);
+            const bool ca = a.closing.load(std::memory_order_relaxed);
+            a.closing.store(b.closing.load(std::memory_order_relaxed), std::memory_order_relaxed);
+            b.closing.store(ca, std::memory_order_relaxed);
             std::swap(a.doneSeen, b.doneSeen);
             std::swap(a.doneStamp, b.doneStamp);
             std::swap(a.parkSeq, b.parkSeq);
@@ -634,6 +648,8 @@ namespace mu_core
         bool renderEntry(Entry& e, const RenderContext& ctx, juce::AudioBuffer<float>& out, int n, bool exclusive) noexcept
         {
             auto& rs = e.rs;
+            if (e.closing.load(std::memory_order_seq_cst))   // what is left of the lifetime shrinks to the declick
+                rs.maxSamples = juce::jmin(rs.maxSamples, rs.samplesLived + (int64_t) declickFrames);
             const int64_t lifeLeft = rs.maxSamples - rs.samplesLived;
             const bool inDeclick = lifeLeft - (int64_t) n < (int64_t) declickFrames && n <= declick.getNumSamples();
             bool alive;

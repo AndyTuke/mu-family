@@ -58,6 +58,13 @@ public:
         beginTest("Gater bypass passes the raw drone through unchanged");
         {
             GatePattern p;
+            {
+                // From a closed gate it opens over kMinAttackMs, then nothing touches the drone.
+                const int M = (int) (GatePattern::kMinAttackMs * 0.001 * SR) + 64;
+                std::vector<float> L(M, 0.7f), R(M, -0.7f);
+                applyGateBlock(p, L.data(), R.data(), M, 0.0f, true, false, 0.0, bps, SR);
+                expect(std::abs(L[0]) < 0.01f && L[M - 1] == 0.7f, "a bypass opens a closed gate smoothly");
+            }
             std::vector<float> L(N, 0.7f), R(N, -0.7f);
             applyGateBlock(p, L.data(), R.data(), N, 0.0f, /*bypassed*/true, /*playing*/false, 0.0, bps, SR);
             expectWithinAbsoluteError(peak(L, R), 0.7f, 1.0e-7f, "bypass leaves the drone audible");
@@ -92,8 +99,9 @@ public:
 
             // Render inside an empty cell (cell 1) with a frozen position -> silent.
             const double beatInEmptyCell = (8.0 / 32.0) * 1.5;
-            std::vector<float> L2(N, 1.0f), R2(N, 1.0f);
-            applyGateBlock(p, L2.data(), R2.data(), N, 0.0f, false, /*playing*/true,
+            const int M2 = 512;
+            std::vector<float> L2(M2, 1.0f), R2(M2, 1.0f);
+            applyGateBlock(p, L2.data(), R2.data(), M2, 0.0f, false, /*playing*/true,
                            beatInEmptyCell, /*beatsPerSample*/0.0, SR);
             // The gate was open when the block began, so it closes at the release rate (kMinReleaseMs), not in one sample:
             // silent from then on.
@@ -197,30 +205,32 @@ public:
             const float open = L[M - 1];
             expect(open > 0.5f, "precondition: the gate is open: " + juce::String(open));
 
-            std::vector<float> L2(N, 1.0f), R2(N, 1.0f);
-            applyGateBlock(p, L2.data(), R2.data(), N, 0.0f, false, /*playing*/false, 0.0, bps, SR);
+            const int S = 512;   // longer than the release
+            std::vector<float> L2(S, 1.0f), R2(S, 1.0f);
+            applyGateBlock(p, L2.data(), R2.data(), S, 0.0f, false, /*playing*/false, 0.0, bps, SR);
             expect(L2[0] > open - fallCap - 1.0e-4f, "the first sample after the stop continues from the open level (no cut)");
-            expect(L2[N - 1] == 0.0f, "and the gate is fully closed by the end of the block");
+            expect(L2[S - 1] == 0.0f, "and the gate is fully closed by the end of the block");
             float maxDrop = 0.0f;
-            for (int i = 1; i < N; ++i) maxDrop = std::max(maxDrop, L2[i - 1] - L2[i]);
+            for (int i = 1; i < S; ++i) maxDrop = std::max(maxDrop, L2[i - 1] - L2[i]);
             expect(maxDrop <= fallCap + 1.0e-4f, "no step exceeds the release cap");
 
-            std::vector<float> L3(N, 1.0f), R3(N, 1.0f);
-            applyGateBlock(p, L3.data(), R3.data(), N, 0.0f, false, /*playing*/false, 0.0, bps, SR);
+            std::vector<float> L3(S, 1.0f), R3(S, 1.0f);
+            applyGateBlock(p, L3.data(), R3.data(), S, 0.0f, false, /*playing*/false, 0.0, bps, SR);
             expect(peak(L3, R3) == 0.0f, "and it stays closed");
         }
 
         beginTest("Pass to Silence fades from fully open, not from a stale level");
         {
             GatePattern p;
-            std::vector<float> L(N, 1.0f), R(N, 1.0f);
-            applyGateBlock(p, L.data(), R.data(), N, 0.0f, /*bypassed*/true, false, 0.0, bps, SR);
+            const int S = 1024;   // longer than either ramp
+            std::vector<float> L(S, 1.0f), R(S, 1.0f);
+            applyGateBlock(p, L.data(), R.data(), S, 0.0f, /*bypassed*/true, false, 0.0, bps, SR);
             expect(peak(L, R) == 1.0f, "bypass passes the drone");
 
-            std::vector<float> L2(N, 1.0f), R2(N, 1.0f);
-            applyGateBlock(p, L2.data(), R2.data(), N, 0.0f, /*bypassed*/false, /*playing*/false, 0.0, bps, SR);
+            std::vector<float> L2(S, 1.0f), R2(S, 1.0f);
+            applyGateBlock(p, L2.data(), R2.data(), S, 0.0f, /*bypassed*/false, /*playing*/false, 0.0, bps, SR);
             expect(L2[0] > 0.9f, "bypass-off starts at the open level, so there is no click");
-            expect(L2[N - 1] == 0.0f, "and the gate has closed by the end of the block");
+            expect(L2[S - 1] == 0.0f, "and the gate has closed by the end of the block");
         }
     }
 };

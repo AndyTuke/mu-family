@@ -559,7 +559,7 @@ void Track::applyInsert(juce::AudioBuffer<float>& out, int n, double bpm, int al
 {
     if (algo > 0)            insertTail = (int) (0.1 * preparedRate);
     else if (insertTail > 0) insertTail -= n;
-    else                     return;
+    else                     { insert.beenDry(); return; }
     VoiceParams vp;
     vp.insertAlgo = algo;
     vp.insertSync = insertSyncNow;

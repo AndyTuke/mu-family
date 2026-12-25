@@ -1115,15 +1115,46 @@ protected:
     // would still believe the last transport state: forget it, as prepareToPlay does, so a load while bypassed
     // applies at once instead of staging for a boundary nobody flags (a swap already staged lands on the first
     // real block after the bypass). This runs on the audio thread, which owns the play state.
+    // The sound fades out over the first bypassed blocks and back in after the last (renderAndMix). An audio product then
+    // outputs silence: JUCE's own bypass would pass the sidechain input to the output.
 public:
     using ProcessorCore::processBlockBypassed;
     void processBlockBypassed(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) override
     {
+        auto& rs = renderState;
+        if (rs.prepared <= 0)                    ProcessorCore::processBlockBypassed(buffer, midi);   // no audio of its own
+        else if (rs.blocksRendered > 0 && rs.bypassGain > 0.0f)
+        {
+            rs.inBypassedBlock = true;
+            processBlock(buffer, midi);
+            rs.inBypassedBlock = false;
+            const float from = rs.bypassGain;
+            rs.bypassGain = rampBypass(buffer, from, -1.0f);
+        }
+        else
+        {
+            rs.bypassGain = 0.0f;
+            pollHostTransport();
+            buffer.clear();
+        }
         resetSwapPlayState();
         forgetHeldKeys();
-        ProcessorCore::processBlockBypassed(buffer, midi);
     }
 protected:
+    // Ramps every channel from `gain` towards 0 or 1 (`direction` -1 or 1) over kBypassFadeMs; returns the gain it ends at.
+    float rampBypass(juce::AudioBuffer<float>& buffer, float gain, float direction) const noexcept
+    {
+        const int n = buffer.getNumSamples();
+        const float step = direction * (float) (1000.0 / (kBypassFadeMs * juce::jmax(1.0, renderState.rate)));
+        for (int c = 0; c < buffer.getNumChannels(); ++c)
+        {
+            float* d = buffer.getWritePointer(c);
+            for (int i = 0; i < n; ++i) d[i] *= juce::jlimit(0.0f, 1.0f, gain + step * (float) (i + 1));
+        }
+        return juce::jlimit(0.0f, 1.0f, gain + step * (float) n);
+    }
+    static constexpr double kBypassFadeMs = 10.0;
+
     // A key released while the plugin is bypassed or being prepared is never seen, so nothing held before may stay held.
     // Audio thread in a bypassed block, else the preparing thread while nothing processes.
     void forgetHeldKeys() noexcept
@@ -1422,6 +1453,9 @@ private:
         bool  inSkip = false;           // a decay is still running (also into the first rendered blocks)
         bool  lastWasSkip = false;      // the previous block was refused by an edit
         int   fadePos = kFadeIn;        // kFadeIn: no fade-in pending
+
+        float bypassGain = 1.0f;        // the host bypass's fade: 1 = heard, 0 = bypassed
+        bool  inBypassedBlock = false;  // the block being rendered is one that fades out into a bypass
 
         int lastBlockFrames = 0;        // frames of the last rendered host block (mergeLayerMidiOut clamps to it)
         int blocksRendered = 0, blocksSkipped = 0, largestCall = 0;   // test probe

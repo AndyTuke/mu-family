@@ -507,8 +507,6 @@ void PluginProcessor::commitStagedFullPreset(HotSwapStager::PreparedFullPreset& 
     // in-memory (no parse, no disk I/O — done at stage time), so the lock is held for
     // microseconds and the swap stays glitch-free. The lock is released before the
     // APVTS finalize below so that (post-resume) work doesn't bail the audio thread.
-    // Engines that must not destruct under the lock (the shrunk slots') land here and free after it is released.
-    std::array<std::unique_ptr<VoiceEngine>, mu_clid::kLimits.layers> shrunkEngines;
     auto rhythmResets = makeRhythmResets(n);
     suspendProcessing(true);
     {
@@ -520,7 +518,6 @@ void PluginProcessor::commitStagedFullPreset(HotSwapStager::PreparedFullPreset& 
     if (n < oldN)
     {
         storeLayerCount(n, std::memory_order_release);  // shrink: drop count first
-        retireBin.cutAtOrAbove(n);                       // the dropped slots' tails stop (count policy CutAtCount)
     }
 
     for (int i = 0; i < n; ++i)
@@ -535,18 +532,24 @@ void PluginProcessor::commitStagedFullPreset(HotSwapStager::PreparedFullPreset& 
             sampleRhythm(i).midi.prepare(currentSampleRate, currentBlockSize);
     }
 
-    // Tear down slots that are no longer active (shrink case). The voice engine is parked for a free
-    // after the lock; the MIDI engine and mixer channel are plain values / atomics that the audio thread
-    // reads, so they reset here without freeing anything; the sample path is message-thread only and is
-    // cleared after the lock, so its string free never sits under it.
+    // Tear down slots that are no longer active (shrink case). The voice engine joins the slot's tails and they all
+    // close quickly; the MIDI engine and the solo are plain values / atomics that the audio thread
+    // reads, so they reset here without freeing anything (the strip keeps its level for the tails); the sample path is
+    // message-thread only and is cleared after the lock, so its string free never sits under it.
     for (int i = n; i < oldN; ++i)
     {
-        shrunkEngines[(size_t) i] = std::move(voiceEngine(i));
+        retireEngine(i, std::move(voiceEngine(i)));
         parkPendingMidiOff(sampleRhythm(i).midi);   // keep the owed note-off; the audio thread no longer visits this slot
         sampleRhythm(i).midi = MidiOutputEngine{};
+        mixerEngine.channels[(size_t) i].solo.store(false, std::memory_order_relaxed);   // it would silence the others
+    }
+    retireBin.closeAtOrAbove(n);
+
+    for (int i = oldN; i < n; ++i)   // a regrown slot starts clean: no old tail, the strip at its defaults
+    {
+        retireBin.cutSlot(i);
         mixerEngine.channels[(size_t) i].reset();
     }
-
     if (n > oldN)
         storeLayerCount(n, std::memory_order_release);  // grow: publish after slots ready
     }   // release layersLock before resuming

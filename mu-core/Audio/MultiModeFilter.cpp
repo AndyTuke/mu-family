@@ -55,8 +55,12 @@ void MultiModeFilter::prepare(double sampleRate, int blockSize, int numChannels)
 
     smoothedDrive.reset(sampleRate, 0.01);
     smoothedDrive.setCurrentAndTargetValue(0.0f);
+    driveBlend.reset(sampleRate, 0.01);
+    driveBlend.setCurrentAndTargetValue(0.0f);
     smoothedLowCutHz.reset(sampleRate, 0.015);
     smoothedLowCutHz.setCurrentAndTargetValue(0.0f);
+    lowCutBlend.reset(sampleRate, 0.01);
+    lowCutBlend.setCurrentAndTargetValue(0.0f);
     reset();
 }
 
@@ -88,7 +92,9 @@ namespace
 void MultiModeFilter::resetSmoothers() noexcept
 {
     smoothedDrive.setCurrentAndTargetValue(0.0f);
+    driveBlend.setCurrentAndTargetValue(0.0f);
     smoothedLowCutHz.setCurrentAndTargetValue(0.0f);
+    lowCutBlend.setCurrentAndTargetValue(0.0f);
     for (auto& lc : lowCut) lc.reset();
     lowCutOn = false;
     primed   = false;
@@ -102,21 +108,22 @@ void MultiModeFilter::process(juce::AudioBuffer<float>& buffer,
     if (ns <= 0 || nCh <= 0) return;
 
     // Pre-filter valve saturation: asymmetric tanh/algebraic soft-clip adds
-    // even harmonics (warmth). Bypassed when drive is zero and settled.
-    if (smoothedDrive.getCurrentValue() > 0.001f || smoothedDrive.isSmoothing())
+    // even harmonics (warmth). Bypassed when drive is zero and faded out.
+    if (driveBlend.getCurrentValue() > 0.0f || driveBlend.isSmoothing())
     {
         float* chData[MaxChannels] = {};
         for (int ch = 0; ch < nCh; ++ch)
             chData[ch] = buffer.getWritePointer(ch);
 
         // First-order ADAA (Parker et al. 2016) on the curve's nonlinear part only: the output is the pre-gained input plus that
-        // part averaged over the step from the previous sample. The linear part needs none (it cannot alias), so a light drive
-        // stays the input itself, with no half-sample shift and nothing to hear when the stage switches in or out.
+        // part averaged over the step from the previous sample. The linear part needs none (it cannot alias), and has no
+        // half-sample shift.
         const bool fresh = ! driveWasOn;
         driveWasOn = true;
         for (int i = 0; i < ns; ++i)
         {
             const float drv     = smoothedDrive.getNextValue();
+            const float bend    = driveBlend.getNextValue();
             // Squared drive curve: same 1×..6× pre-gain endpoints (drv=1 → 6×) but a
             // gradual onset, so the lower half of the knob adds far less saturation
             // (drv=0.5 → 2.25× rather than 3.5×) — drive no longer "kicks in" early.
@@ -140,7 +147,7 @@ void MultiModeFilter::process(juce::AudioBuffer<float>& buffer,
                 else
                     residual = (float) ((valveResidualIntegral((double) y) - valveResidualIntegral(driveYPrev[ch])) / dy);
                 driveYPrev[ch] = (double) y;
-                chData[ch][i] = (y + residual) * invGain;
+                chData[ch][i] = (y + residual * bend) * invGain;
             }
         }
     }
@@ -163,23 +170,27 @@ void MultiModeFilter::process(juce::AudioBuffer<float>& buffer,
         if (auto* a = algorithms[(size_t) idx].get()) a->reset();
     }
     lastIdx = idx;
-    if (! primed) { curCutoffHz = targetCut; curResonance = targetRes; primed = true; }
+    if (! primed)
+    {
+        curCutoffHz = aimCutoffHz = targetCut;
+        curResonance = aimResonance = targetRes;
+        cutoffLeft = resonanceLeft = 0;
+        primed = true;
+    }
+    if (aimCutoffHz != targetCut) { aimCutoffHz = targetCut; cutoffLeft = juce::jmax(ns, (int) (minCutoffGlide * currentSampleRate)); }
+    if (aimResonance != targetRes) { aimResonance = targetRes; resonanceLeft = juce::jmax(ns, fadeSamples); }
 
     // The main filter and the low cut in kStep pieces, the cutoff gliding geometrically and the resonance linearly
-    // from where the last call ended to this call's values (each piece takes the value at its end).
-    const bool cutMoves = curCutoffHz != targetCut;
-    const bool resMoves = curResonance != targetRes;
-    const float cutRatio = cutMoves ? targetCut / curCutoffHz : 1.0f;
+    // from where they are to their new values (each piece takes the value at its end).
     for (int start = 0; start < ns; start += kStep)
     {
         const int   n = juce::jmin(kStep, ns - start);
-        const float f = (float) (start + n) / (float) ns;
-        const float cut = cutMoves ? curCutoffHz * std::pow(cutRatio, f) : targetCut;
-        const float res = resMoves ? curResonance + (targetRes - curResonance) * f : targetRes;
-        processStep(buffer, start, n, nCh, cut, res);
+        if (cutoffLeft > n) { curCutoffHz *= std::pow(targetCut / curCutoffHz, (float) n / (float) cutoffLeft); cutoffLeft -= n; }
+        else                { curCutoffHz = targetCut; cutoffLeft = 0; }
+        if (resonanceLeft > n) { curResonance += (targetRes - curResonance) * (float) n / (float) resonanceLeft; resonanceLeft -= n; }
+        else                   { curResonance = targetRes; resonanceLeft = 0; }
+        processStep(buffer, start, n, nCh, curCutoffHz, curResonance);
     }
-    curCutoffHz  = targetCut;
-    curResonance = targetRes;
 
     // A NaN or Inf anywhere in the block (a sum of the samples is non-finite if any is) would reach the mixer, or stay in a
     // filter's state and keep it silent: reset everything and drop the block. One add per sample.
@@ -226,9 +237,10 @@ void MultiModeFilter::processStep(juce::AudioBuffer<float>& buffer, int start, i
         algo->process(piece, n, nCh, cut, res);
 
     // Post-filter 4-pole Butterworth high-pass (low cut), its cutoff smoothed per piece; bypassed at 0. Switching in, it
-    // starts from a clean state (one left from long ago would be a step), at the bottom of its glide from 0, so it fades in.
+    // starts from a clean state (one left from long ago would be a step). In and out it crossfades with the unfiltered sound:
+    // gliding the cutoff down to 0 instead would leave the filter holding an offset that vanishes in one step.
     const float loHz = smoothedLowCutHz.skip(n);
-    if (loHz <= 0.5f) { lowCutOn = false; return; }
+    if (lowCutBlend.getTargetValue() <= 0.0f && ! lowCutBlend.isSmoothing()) { lowCutOn = false; return; }
     if (! lowCutOn) { for (auto& lc : lowCut) lc.reset(); lowCutOn = true; lowCutHzNow = -1.0f; }
     const float hz = juce::jmin(loHz, 0.45f * (float) currentSampleRate);
     if (hz != lowCutHzNow)
@@ -238,10 +250,15 @@ void MultiModeFilter::processStep(juce::AudioBuffer<float>& buffer, int start, i
         lowCut[1].setGK(g, 1.0f / 1.3065630f);
         lowCutHzNow = hz;
     }
+    const float mix0 = lowCutBlend.getCurrentValue();
+    const float mixStep = (lowCutBlend.skip(n) - mix0) / (float) n;
     for (int ch = 0; ch < nCh; ++ch)
     {
         float* d = piece.getWritePointer(ch);
         for (int i = 0; i < n; ++i)
-            d[i] = lowCut[1].process(lowCut[0].process(d[i], ch), ch);
+        {
+            const float wet = lowCut[1].process(lowCut[0].process(d[i], ch), ch);
+            d[i] = mix0 == 1.0f && mixStep == 0.0f ? wet : d[i] + (wet - d[i]) * (mix0 + mixStep * (float) (i + 1));
+        }
     }
 }

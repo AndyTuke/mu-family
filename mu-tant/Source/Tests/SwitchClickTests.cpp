@@ -2,6 +2,10 @@
 // nothing above 2 kHz jumps out (Tests/ClickMeter.h).
 
 #include "Audio/SynthVoice.h"
+#include "Plugin/PluginProcessor.h"
+#include "Tests/GoldenRender.h"      // mu-core: MockHost
+#include "Tests/ParamJump.h"
+#include "Tests/ProcessorSeamHelpers.h"
 #include "Tests/ClickMeter.h"        // mu-core
 
 using namespace mu_tant;
@@ -50,8 +54,32 @@ struct MuTantSwitchClickTests : juce::UnitTest
         expect(db < limit, juce::String(what) + ": " + juce::String(db, 1) + " dB");
     }
 
+    void presetJumps()
+    {
+        beginTest("a preset landing on a held note: no parameter of the layer jumps");
+        mu_seam_test::TempStorage storage;
+        mu_seam_test::ScopedEnvVar quiet("MU_DETERMINISTIC_NOISE", "1");
+        PluginProcessor p;
+        mu_golden::MockHost host;
+        host.bpm = 30.0;
+        p.setPlayHead(&host);
+        p.setRateAndBufferSizeDetails(kSr, kBlock);
+        p.prepareToPlay(kSr, kBlock);
+        const auto pre = layerParamPrefix(0);
+        auto set = [&](const char* id, float v) { mu_seam_test::setParam(p.apvts, pre + id, v); };
+        set("o1_oct", -2.0f); set("o1_pos", 0.0f); set("o2_oct", -2.0f); set("o2_pos", 0.0f); set("o2_lvl", -60.0f);
+        set("flt_cut", 4000.0f); set("flt_res", 0.0f); set("gate_bypass", 1.0f);
+        const auto jumps = mu_click::jumpEveryParam(p, pre, kSr, kBlock, [&](int n) { host.ppq += n * host.bpm / (60.0 * kSr); host.timeInSamples += n; }, { "xmod_index" });   // on its way to full depth it passes through brighter sounds than either end
+        for (const auto& j : jumps)
+            expect(j.worst < -42.0 || j.worst < j.settled + 2.0, j.id + ": jump " + juce::String(j.worst, 1) + " dB, settled " + juce::String(j.settled, 1) + " dB");
+        p.setPlayHead(nullptr);
+        p.releaseResources();
+    }
+
     void runTest() override
     {
+        presetJumps();
+
         mu_wavetable::WavetableBank bank;
         bank.loadFactoryBank();
 

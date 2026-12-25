@@ -15,6 +15,8 @@ void VoiceEngine::prepare(double sampleRate, int blockSize)
     filter1.reset();
     filter2.prepare(sr, blockSize, 1);
     filter2.reset();
+    filter1.setMinCutoffGlide(0.01);   // a small host block must not make a cutoff jump sharper
+    filter2.setMinCutoffGlide(0.01);
     mono .setSize(1, blockSize, false, false, true);  mono .clear();
     mono2.setSize(1, blockSize, false, false, true);  mono2.clear();
 }

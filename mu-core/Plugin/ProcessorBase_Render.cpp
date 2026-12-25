@@ -47,6 +47,7 @@ void ProcessorBase::prepareLayerRender(double sampleRate, int maxBlockSize)
     renderState.carried = 0;   // events held for a block that will not come: a prepare starts a fresh stream
     renderState.carryDropped = 0;
     renderState.fadePos = LayerRenderState::kFadeIn;
+    renderState.bypassGain = 1.0f;
     for (int c = 0; c < 2; ++c) renderState.lastOut[c] = renderState.tailLevel[c] = renderState.tailStep[c] = 0.0f;
 
     // What the layer types share (their engines, tables), for this rate and size, before the layers that read it.
@@ -337,6 +338,17 @@ void ProcessorBase::renderAndMix(juce::AudioBuffer<float>& buffer, juce::MidiBuf
             }
 
     if (layerAccess.mode == mu_core::LayerAccess::Published) declickMaster(buffer, n);
+
+    // The first blocks after a host bypass fade back in, on every output.
+    if (renderState.bypassGain < 1.0f && ! renderState.inBypassedBlock)
+    {
+        const float from = renderState.bypassGain;
+        if (directOuts != nullptr)
+            for (int i = 0; i < limits_.layers; ++i)
+                if (auto* d = (*directOuts)[(size_t) i]) rampBypass(*d, from, 1.0f);
+        if (fxReturnsOut != nullptr) rampBypass(*fxReturnsOut, from, 1.0f);
+        renderState.bypassGain = rampBypass(buffer, from, 1.0f);
+    }
 
     // The layers' MIDI out stays in the block's storage: the product merges it into the host buffer with
     // mergeLayerMidiOut and the room it knows that buffer has (design 2.1.5, R7; the mechanism is the

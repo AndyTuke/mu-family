@@ -98,10 +98,7 @@ void PluginProcessor::restoreStateFromTree(const juce::ValueTree& state)
     // alone is not enough — it doesn't block an in-flight processBlock; layersLock
     // does (the audio thread's ScopedTryLock bails while we hold it). The lock is held
     // for the rest of the function (RAII) and released on return.
-    // The engines the restore drops and the ones it adds are freed and built out here, outside the locks: the
-    // shrunk slots' engines land in `shrunkEngines` (declared before the locks, so they destruct after them) and
-    // the grown slots' engines are built and prepared now.
-    std::array<std::unique_ptr<VoiceEngine>, mu_clid::kLimits.layers> shrunkEngines;
+    // The grown slots' engines are built and prepared now, outside the locks; the dropped slots' fade out in the retire bin.
     std::array<std::unique_ptr<VoiceEngine>, mu_clid::kLimits.layers> grownEngines;
     for (int i = numLayers.load(std::memory_order_acquire); i < n; ++i)
         grownEngines[(size_t) i] = makeSlotEngine(i);
@@ -156,18 +153,19 @@ void PluginProcessor::restoreStateFromTree(const juce::ValueTree& state)
     if (n < oldN)
     {
         storeLayerCount(n, std::memory_order_release);  // decrement first
-        retireBin.cutAtOrAbove(n);                       // the dropped slots' tails stop (count policy CutAtCount)
         for (int i = n; i < oldN; ++i)
         {
-            shrunkEngines[(size_t) i] = std::move(voiceEngine(i));
+            retireEngine(i, std::move(voiceEngine(i)));
             parkPendingMidiOff(sampleRhythm(i).midi);   // keep the owed note-off (under layersLock, held above)
             sampleRhythm(i).midi = MidiOutputEngine{};
         }
+        retireBin.closeAtOrAbove(n);
     }
     else
     {
         for (int i = oldN; i < n; ++i)
         {
+            retireBin.cutSlot(i);
             // Built above with its slot's noise seed; a slot the pre-lock count did not foresee is built here.
             if (grownEngines[(size_t) i] == nullptr)
                 grownEngines[(size_t) i] = makeSlotEngine(i);

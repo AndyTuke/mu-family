@@ -75,6 +75,7 @@ public:
         sr = sampleRate > 0 ? sampleRate : 44100.0;
         oscs.prepare(sr);
         for (auto& g : gains) g.reset(sr, 0.005);
+        cutoffKnob.reset(sr, 0.01);
         aimLevels();
         dip.prepare(sr);
         filter.prepare(sr, blockSize, 1);
@@ -99,6 +100,7 @@ public:
         panL = std::cos(pan01 * 0.5f * juce::MathConstants<float>::pi);
         panR = std::sin(pan01 * 0.5f * juce::MathConstants<float>::pi);
 
+        cutoffKnob.setTargetValue(std::log2(juce::jmax(20.0f, p.cutoff)));
         filter.setType(p.filterType);
         filter.setResonance(p.resonance);
         filter.setDrive(p.drive);
@@ -172,6 +174,7 @@ public:
         if (! settled)   // a note out of silence: everything is where the knobs say
         {
             for (auto& g : gains) g.setCurrentAndTargetValue(g.getTargetValue());
+            cutoffKnob.setCurrentAndTargetValue(std::log2(juce::jmax(20.0f, params.cutoff)));
             pos1 = tgtPos1;  pos2 = tgtPos2;
             applySwitches();
             dip.reset();
@@ -205,8 +208,8 @@ public:
             const float accentNow = accentCtl.getCurrentValue();
             accentCtl.skip(n);
             const float cut = juce::jlimit(20.0f, maxHz,
-                                           params.cutoff * std::pow(2.0f, params.filterEnvDepth * envF * kFilterEnvOctaves
-                                                                          + accentNow * kAccentOctaves));
+                                           std::pow(2.0f, cutoffKnob.skip(n) + params.filterEnvDepth * envF * kFilterEnvOctaves
+                                                          + accentNow * kAccentOctaves));
             filter.setCutoff(cut);
 
             // Osc 1 (carrier) + Osc 2 (modulator) through the 2-lane X-Mod, plus noise, then the filter on this chunk.
@@ -307,6 +310,7 @@ private:
     static constexpr juce::int64 kNoiseSeed = 0x6D75546F;   // "muTo"
     juce::Random rng { mu_core::noiseSeedFor(kNoiseSeed, 0, 0) };
     MultiModeFilter filter;
+    juce::SmoothedValue<float> cutoffKnob;   // log2 Hz: the knob glides, the envelope on top of it stays as fast as it is
     mu_env::Adsr ampEnv, filterEnv, pitchEnv;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> pitchGlide;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> accentLevel;   // 0..1, the playing note's accent
