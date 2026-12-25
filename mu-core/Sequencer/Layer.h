@@ -128,6 +128,9 @@ struct Layer : public mu_core::RetireTail
     uint16_t    lastMidiMask = 0xFFFF;
     // Audio thread only: false until the base has handed this layer the keys already held on the MIDI In (its first call).
     bool        heldKeysSeeded = false;
+    // Audio thread only: the MIDI stream this layer last listened to (ProcessorBase counts a bypass and a prepare as a
+    // new one), so the keys it held before the break are dropped once.
+    uint32_t    lastMidiStream = 0;
     int         colourIndex = 0;   // index into MuLookAndFeel::layerPalette (8 colours)
 
     // Persistence hooks (message thread; defined in Modulation/ModulatorSerialise.h). `writeExtras`

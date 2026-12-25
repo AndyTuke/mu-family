@@ -318,6 +318,7 @@ void PluginProcessor::scanNoteMode(const juce::MidiBuffer& midi)
     {
         if (mu_midi::isNoteOn (meta))       gateNotes.push(mu_midi::noteNumber (meta));
         else if (mu_midi::isNoteOff (meta)) gateNotes.remove(mu_midi::noteNumber (meta));
+        else if (mu_midi::isAllNotesOff (meta)) gateNotes.clear();
     }
 }
 

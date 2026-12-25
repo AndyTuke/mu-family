@@ -56,10 +56,11 @@ public:
     void noteOnLegato(int midi) noexcept
     {
         const int previous = sounding, previousCh = soundingCh;
+        if (previous == clampNote(midi) && previousCh == channel) { noteOn(midi); return; }   // one key: off first, or the off would end the new note
         emit(0x90, midi, velocity(), channel);
         sounding = clampNote(midi);
         soundingCh = channel;
-        if (previous >= 0 && (previous != sounding || previousCh != soundingCh)) emit(0x80, previous, 0, previousCh);
+        if (previous >= 0) emit(0x80, previous, 0, previousCh);
     }
 
     void noteOff() noexcept

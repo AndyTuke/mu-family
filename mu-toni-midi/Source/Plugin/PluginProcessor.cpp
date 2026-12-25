@@ -53,7 +53,7 @@ void PluginProcessor::processBlockBypassed(juce::AudioBuffer<float>& buffer, juc
 {
     // Keep publishing the host transport (ProcessorCore), then let a sounding note end.
     ProcessorBase::processBlockBypassed(buffer, midiMessages);
-    core.flushNoteOff(midiMessages);
+    core.bypassBlock(midiMessages);
 }
 
 PluginProcessor::BlockTransport PluginProcessor::deriveTransport(int numSamples)

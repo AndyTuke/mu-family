@@ -173,6 +173,7 @@ struct MuTantExtractionPinTests : juce::UnitTest
     void runTest() override
     {
         noteModeGatePins();
+        noteModeReleasePins();
         noteModeFinalMixPins();
         noteModeHeldNotePins();
         retirePins();
@@ -217,6 +218,29 @@ struct MuTantExtractionPinTests : juce::UnitTest
         expect(worstClose < 0.01f, "and closes linearly over 384 samples");
         expectEquals(peakOf(closing, kRampSamples, 512), 0.0f, "fully shut from sample 384 on, exactly zero");
         expectEquals(peakOf(rig.render(2 * 512), 0, 1024), 0.0f, "and it stays shut");
+    }
+
+    void noteModeReleasePins()
+    {
+        beginTest("Note mode: All Notes Off, All Sound Off, a bypass and a re-prepare each let go of the held note");
+        for (int how = 0; how < 4; ++how)
+        {
+            Rig rig;
+            rig.dcVoice(0);
+            rig.p.setMidiNoteMode(1);
+            rig.block(512, midiOf({ on(60) }));
+            expect(peakOf(rig.render(4 * 512), 1024, 2048) > 0.01f, "the held note sounds");
+            if (how < 2) rig.block(512, midiOf({ juce::MidiMessage::controllerEvent(1, how == 0 ? 123 : 120, 0) }));
+            else if (how == 2)
+            {
+                Buf buf(2, 512);
+                juce::MidiBuffer none;
+                rig.p.processBlockBypassed(buf, none);
+            }
+            else rig.p.prepareToPlay(kSr, 512);
+            rig.block(512);
+            expectEquals(peakOf(rig.render(4 * 512), 0, 2048), 0.0f, "silent, case " + juce::String(how));
+        }
     }
 
     // ── Note mode: the gate multiplies the FINAL mix ───────────────────────────────────────────

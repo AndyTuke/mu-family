@@ -254,6 +254,7 @@ private:
     // Scans note on/off of the whole host block into the gate's held-note stack. Run before the render (also
     // for a block the driver does not render). No-op in Free mode.
     void scanNoteMode(const juce::MidiBuffer& midi);
+    void heldKeysForgotten() noexcept override { gateNotes.clear(); }
     // Advances the anti-click amplitude ramp toward the held/silent target and applies
     // it to the final mix. Run after the render. No-op in Free mode (gate stays open).
     void applyNoteModeGate(juce::AudioBuffer<float>& buffer, int numSamples);

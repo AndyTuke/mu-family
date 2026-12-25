@@ -49,6 +49,8 @@ public:
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
     void releaseResources() override;
     void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    using ProcessorBase::processBlockBypassed;
+    void processBlockBypassed(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
     bool isBusesLayoutSupported(const BusesLayout& layouts) const override;
 
     juce::AudioProcessorEditor* createEditor() override;
@@ -379,6 +381,11 @@ private:
     // note-offs, finds each rhythm's hit with the host step clock and the rhythm cursors (MIDI hits go out
     // now, sample hits wait for the rhythm's render), checks the swap boundaries, publishes the play state and
     // hands each rhythm its block inputs; the end mixes the sample preview and counts down the MIDI note-offs.
+    void heldKeysForgotten() noexcept override
+    {
+        heldNotes.reset();
+        noteModePlaying.store(false, std::memory_order_relaxed);
+    }
     void layersBlockStarting(const mu_core::LayerView& view, const mu_core::BlockTransport& t, juce::MidiBuffer& midi) override;
     void layersBlockRendered(const mu_core::LayerView& view, juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) override;
     void sendOrphanOffs(juce::MidiBuffer& midiMessages);

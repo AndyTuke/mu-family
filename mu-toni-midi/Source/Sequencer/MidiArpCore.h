@@ -4,6 +4,7 @@
 #include "Sequencer/MidiNoteVoice.h"
 #include "Sequencer/ArpRunner.h"        // mu-toni: the arp clock and note scan (BasicArpRunner)
 #include "Sequencer/HeldNotes.h"        // mu-toni: the keys the arp hears
+#include "Sequencer/HeldKeyTable.h"     // mu-core
 #include "Sequencer/Layer.h"            // mu-core: the modulators (control sequences + matrix) live on a Layer
 #include "Modulation/MuToniMidiModDest.h"
 #include "Modulation/LastResolved.h"    // mu-core: hold the last values when the modulator lock is busy
@@ -60,6 +61,9 @@ public:
 
     // Audio thread: releases a sounding note into `midi` at sample 0 (a bypassed block, so no note hangs).
     void flushNoteOff(juce::MidiBuffer& midi);
+    // Audio thread: a bypassed block. The input passes through, so the keys it presses are remembered: their release may
+    // arrive after the bypass, when processBlock consumes notes.
+    void bypassBlock(juce::MidiBuffer& midi);
 
     // The modulators, for the editor's modulator panel and the saved state (message thread).
     MidiArpLayer&       getLayer() noexcept       { return layer; }
@@ -78,6 +82,8 @@ private:
     MidiArpLayer layer;   // first: the arrays below point into the parameters, and the modulators sit on this
     mu_toni::BasicArpRunner<MidiNoteVoice> runner;
     mu_toni::HeldNotes heldNotes;
+    mu_core::HeldKeyTable passedKeys;   // note-ons a bypassed block let through, whose offs are still owed
+    std::array<mu_core::MidiEvent, mu_core::HeldKeyTable::kOrderCapacity> passedOffs {};
     juce::MidiBuffer   outBuf;
     juce::AudioBuffer<float> dummy;   // the runner "renders" into this; nothing reads it
     double sampleRate = 44100.0;

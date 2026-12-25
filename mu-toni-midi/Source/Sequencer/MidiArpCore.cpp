@@ -58,13 +58,28 @@ void MidiArpCore::reset() noexcept
 
 void MidiArpCore::flushNoteOff(juce::MidiBuffer& midi)
 {
+    heldNotes.clear();   // a key released while bypassed is never seen, so none stays held
+    if (const int pending = pendingOffNote.exchange(-1); pending >= 0)
+        midi.addEvent(juce::MidiMessage::noteOff(pendingOffChannel.load(), pending), 0);
     auto& voice = runner.getVoice();
     const int note = voice.soundingNote();
     if (note < 0) return;
     midi.addEvent(juce::MidiMessage::noteOff(voice.soundingChannel(), note), 0);
     runner.reset();
-    heldNotes.clear();   // a key released while bypassed is never seen, so forget the held keys with the note
     uiNote.store(-1);
+}
+
+void MidiArpCore::bypassBlock(juce::MidiBuffer& midi)
+{
+    for (const auto meta : midi)
+    {
+        if (meta.numBytes != 3) continue;
+        mu_core::MidiEvent e {};
+        e.size = 3;
+        for (int i = 0; i < 3; ++i) e.bytes[i] = meta.data[i];
+        passedKeys.apply(e);
+    }
+    flushNoteOff(midi);
 }
 
 void MidiArpCore::processBlock(bool playing, double startBeat, double bpm, juce::MidiBuffer& midi, int numSamples)
@@ -88,6 +103,13 @@ void MidiArpCore::processBlock(bool playing, double startBeat, double bpm, juce:
     // A note a state restore silenced gets its note-off first, so the instrument it drives never keeps it.
     if (const int pending = pendingOffNote.exchange(-1); pending >= 0)
         outBuf.addEvent(juce::MidiMessage::noteOff(pendingOffChannel.load(), pending), 0);
+    if (passedKeys.anyHeld())
+    {
+        const int n = passedKeys.collect(passedOffs.data(), (int) passedOffs.size(), 0, 0xFFFF);
+        for (int i = 0; i < n; ++i)
+            outBuf.addEvent(juce::MidiMessage::noteOff((passedOffs[(size_t) i].bytes[0] & 0x0f) + 1, passedOffs[(size_t) i].bytes[1]), 0);
+        passedKeys.clear();
+    }
     bool noteOnEdge = false;
     for (const auto meta : midi)
     {
@@ -158,7 +180,9 @@ void MidiArpCore::processBlock(bool playing, double startBeat, double bpm, juce:
         for (int i = 0; i < voice.numEvents(); ++i)
         {
             const auto& ev = voice.event(i);
-            outBuf.addEvent(juce::MidiMessage((int) (ev.status | (ev.channel - 1)), (int) ev.note, (int) ev.velocity), done + ev.sample);
+            // A gate that ends with the block stamps its off one past the last sample, which the copy below would drop.
+            outBuf.addEvent(juce::MidiMessage((int) (ev.status | (ev.channel - 1)), (int) ev.note, (int) ev.velocity),
+                            juce::jmin(numSamples - 1, done + ev.sample));
         }
     }
 

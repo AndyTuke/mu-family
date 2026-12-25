@@ -606,6 +606,66 @@ struct MuClidExtractionPinTests : juce::UnitTest
             for (const auto meta : m) expectEquals(meta.samplePosition, 1024 - 64, "at frame 960 of the block");
         }
 
+        beginTest("A note-off due exactly at a block's end goes out on the next block's first frame, never outside the buffer");
+        {
+            MidiOutputEngine e;
+            e.prepare(kSr, 480);
+            juce::MidiBuffer m;
+            e.trigger(m, 0, 60, 1, 1.0f);
+            m.clear();
+            e.processBlock(m, 480);
+            e.processBlock(m, 480);   // 960 frames: due now, one past the last frame
+            expectEquals(m.getNumEvents(), 0);
+            e.processBlock(m, 480);
+            expectEquals(m.getNumEvents(), 1);
+            for (const auto meta : m) expectEquals(meta.samplePosition, 0);
+        }
+
+        beginTest("Note mode: All Notes Off, All Sound Off, a bypass and a re-prepare each let go of the held key; a bypass also sends the note-off owed");
+        for (int how = 0; how < 4; ++how)
+        {
+            Rig rig;
+            useRhythms(rig.p, 1);
+            midiMode(rig.p, 0, 60);
+            ringA(rig.p, 0, 16, 16);
+            rig.p.setMidiNoteMode(1);
+            const auto play = [&](const juce::MidiMessage* msg)
+            {
+                Buf work(2, 512);
+                juce::MidiBuffer midi;
+                if (msg != nullptr) midi.addEvent(*msg, 0);
+                rig.p.processBlock(work, midi);
+                int ons = 0;
+                for (const auto meta : midi) ons += meta.getMessage().isNoteOn() && meta.getMessage().getNoteNumber() == 60 ? 1 : 0;
+                return ons;
+            };
+            const auto key = juce::MidiMessage::noteOn(2, 40, (juce::uint8) 100);
+            int ons = play(&key);
+            if (how == 2)
+            {
+                int offs = 0;
+                for (int b = 0; b < 3; ++b)
+                {
+                    Buf work(2, 512);
+                    juce::MidiBuffer midi;
+                    rig.p.processBlockBypassed(work, midi);
+                    for (const auto meta : midi) offs += meta.getMessage().isNoteOff() ? 1 : 0;
+                }
+                expectEquals(offs, 1, "the owed note-off went out while bypassed");
+            }
+            for (int b = 0; b < 30 && how != 2; ++b) ons += play(nullptr);
+            expect(ons > 0, "the held key plays");
+            if (how < 2)
+            {
+                const auto cc = juce::MidiMessage::controllerEvent(2, how == 0 ? 123 : 120, 0);
+                play(&cc);
+            }
+            else if (how == 3) rig.p.prepareToPlay(kSr, 512);
+            ons = 0;
+            for (int b = 0; b < 30; ++b) ons += play(nullptr);
+            expectEquals(ons, 0, "nothing plays, case " + juce::String(how));
+        }
+
         beginTest("An oversize host block (1024 frames on a 256 prepared size) is rendered in chunks: no overrun, finite sound across the whole block");
         {
             mu_seam_test::TempStorage storage;

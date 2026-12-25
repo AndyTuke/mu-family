@@ -34,7 +34,7 @@ void ProcessorBase::prepareLayerRender(double sampleRate, int maxBlockSize)
     if (renderState.midi.get() == nullptr) renderState.midi.allocate((size_t) mu_limits::kMaxBlockMidiEvents, true);
     if (renderState.seedMidi.get() == nullptr)
         renderState.seedMidi.allocate((size_t) (mu_limits::kMaxCarriedMidiEvents + mu_limits::kMaxBlockMidiEvents), true);
-    renderState.heldKeys.clear();   // a fresh stream: a key's release during the suspension was never seen
+    forgetHeldKeys();
     renderState.loopBeats.fill(kDefaultLoopBeats);
     renderState.live.fill(false);
     renderState.host = {};
@@ -238,7 +238,9 @@ void ProcessorBase::applyLayerChannelMask(mu_core::RenderContext& ctx, Layer& la
 {
     const uint16_t mask = layerChannelMask(s);
     ctx.midi.channelMask = mask;
-    const bool changed = mask != layer.lastMidiMask;
+    const bool missedMidi = layer.heldKeysSeeded && layer.lastMidiStream != renderState.midiStream;
+    layer.lastMidiStream = renderState.midiStream;
+    const bool changed = missedMidi || mask != layer.lastMidiMask;
     if (changed) { layer.lastMidiMask = mask; ctx.midi.inputReset = 1; }
     if (! changed && layer.heldKeysSeeded) return;
     layer.heldKeysSeeded = true;

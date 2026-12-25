@@ -20,6 +20,12 @@ inline bool isNoteOff (const juce::MidiMessageMetadata& meta) noexcept
     return status == 0x80 || (status == 0x90 && meta.data[2] == 0);
 }
 
+// All Sound Off (CC 120) or All Notes Off (CC 123): every key on the message's channel is up.
+inline bool isAllNotesOff (const juce::MidiMessageMetadata& meta) noexcept
+{
+    return meta.numBytes >= 3 && (meta.data[0] & 0xf0) == 0xb0 && (meta.data[1] == 120 || meta.data[1] == 123);
+}
+
 // Note number of a Note On / Note Off event (call only after isNoteOn / isNoteOff returned true).
 inline int noteNumber (const juce::MidiMessageMetadata& meta) noexcept
 {

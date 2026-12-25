@@ -75,6 +75,31 @@ struct MuToniHeldKeyTests : juce::UnitTest
         // G4 (MIDI 67) as the root a held key gives: pitch class 7, octave 4.
         constexpr int kKey = 67, kKeyRoot = 7, kKeyOct = 4;
 
+        beginTest("A key held into a bypass or a re-prepare is forgotten: its release may never be seen");
+        for (const bool bypass : { true, false })
+        {
+            KeyRig r;
+            r.voice(0, 6);
+            r.set("a0_trig", 1.0f);   // the arp plays only while a key is held
+            r.block({ keyOn(kKey) });
+            for (int b = 0; b < 20; ++b) r.block();
+            const int before = r.p.getArp(0).runner.stepsFired();
+            expect(before > 0, "the held key plays");
+            if (bypass)
+            {
+                juce::AudioBuffer<float> buf(2, 512);
+                juce::MidiBuffer none;
+                r.p.processBlockBypassed(buf, none);
+            }
+            else r.p.prepareToPlay(48000.0, 512);
+            const int from = r.p.getArp(0).runner.stepsFired();
+            for (int b = 0; b < 40; ++b) r.block();
+            expectEquals(r.p.getArp(0).runner.stepsFired(), from, bypass ? "after a bypass" : "after a prepare");
+            r.block({ keyOn(kKey) });
+            for (int b = 0; b < 20; ++b) r.block();
+            expect(r.p.getArp(0).runner.stepsFired() > from, "and a new press plays again");
+        }
+
         beginTest("A layer added while a key is held plays on that key's root at once");
         {
             KeyRig midiRig, paramRig;

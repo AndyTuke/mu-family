@@ -30,7 +30,7 @@ void MidiOutputEngine::processBlock(juce::MidiBuffer& midiOut, int blockSize)
     if (activeNote < 0 || noteOffCountdown < 0) return;
 
     noteOffCountdown -= blockSize;
-    if (noteOffCountdown <= 0)
+    if (noteOffCountdown < 0)   // exactly 0 is the next block's first sample: this block's end is outside its buffer
     {
         const int offset = juce::jmax(0, blockSize + noteOffCountdown);
         midiOut.addEvent(juce::MidiMessage::noteOff(activeChannel, activeNote), offset);

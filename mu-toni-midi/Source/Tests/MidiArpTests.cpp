@@ -85,7 +85,8 @@ struct Rig
     void bypassBlock()
     {
         juce::MidiBuffer midi;
-        core.flushNoteOff(midi);
+        midi.swapWith(pending);
+        core.bypassBlock(midi);
         collect(midi);
     }
 
@@ -438,6 +439,55 @@ struct MidiArpTests : juce::UnitTest
             expectEquals((int) got.size(), 1, "only the arp target survives");
             expect(got.size() == 1 && got[0].destinationId == "arp.dir" && std::abs(got[0].depth - 40.0f) < 0.01f);
             expectEquals((int) b.core.getLayer().controlSequences[0].stepValues.size(), (int) cs.stepValues.size());
+        }
+
+        beginTest("a gate that ends exactly with the block still sends its note-off, for any block size and gate");
+        {
+            for (const int block : { 64, 96, 128, 256, 480, 512, 1024, 2880, 5760 })
+                for (const float gate : { 50.0f, 100.0f })
+                {
+                    Rig r(block);
+                    r.bpm = 125.0;   // a 1/16 is 5760 samples: the 50 % gate ends on a block edge
+                    r.set(arp("gate"), gate);
+                    r.holdKey(48);
+                    r.run(2.0, true);
+                    r.run(0.5, false);
+                    int down = 0, worst = 0;
+                    for (const auto& e : r.events) { down += e.on ? 1 : -1; worst = juce::jmax(worst, down); }
+                    const juce::String what = "block " + juce::String(block) + " gate " + juce::String(gate);
+                    expect(count(r.events, true) > 10, what);
+                    expectEquals(down, 0, what + ": every note-on has its note-off");
+                    expectEquals(worst, 1, what + ": and gets it before the next note");
+                }
+        }
+
+        beginTest("a tied repeat of one key ends the old note before the new one, so the off never silences the new note");
+        {
+            MidiNoteVoice v;
+            v.beginBlock(1, 100);
+            v.noteOn(60);
+            v.noteOnLegato(60);
+            expectEquals(v.numEvents(), 3);
+            expect(v.event(1).status == 0x80 && v.event(2).status == 0x90, "off, then on");
+        }
+
+        beginTest("bypass forgets a held key even when nothing sounds, and a key pressed through a bypass is released after it");
+        {
+            Rig r;
+            r.set(arp("trig"), 1.0f);
+            r.holdKey(48);
+            r.run(0.05, false);   // held, nothing sounding
+            r.bypassBlock();
+            r.run(0.5, true);
+            expectEquals((int) r.events.size(), 0, "the key is not held any more");
+
+            Rig b;
+            b.holdKey(72, 3);
+            b.bypassBlock();      // passes through to the instrument
+            b.releaseKey(72, 3);
+            b.run(0.05, false);   // the release arrives after the bypass
+            expectEquals((int) b.events.size(), 2);
+            expect(b.events.size() == 2 && ! b.events[1].on && b.events[1].note == 72 && b.events[1].channel == 3, "its note-off went out");
         }
 
         beginTest("Legato with a full gate overlaps notes: the next note starts before the last one ends");

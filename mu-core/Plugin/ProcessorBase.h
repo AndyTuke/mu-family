@@ -1120,9 +1120,21 @@ public:
     void processBlockBypassed(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) override
     {
         resetSwapPlayState();
+        forgetHeldKeys();
         ProcessorCore::processBlockBypassed(buffer, midi);
     }
 protected:
+    // A key released while the plugin is bypassed or being prepared is never seen, so nothing held before may stay held.
+    // Audio thread in a bypassed block, else the preparing thread while nothing processes.
+    void forgetHeldKeys() noexcept
+    {
+        renderState.heldKeys.clear();
+        renderState.carried = 0;
+        ++renderState.midiStream;
+        heldKeysForgotten();
+    }
+    // A product that tracks held keys outside its layers drops them here. Must not allocate or wait.
+    virtual void heldKeysForgotten() noexcept {}
 
     // The 4/4 bar-line rule shared by the products that step through layer presets.
     void flagSwapBoundaries(bool isPlaying, double blockStartBeat, double blockBeats) noexcept
@@ -1398,6 +1410,7 @@ private:
         mu_core::HeldKeyTable heldKeys;
         mu_core::HeldKeyTable seedTable;   // heldKeys with the earlier chunks' events applied, for a seed taken mid-block
         juce::HeapBlock<mu_core::MidiEvent> seedMidi;
+        uint32_t midiStream = 0;   // advances when MIDI may have been missed (a bypass, a prepare)
 
         MixerEngine::RenderChannelFn copyToMixer;   // the mixer's channel r = scratch[r], an exact copy
 

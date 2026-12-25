@@ -193,6 +193,17 @@ void PluginProcessor::processBlock(juce::AudioBuffer<float>& buffer,
     driveLayers(buffer, midiMessages, deriveTransport(buffer, midiMessages));
 }
 
+// Bypassed: no hit fires, but the note-offs still owed go out so the instrument the notes drive never hangs.
+void PluginProcessor::processBlockBypassed(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages)
+{
+    ProcessorBase::processBlockBypassed(buffer, midiMessages);
+    const juce::ScopedTryLock lock(layersLock);
+    if (! lock.isLocked()) return;   // an edit holds the layers: the next bypassed block sends them
+    sendOrphanOffs(midiMessages);
+    for (int r = 0; r < getNumLayers(); ++r)
+        sampleRhythm(r).midi.processBlock(midiMessages, buffer.getNumSamples());
+}
+
 void PluginProcessor::sendOrphanOffs(juce::MidiBuffer& midiMessages)
 {
     for (int i = 0; i < numOrphanOffs; ++i)
@@ -362,6 +373,13 @@ PluginProcessor::deriveTransport(juce::AudioBuffer<float>& buffer, juce::MidiBuf
 
         for (const auto& meta : midiMessages)
         {
+            if (mu_midi::isAllNotesOff (meta))
+            {
+                const size_t first = (size_t) (meta.data[0] & 0x0f) * 128;
+                for (size_t bit = first; bit < first + 128; ++bit) heldNotes.reset(bit);
+                if (heldNotes.none()) noteModePlaying.store(false, std::memory_order_relaxed);
+                continue;
+            }
             const bool on = mu_midi::isNoteOn (meta);
             if (! on && ! mu_midi::isNoteOff (meta))
                 continue;
