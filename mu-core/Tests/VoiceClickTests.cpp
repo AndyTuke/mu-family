@@ -25,11 +25,21 @@ namespace
         return s;
     }
 
+    // One second at a constant level: it shows the shape of a hit's start.
+    VoiceEngine::DecodedSample step()
+    {
+        VoiceEngine::DecodedSample s;
+        s.sampleRate = kRate;
+        s.buffer.setSize(1, 48000);
+        for (int i = 0; i < 48000; ++i) s.buffer.setSample(0, i, 0.5f);
+        return s;
+    }
+
     struct VoiceRig
     {
-        explicit VoiceRig(const VoiceParams& p) : params(p)
+        explicit VoiceRig(const VoiceParams& p, int blockSize = kFrames) : params(p), block(blockSize)
         {
-            engine.prepareToPlay(kRate, kFrames);
+            engine.prepareToPlay(kRate, block);
             engine.installSample(tone(60.0));
             engine.setParams(p);
         }
@@ -37,7 +47,7 @@ namespace
         {
             while (samples > 0)
             {
-                const int n = juce::jmin(samples, kFrames);
+                const int n = juce::jmin(samples, block);
                 juce::AudioBuffer<float> b(2, n);
                 b.clear();
                 engine.process(b, n);
@@ -46,6 +56,7 @@ namespace
             }
         }
         VoiceParams params;
+        int block;
         VoiceEngine engine;
         std::vector<float> out;
     };
@@ -94,17 +105,36 @@ struct VoiceClickTests : juce::UnitTest
         beginTest("the first hit out of silence keeps its full attack: the rounding is only for joins");
         {
             VoiceRig r(darkVoice());
-            VoiceEngine::DecodedSample step;
-            step.sampleRate = kRate;
-            step.buffer.setSize(1, 48000);
-            for (int i = 0; i < 48000; ++i) step.buffer.setSample(0, i, 0.5f);
-            r.engine.installSample(std::move(step));
+            r.engine.installSample(step());
             for (int hit = 0; hit < 2; ++hit)
             {
                 const auto at = r.out.size();
                 r.engine.trigger();
                 r.run(2 * 48000);   // the sample and its envelope both end
                 expect(r.out[at + 40] > 0.3f, "hit " + juce::String(hit) + " is up at once: " + juce::String(r.out[at + 40]));
+            }
+        }
+
+        beginTest("with Sustain 0 a hit after the last one has decayed is as crisp as the first, though its sample still runs");
+        for (const bool mono : { false, true })
+        for (const int block : { 32, kFrames, 4096 })
+        {
+            auto p = darkVoice();
+            p.ampEnvAtk = 0.0f;
+            p.ampEnvDec = 0.02f;
+            p.ampEnvSus = 0.0f;
+            p.voiceMono = mono;
+            VoiceRig r(p, block);
+            r.engine.installSample(step());
+            for (int hit = 0; hit < 4; ++hit)
+            {
+                const auto at = (long long) r.out.size();
+                r.engine.trigger();
+                r.run(4096);
+                // Up within three samples and staying there; a softened start takes about forty.
+                const float lowest = *std::min_element(r.out.begin() + at + 2, r.out.begin() + at + 60);
+                expect(lowest > 0.35f, "hit " + juce::String(hit) + (mono ? " mono" : " poly") + " block " + juce::String(block)
+                                       + ": lowest " + juce::String(lowest, 3));
             }
         }
 

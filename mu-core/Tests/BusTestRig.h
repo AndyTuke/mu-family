@@ -37,6 +37,7 @@ struct Rig
     {
         mixer.prepare(kRate, kBlock);
         fx.prepare(kRate, kBlock);
+        mixer.minSidechainAttackMs = 0.0f;   // an instant duck: the values the tests expect are then exact
         render = [this](int ch, juce::AudioBuffer<float>& buf, int n)
         {
             for (int c = 0; c < buf.getNumChannels(); ++c)

@@ -166,7 +166,8 @@ void VoiceEngine::trigger(bool isAccented, bool tied)
     // (transient-preserving for drum hits — the default behaviour).
     static constexpr int kTiedFadeInSamples = 64;
     const int fadeIn  = tied ? kTiedFadeInSamples : 0;
-    const int fadeOut = tied ? kTiedFadeInSamples : (int) (kStealFadeSecs * currentSampleRate);   // of a voice cut by this hit
+    // Of a voice cut by this hit. One already silent must not come back under the new hit's envelope.
+    const int fadeOut = tied ? kTiedFadeInSamples : fromSilence ? 0 : (int) (kStealFadeSecs * currentSampleRate);
 
     // Claim a voice slot. In poly mode (default): first inactive slot wins;
     // if none, round-robin steal the oldest. In mono mode (voiceMono): every
@@ -378,7 +379,9 @@ void VoiceEngine::process(juce::AudioBuffer<float>& output, int numSamples)
         const float peak = tempBuffer.getMagnitude(0, ns) * level * accentGain.getTargetValue();
         retireSilentSamples = peak < kRetireSilentLevel ? retireSilentSamples + ns : 0;
     }
-    silent = (! anyVoice || ! ampEnv.isActive()) && tempBuffer.getMagnitude(0, ns) < kRetireSilentLevel;
+    // Judged at the end of the block: a short hit that came and went inside a long one has ended all the same.
+    const int last = juce::jmin(ns, 32);
+    silent = (! anyVoice || ampEnv.isSilent()) && tempBuffer.getMagnitude(ns - last, last) < kRetireSilentLevel;
     if (levelGain.isSmoothing() || accentGain.isSmoothing())
         for (int s = 0; s < ns; ++s)
         {

@@ -48,6 +48,13 @@ public:
 
     bool isActive() const noexcept { return state != State::idle || rounding; }
 
+    // At zero until the next note: idle, or held at a Sustain of 0 after its decay.
+    bool isSilent() const noexcept
+    {
+        if (! isActive()) return true;
+        return state == State::sustain && params.sustain <= 0.0f && value <= 0.0f && (! rounding || smooth2 < 1.0e-5f);
+    }
+
     void reset() noexcept
     {
         value = smooth1 = smooth2 = 0.0f;

@@ -157,7 +157,7 @@ private:
     // The output gain, glided: the level over 5 ms, the accent of a hit over a sounding one over 3 ms.
     juce::SmoothedValue<float> levelGain  { 1.0f };
     juce::SmoothedValue<float> accentGain { 1.0f };
-    bool silent    = true;    // the last block added nothing and no voice or no envelope is running: the next hit starts at its own gains
+    bool silent    = true;    // the last block ended in silence and no voice or no envelope is running: the next hit starts at its own gains
     bool snapLevel = true;
     bool modulated = false;   // setActiveParams' values are the ones in use
 
