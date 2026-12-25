@@ -658,6 +658,26 @@ struct ShellChromeResizeTests : juce::UnitTest
             }
         }
 
+        beginTest("a saved size far beyond the screen opens fitted to the screen");
+        {
+            TestShellBackend b(true);
+            b.uiScale = B::kUiScaleMedium;
+            b.windowSize = { 158539, 117950 };
+            int screenW = 0, screenH = 0;
+            for (const auto& d : juce::Desktop::getInstance().getDisplays().displays)
+            {
+                screenW = juce::jmax(screenW, juce::roundToInt(d.userBounds.getWidth()));
+                screenH = juce::jmax(screenH, juce::roundToInt(d.userBounds.getHeight()));
+            }
+            if (screenW > 0)   // no screen, nothing to fit to
+            {
+                Rig rig(b);
+                expect(rig.host.getWidth()  <= juce::jmax(kDesignW, screenW), "no wider than the screen");
+                expect(rig.host.getHeight() <= juce::jmax(kDesignH, screenH), "no taller than the screen");
+                expect(rig.host.getWidth() >= kDesignW && rig.host.getHeight() >= kDesignH, "never below the minimum");
+            }
+        }
+
         // The settings file is shared by the standalone and the plug-in, so a plug-in must neither take
         // the standalone's saved size nor overwrite it.
         beginTest("a plug-in window opens at the minimum, ignores the saved size and saves none");

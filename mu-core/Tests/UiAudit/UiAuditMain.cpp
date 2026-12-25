@@ -24,6 +24,7 @@
 #include "UI/StatusSink.h"
 #include "Plugin/ProcessorBase.h"
 #include "Sequencer/LayerTypeInfo.h"
+#include "Tests/ProcessorSeamHelpers.h"   // TempStorage
 #include <functional>
 
 #include <cmath>
@@ -652,7 +653,9 @@ int auditOne(const juce::String& product, const juce::String& tag, const std::fu
         layout.state = "x1.25" + (tag.isNotEmpty() ? " " + tag : juce::String());
         layout.context = {};
         layout.check();
+        // Back to the size it opened at: closing saves the size, and the next engine's editor opens with it.
         mu_ui::scale = 1.0f;
+        editor->setSize(w0, h0);
     }
     gLayout = nullptr;
     for (auto f : audit.missing) { if (tag.isNotEmpty()) f.where = tag + ": " + f.where; all.push_back(f); }
@@ -667,6 +670,8 @@ int auditOne(const juce::String& product, const juce::String& tag, const std::fu
 int main(int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
+    // Settings and presets in a temp folder: the audit moves every control and must never touch the user's own files.
+    mu_seam_test::TempStorage storage;
     const juce::String product = argc > 1 ? argv[1] : "product";
 
     std::vector<Finding> missing;

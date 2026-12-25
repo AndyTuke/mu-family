@@ -392,6 +392,7 @@ public:
     // Plugin window dimensions (the editor calls setSize with these).
     static constexpr int kWindowWidth  = 1170;
     static constexpr int kWindowHeight = 870;
+    static constexpr int kWindowTitleBarH = 32;   // room kept for a standalone's title bar when a saved size is fitted to the screen
 
     // ── Top-level chrome ──────────────────────────────────────────────────
     static constexpr int kTransportBarH = 36;

@@ -745,7 +745,7 @@ the UI-size scale, because `mu_ui::scale` is one value for the whole module and 
 standalone title bar gets the maximise button (`StandaloneShell`, when the editor is resizable), and F11 / Esc toggle full screen
 through kiosk mode (standalone only). The last windowed size is kept through `ShellBackend::getWindowSize` / `setWindowSize`
 (`ProcessorBase` in the app settings file, mu-link in its own settings), saved when the chrome is destroyed; full screen is left
-first and never saved. The layout rule (what stretches, what stays natural size) is the `ux-steward`'s, in
+first and never saved. A saved size larger than the screen is cut to fit when it is restored. The layout rule (what stretches, what stays natural size) is the `ux-steward`'s, in
 [design-ui-family §5](design-ui-family.md). The row helpers that share spare width, `mu_ui::shareRowWidth` and
 `mu_ui::centreBlock`, live header-only in `mu-core/UI/Components/RowLayout.h`; they take no processor, so chrome files and mu-link
 may use them, and any new generic layout arithmetic for resizable rows goes in the same header rather than in a product.

@@ -6,6 +6,7 @@
 #include "Persistence/PresetFiles.h"    // mu_pp::safePresetFileName, readPresetMeta
 #include "UI/PerformanceChooserModel.h" // perf::performancesDir
 #include "BuildNumber.h"        // BUILD_NUMBER: local build for the update check
+#include <limits>
 
 namespace mu_ui
 {
@@ -200,6 +201,18 @@ void ShellChrome::applySizeLimits()
                       (int) std::round((float) designH * baseScale()));
 }
 
+// The largest window worth restoring: the widest and tallest usable area over all screens, less the title bar.
+// No limit when no screen is reported.
+static juce::Point<int> largestWindowOnScreen()
+{
+    juce::Point<int> largest;
+    for (const auto& display : juce::Desktop::getInstance().getDisplays().displays)
+        largest = { juce::jmax(largest.x, juce::roundToInt(display.userBounds.getWidth())),
+                    juce::jmax(largest.y, juce::roundToInt(display.userBounds.getHeight()) - MuLookAndFeel::kWindowTitleBarH) };
+    if (largest.x <= 0 || largest.y <= 0) return { std::numeric_limits<int>::max(), std::numeric_limits<int>::max() };
+    return largest;
+}
+
 void ShellChrome::enableResizing(std::function<void(int minW, int minH)> setLimits, int designWidth, int designHeight)
 {
     resizable = true;
@@ -210,7 +223,11 @@ void ShellChrome::enableResizing(std::function<void(int minW, int minH)> setLimi
 
     // A standalone opens at its last windowed size, else the minimum; a plug-in window always opens
     // at the minimum (the settings file is shared with the standalone, whose size may be much larger).
-    const auto saved = backend.isStandaloneApp() ? backend.getWindowSize() : juce::Point<int>();
+    // A saved size larger than the screen (a monitor since unplugged, a damaged settings file) is cut to fit:
+    // a window far beyond the screen freezes the app on a blank page.
+    const auto largest = largestWindowOnScreen();
+    auto saved = backend.isStandaloneApp() ? backend.getWindowSize() : juce::Point<int>();
+    saved = { juce::jmin(saved.x, largest.x), juce::jmin(saved.y, largest.y) };
     host.setSize(juce::jmax(saved.x, (int) std::round((float) designW * baseScale())),
                  juce::jmax(saved.y, (int) std::round((float) designH * baseScale())));
 }
