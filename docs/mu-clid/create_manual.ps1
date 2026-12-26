@@ -301,7 +301,7 @@ H2 "Multi-Bus Output (DAW)"
 P "When running as a VST3 or CLAP plugin, mu-Clid exposes up to ten stereo output buses: Master, eight Direct Outs, and FX Returns. In a DAW, each rhythm channel has an Out selector at the foot of its strip (Main, or Out 1 to Out 8) — channels routed to a Direct Out bypass the master mix and FX sends, going straight to their bus post-fader. The multi-bus feature can be toggled in the Settings overlay; turning it off forces the host to a single stereo bus on next reload. A channel set to an output that is switched off, in your DAW or by this setting, plays to Main instead."
 P "The standalone app has one stereo output and no separate outputs, so its mixer has no Out selector. A channel saved with Out 1 to Out 8 plays to the Master there."
 
-Pic "Mixer view with all eight rhythm channels, three FX returns, and the master strip visible." "mixer.png"
+Pic "The mixer as it looks in a DAW, with the Out selector at the foot of each of the eight rhythm channels, then the three FX returns and the Master strip. The standalone app has no Out selector." "mixer.png"
 
 
 # ── 13. Effects ───────────────────────────────────────────────────────────────
