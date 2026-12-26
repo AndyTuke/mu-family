@@ -618,6 +618,18 @@ Tool: clap-validator 0.4.1, currently at `C:\Users\andyt\AppData\Local\Temp\clau
 
 Recorded as reported by the main conversation; not re-run by the test steward.
 
+**Release v1.2.0.1523, 2026-12-26 (clap-validator now at `D:\Tools\clap-validator`), full suite, by Claude:**
+
+| Product | Result |
+|---|---|
+| mu-On, mu-Toni, mu-Toni MIDI | 0 fail |
+| mu-Tant, mu-Clid MIDI | 1 fail: `param-default-values`, by design as above |
+| mu-Clid | 2 fail: the same, and `state-reproducibility-binary`: one value of 622 came back changed in its 7th decimal place |
+| mu-Tilate | 1 fail: `state-reproducibility-binary`, cause not looked into |
+| mu-Host | 3 fail, all `state-reproducibility`: the parameters of slots with nothing loaded are not kept |
+
+**Crash host** (`D:\Dev\Omega\tests\crash-host`, given mu's Release CLAPs): closing each window with its preset list open, then a 40 s random session with all eight in one process. All survived.
+
 ---
 
 ## Manual smoke test plan

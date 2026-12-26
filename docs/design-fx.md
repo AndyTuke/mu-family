@@ -4,8 +4,8 @@
 
 | Slot | Name | Type | Send behaviour |
 |---|---|---|---|
-| 1 | Effect | Insert-style | 0–50% blends wet in. 50–100% fades dry out. |
-| 2 | Delay | Insert-style | 0–50% blends wet in. 50–100% fades dry out. |
+| 1 | Effect | Send | A pure send: the slot returns only the wet signal, the dry stays in the mix. |
+| 2 | Delay | Send | A pure send, as Effect. |
 | 3 | Reverb | Send-style | Pure send. Dry signal unaffected. |
 
 **Critical:** Global FX parameters are NOT valid modulation destinations. FX are global — modulating from a rhythm would break rhythm independence.

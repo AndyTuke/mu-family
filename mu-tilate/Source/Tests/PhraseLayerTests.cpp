@@ -105,6 +105,22 @@ struct PhraseLayerTests : public juce::UnitTest
             expectWithinAbsoluteError(r.out.getSample(1, 100), 0.3f, 1.0e-3f);   // mono source in both channels
         }
 
+        beginTest("a hit that starts inside a block moves the insert from its own first sample, not from the block's");
+        {
+            Rig r;
+            r.setFlag("drvChar", 1.0f);                              // Soft Clip: its drive changes the level of a steady 0.1
+            r.setFlag("insP1", 0.1f);
+            auto d = makeData({ 0, 1 });
+            SliceSettings own; own.insOff[0] = 0.8f;
+            d->timeline.setSettings(1, own);
+            r.layer.setData(d);
+            for (int i = 0; i < 93; ++i) r.block();
+            const float steady = r.out.getSample(0, 100);
+            r.block();                                               // the second hit is at sample 24000: 192 into this block
+            expectGreaterThan(steady, 0.001f);
+            expectWithinAbsoluteError(r.out.getSample(0, 100), steady, 0.02f * steady);
+        }
+
         beginTest("a loop replaced twice between two blocks never leaks the old audio into the next one");
         {
             auto constant = [](float v)

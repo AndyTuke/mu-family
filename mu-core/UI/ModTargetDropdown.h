@@ -3,7 +3,7 @@
 #include "Modulation/ModTarget.h"
 #include "UI/Components/DropdownSelect.h"
 #include "Audio/InsertSlotConfig.h"     // kInsertAlgoSlots — per-algorithm insert slot labels
-#include "Audio/AlgorithmNames.h"       // kInsertAlgorithmNames
+#include "Audio/AlgorithmNames.h"       // insertMenuName
 
 #include <cstring>
 #include <functional>
@@ -53,7 +53,7 @@ inline void populateDropdown(DropdownSelect& dd, const ModTarget* table, int cou
             const auto& sl = mu_ui::kInsertAlgoSlots[options.insertAlgo][slot];
             if (sl.label == nullptr) return;   // this effect doesn't use the slot
             label   = sl.label;
-            heading = mu_audio::kInsertAlgorithmNames[options.insertAlgo];
+            heading = mu_audio::insertMenuName(options.insertAlgo);
         }
         else if (options.effectSendName.isNotEmpty() && std::strcmp(t.param, "sendEff") == 0)
             label = options.effectSendName + " Send";

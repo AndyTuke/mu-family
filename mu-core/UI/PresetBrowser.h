@@ -59,6 +59,7 @@ private:
 
     void applyFilter();
     void loadSelectedPreset();
+    void loadPresetFile(const juce::File& file);
     void endPick();
 
     juce::TextEditor  searchBox;

@@ -389,6 +389,7 @@ private:
     void layersBlockStarting(const mu_core::LayerView& view, const mu_core::BlockTransport& t, juce::MidiBuffer& midi) override;
     void layersBlockRendered(const mu_core::LayerView& view, juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) override;
     void sendOrphanOffs(juce::MidiBuffer& midiMessages);
+    bool noteOffsCounted = false;   // audio thread: a block counted its note-offs down as it rendered
 
     // Multi-bus output (DAW). Read by isBusesLayoutSupported at host scan-time;
     // persisted to appSettings so it survives across plugin instances.

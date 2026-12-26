@@ -75,6 +75,11 @@ private:
     static constexpr int kCircleMargin = MuLookAndFeel::kSpaceL;
     // kControlsH raised to fit Size 1 knobs (kKnobSize1H = 70) with 2 px top/bottom margin.
     static constexpr int kControlsH    = 74;
+    static constexpr int kSizeDropW    = 90;    // the window-size dropdown in the transport row
+    static constexpr int kNoteLabelW   = 70;    // controls row: the captions fit their text, the note dropdown its longest name
+    static constexpr int kNoteDropW    = 65;
+    static constexpr int kLogicLabelW  = 40;
+    static constexpr int kRowLabelH    = 22;
 
     void refreshCircle();
     mu_core::EuclidOverrides lastCircleOverrides {};   // the modulated values the circle last drew

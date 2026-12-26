@@ -6,16 +6,19 @@ namespace mu_clid {
 SettingsOverlay::SettingsOverlay(PluginProcessor& p)
     : StandardSettingsOverlay(p, { /*showTransport*/ false }), product(p)
 {
-    // ── Output — multi-bus toggle, with a host-rescan hint beside it ───────────
-    multiBusToggle.setToggleState(product.getMultiBusEnabled(), juce::dontSendNotification);
-    multiBusToggle.onClick = [this] { product.setMultiBusEnabled(multiBusToggle.getToggleState()); };
-    addAndMakeVisible(multiBusToggle);
-    addSection(Where::General, { "Output", kRowH,
-        [this](const Rows& r) { multiBusToggle.setBounds(r.ctrlX, r.area.getY(), r.ctrlW, r.rowH); },
-        [this](juce::Graphics& g, const Rows& r) {
-            const int hintX = r.ctrlX + r.ctrlW + mu_ui::s(kLabelCtrlGap);
-            drawHint(g, r.area.getY() + r.rowH / 2, "(rescan host to apply)",
-                     hintX, r.area.getRight() - hintX); } });
+    // ── Output (plugin only) — multi-bus toggle, with a host-rescan hint beside it
+    if (! isStandalone)
+    {
+        multiBusToggle.setToggleState(product.getMultiBusEnabled(), juce::dontSendNotification);
+        multiBusToggle.onClick = [this] { product.setMultiBusEnabled(multiBusToggle.getToggleState()); };
+        addAndMakeVisible(multiBusToggle);
+        addSection(Where::General, { "Output", kRowH,
+            [this](const Rows& r) { multiBusToggle.setBounds(r.ctrlX, r.area.getY(), r.ctrlW, r.rowH); },
+            [this](juce::Graphics& g, const Rows& r) {
+                const int hintX = r.ctrlX + r.ctrlW + mu_ui::s(kLabelCtrlGap);
+                drawHint(g, r.area.getY() + r.rowH / 2, "(rescan host to apply)",
+                         hintX, r.area.getRight() - hintX); } });
+    }
 
     // ── MIDI Mode (plugin only) ────────────────────────────────────────────────
     if (! isStandalone)

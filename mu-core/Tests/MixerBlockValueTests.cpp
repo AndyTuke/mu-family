@@ -525,15 +525,19 @@ struct MixerBlockValueTests : juce::UnitTest
             expectChannel(r.out, 0, 64, [&](int i) { return trimmed(r.src[0].left(i)); }, "master L");
         }
 
-        beginTest("a strip on a bus nobody supplied is silent (no master, no send)");
+        beginTest("a strip on an output the DAW has off plays to the master");
+        for (const bool otherOutsOn : { false, true })
         {
             Rig r;
-            r.src[0] = { 0.5f, true };
+            r.src[0] = { 0.5f, false };
             r.mixer.channels[0].outputBus.store(3);
-            r.mixer.channels[0].sendEffect.store(1.0f);
-            r.run(1, 64);
-            expectChannel(r.out, 0, 64, [](int) { return 0.0f; }, "master L");
-            expectChannel(r.out, 1, 64, [](int) { return 0.0f; }, "master R");
+            juce::AudioBuffer<float> bus(2, kPrepared);
+            bus.clear();
+            MixerEngine::DirectOuts outs {};
+            outs[0] = &bus;
+            r.run(1, 64, otherOutsOn ? &outs : nullptr);
+            expectChannel(r.out, 0, 64, [&](int i) { return trimmed(r.src[0].left(i)); }, "master L");
+            expectEquals(bus.getMagnitude(0, 64), 0.0f, "the other output stays silent");
         }
     }
 

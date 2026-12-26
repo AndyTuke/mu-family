@@ -383,21 +383,19 @@ void Pattern::applyFilterEnvelope(bool playing, double beat, double sampleRate, 
             fPat.resetGateCache();
             const float target = fPat.gateAt(beat, 0.0f);
             fPat.filterLevel = (target > fPat.filterLevel) ? std::min(target, fPat.filterLevel + maxRise) : target;
-
-            const float depth    = juce::jlimit(-1.0f, 1.0f, cfg.filterEnvDepth);
-            const float baseProp = propFromCutoff(cfg.filterCutoff);
-            const float modProp  = juce::jlimit(0.0f, 1.0f, baseProp + depth * fPat.filterLevel);
-            cfg.filterCutoff = juce::jlimit(20.0f, 20000.0f, cutoffFromProp(modProp));
-
-            // The same envelope on Filter 2 with its own depth.
-            const float depth2    = juce::jlimit(-1.0f, 1.0f, cfg.filter2EnvDepth);
-            const float baseProp2 = propFromCutoff(cfg.filter2Cutoff);
-            const float modProp2  = juce::jlimit(0.0f, 1.0f, baseProp2 + depth2 * fPat.filterLevel);
-            cfg.filter2Cutoff = juce::jlimit(20.0f, 20000.0f, cutoffFromProp(modProp2));
-
             mu_core::spinUnlock(fPat.editLock);
         }
-        // On lock contention: the un-modulated cutoffs (an edit-time blip).
+        // A block that finds the pattern being edited keeps the last level.
+        const float depth    = juce::jlimit(-1.0f, 1.0f, cfg.filterEnvDepth);
+        const float baseProp = propFromCutoff(cfg.filterCutoff);
+        const float modProp  = juce::jlimit(0.0f, 1.0f, baseProp + depth * fPat.filterLevel);
+        cfg.filterCutoff = juce::jlimit(20.0f, 20000.0f, cutoffFromProp(modProp));
+
+        // The same envelope on Filter 2 with its own depth.
+        const float depth2    = juce::jlimit(-1.0f, 1.0f, cfg.filter2EnvDepth);
+        const float baseProp2 = propFromCutoff(cfg.filter2Cutoff);
+        const float modProp2  = juce::jlimit(0.0f, 1.0f, baseProp2 + depth2 * fPat.filterLevel);
+        cfg.filter2Cutoff = juce::jlimit(20.0f, 20000.0f, cutoffFromProp(modProp2));
     }
     else if (! playing)
     {
@@ -414,11 +412,11 @@ void Pattern::applyPitchEnvelope(bool playing, double beat, VoiceConfig& cfg) no
         if (mu_core::trySpinLock(pPat.editLock))
         {
             pPat.resetGateCache();
-            const float envLevel = pPat.gateAt(beat, 0.0f);
-            cfg.osc1SemiMod += cfg.osc1PitchEnvDepth * envLevel;
-            cfg.osc2SemiMod += cfg.osc2PitchEnvDepth * envLevel;
+            pitchEnvLevel = pPat.gateAt(beat, 0.0f);
             mu_core::spinUnlock(pPat.editLock);
         }
+        cfg.osc1SemiMod += cfg.osc1PitchEnvDepth * pitchEnvLevel;   // the last level when the pattern is being edited
+        cfg.osc2SemiMod += cfg.osc2PitchEnvDepth * pitchEnvLevel;
     }
 }
 

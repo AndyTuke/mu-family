@@ -666,6 +666,39 @@ struct MuClidExtractionPinTests : juce::UnitTest
             expectEquals(ons, 0, "nothing plays, case " + juce::String(how));
         }
 
+        beginTest("Bypassed with a big buffer: a note started in the block that fades out still gets its note-off, after it");
+        for (const int size : { 256, 1024, 2048 })
+            for (int before = 0; before < 40; ++before)
+            {
+                Rig rig(size);
+                rig.host.playing = true;
+                useRhythms(rig.p, 1);
+                midiMode(rig.p, 0, 60);
+                ringA(rig.p, 0, 16, 16);
+                int held = 0;
+                bool order = true;
+                juce::String heard;   // block:frame and + or - for each note, for a failure's message
+                for (int b = 0; b < before + 2 + 4096 / size; ++b)
+                {
+                    Buf work(2, size);
+                    juce::MidiBuffer midi;
+                    rig.host.timeInSamples = rig.frame;
+                    if (b <= before) rig.p.processBlock(work, midi);
+                    else             rig.p.processBlockBypassed(work, midi);
+                    for (const auto meta : midi)
+                    {
+                        const auto m = meta.getMessage();
+                        if (m.isNoteOnOrOff())
+                            heard << " " << b << ":" << meta.samplePosition << (m.isNoteOn() ? "+" : "-");
+                        if (m.isNoteOn())       { order = order && held == 0; ++held; }
+                        else if (m.isNoteOff()) { order = order && held == 1; --held; }
+                    }
+                    rig.frame += size;
+                    rig.host.ppq += (double) size * rig.host.bpm / (60.0 * kSr);
+                }
+                expect(order && held == 0, "buffer " + juce::String(size) + ", bypassed after " + juce::String(before + 1) + " blocks:" + heard);
+            }
+
         beginTest("An oversize host block (1024 frames on a 256 prepared size) is rendered in chunks: no overrun, finite sound across the whole block");
         {
             mu_seam_test::TempStorage storage;

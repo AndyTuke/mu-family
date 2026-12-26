@@ -65,12 +65,17 @@ public:
 
     // Producer (one thread per instance): queue a 1–3 byte message due at `dueMs`
     // (Time::getMillisecondCounterHiRes clock). Longer messages (SysEx) are dropped, as is
-    // anything pushed while no port is set or when the queue is full.
+    // anything pushed while no port is set. When the queue is nearly full only note-offs, all notes off and clock/transport still go in,
+    // so a flood loses notes but never leaves one hanging.
     void push(double dueMs, const juce::uint8* bytes, int size)
     {
         if (! isActive() || size < 1 || size > 3)
             return;
         Event e { dueMs, { bytes[0], size > 1 ? bytes[1] : (juce::uint8) 0, size > 2 ? bytes[2] : (juce::uint8) 0 }, size };
+        const int kind = bytes[0] & 0xf0;
+        const bool ends = kind == 0x80 || (kind == 0x90 && size == 3 && bytes[2] == 0) || (kind == 0xb0 && size > 1 && (bytes[1] == 120 || bytes[1] == 123));
+        if (kind < 0xf0 && ! ends && fifo.getFreeSpace() <= kKeptForNoteOffs)
+            return;
         const auto scope = fifo.write(1);
         if (scope.blockSize1 > 0)
             events[(size_t) scope.startIndex1] = e;
@@ -131,7 +136,7 @@ private:
         }
     }
 
-    static constexpr int kCapacity = 1024;
+    static constexpr int kCapacity = 1024, kKeptForNoteOffs = 256;
     std::array<Event, kCapacity> events {};
     juce::AbstractFifo fifo { kCapacity };
     Event head {};

@@ -149,9 +149,13 @@ footer { border-top: 1px solid var(--border); padding: 44px 0 36px; margin-top: 
           <ul>
             <li>The window always opens at a size that fits the screen; a badly saved size could make it open blank or far too big. <span class="ref">(1874)</span></li>
             <li>Switching the plugin off and on in the DAW (bypass) fades instead of clicking, and no longer lets a sidechain signal through. <span class="ref">(1879)</span></li>
-            <li>Notes no longer hang when a key is let go while the plugin is bypassed, or when the DAW restarts its audio. <span class="ref">(1875)</span></li>
+            <li>Notes no longer hang when a key is let go while the plugin is bypassed, when the DAW restarts its audio, or when the plugin is bypassed with a large audio buffer. <span class="ref">(1875)</span></li>
             <li>Loading a preset with fewer rhythms fades out the ones that go instead of cutting them off. <span class="ref">(1879)</span></li>
             <li>Envelope times stay right after a change of sample rate, and modulation no longer drops out for a moment when a knob is turned. <span class="ref">(1876)</span></li>
+            <li>Closing the window, or removing the plugin, while a menu is open no longer crashes it. <span class="ref">(1882)</span></li>
+            <li>A channel sent to an output that is switched off in the DAW plays to Main instead of going silent. <span class="ref">(1872)</span></li>
+            <li>Adding or removing a rhythm while the DAW plays fades the sound out and back in instead of clicking. <span class="ref">(1881)</span></li>
+            <li>The modulation target list names an insert as its own menu does. <span class="ref">(1873)</span></li>
           </ul>
         </div>
       </section>

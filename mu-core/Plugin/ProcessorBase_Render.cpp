@@ -339,15 +339,19 @@ void ProcessorBase::renderAndMix(juce::AudioBuffer<float>& buffer, juce::MidiBuf
 
     if (layerAccess.mode == mu_core::LayerAccess::Published) declickMaster(buffer, n);
 
-    // The first blocks after a host bypass fade back in, on every output.
-    if (renderState.bypassGain < 1.0f && ! renderState.inBypassedBlock)
+    // The first blocks after a host bypass or a layer edit fade back in, on every output; the ones before an edit fade out.
+    lastBlockMs.store(juce::Time::getMillisecondCounter());
+    lastBlockThread.store(juce::Thread::getCurrentThreadId());
+    const bool quiet = editQuiet.load();
+    if ((quiet || renderState.bypassGain < 1.0f) && ! renderState.inBypassedBlock)
     {
-        const float from = renderState.bypassGain;
+        const float from = renderState.bypassGain, way = quiet ? -1.0f : 1.0f;
         if (directOuts != nullptr)
             for (int i = 0; i < limits_.layers; ++i)
-                if (auto* d = (*directOuts)[(size_t) i]) rampBypass(*d, from, 1.0f);
-        if (fxReturnsOut != nullptr) rampBypass(*fxReturnsOut, from, 1.0f);
-        renderState.bypassGain = rampBypass(buffer, from, 1.0f);
+                if (auto* d = (*directOuts)[(size_t) i]) rampBypass(*d, from, way);
+        if (fxReturnsOut != nullptr) rampBypass(*fxReturnsOut, from, way);
+        renderState.bypassGain = rampBypass(buffer, from, way);
+        if (quiet && renderState.bypassGain <= 0.0f) editSilent.store(true);
     }
 
     // The layers' MIDI out stays in the block's storage: the product merges it into the host buffer with

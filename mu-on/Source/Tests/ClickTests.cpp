@@ -126,6 +126,44 @@ struct MuOnClickTests : juce::UnitTest
             r.setBarEnvLevel(k < 40 ? 1.0f : 0.0f);
             r.render(in, b, kBlock);
         }), 40, -45.0);
+
+        beginTest("Rumble: its knobs, and a tempo change, do not click on a sounding feed");
+        struct Knobs { double bpm = 120.0; float drive = 0.0f, tap1 = 0.0f, tap2 = 0.0f, tap3 = 0.0f, mix = 0.0f, feedback = 0.0f; };
+        const auto change = [&](const char* what, Knobs from, Knobs to)
+        {
+            RumbleEngine e;
+            e.prepare(kSr, kBlock);
+            double phase = 0.0;
+            check(what, play(200, [&](auto& b, int k)
+            {
+                for (int i = 0; i < kBlock; ++i, phase += 6.283185307 * 50.0 / kSr) for (int c = 0; c < 2; ++c) in.setSample(c, i, 0.3f * (float) std::sin(phase));
+                const auto& q = k < 150 ? from : to;
+                e.setParams(q.bpm, q.drive, q.tap1, q.tap2, q.tap3, 0.5f, q.mix, 1000.0f, 20000.0f, 0.0f, 1000.0f, q.feedback);
+                e.setBarEnvLevel(1.0f);
+                e.render(in, b, kBlock);
+            }), 150, -45.0);
+        };
+        Knobs k;
+        auto to = k; to.drive = 0.8f;    change("rumble drive on", k, to);   change("rumble drive off", to, k);
+        to = k; to.tap1 = to.tap3 = 1.0f; change("rumble taps on", k, to);   change("rumble taps off", to, k);
+        auto fast = to; fast.bpm = 133.0; change("rumble tempo", to, fast);
+        to = k; to.mix = 1.0f;           change("rumble mix on", k, to);     change("rumble mix off", to, k);
+        k.tap1 = 1.0f; to = k; to.feedback = 0.8f; change("rumble feedback on", k, to); change("rumble feedback off", to, k);
+
+        beginTest("Rumble: Mix at 0 lets the reverb tail go, so turning it up again does not play old sound");
+        RumbleEngine e;
+        e.prepare(kSr, kBlock);
+        juce::AudioBuffer<float> none(2, kBlock);
+        none.clear();
+        const auto s = play(60, [&](auto& b, int block)
+        {
+            e.setParams(120.0, 0.0f, 0.0f, 0.0f, 0.0f, 0.9f, block < 10 || block >= 40 ? 1.0f : 0.0f, 18000.0f, 20000.0f, 0.0f);
+            e.setBarEnvLevel(1.0f);
+            e.render(block < 10 ? in : none, b, kBlock);
+        });
+        float old = 0.0f;
+        for (size_t i = (size_t) (40 * kBlock); i < s.size(); ++i) old = juce::jmax(old, std::abs(s[i]));
+        expectEquals(old, 0.0f, "nothing left of the old tail");
     }
 
     static mu_core::RenderContext call(int block, bool playing, bool stopped)

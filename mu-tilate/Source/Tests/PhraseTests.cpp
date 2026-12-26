@@ -198,6 +198,22 @@ struct PhraseTests : public juce::UnitTest
             expectWithinAbsoluteError(out.getSample(0, 48010), 0.2f, 1.0e-5f);   // then the hit itself
         }
 
+        beginTest("hits closer together than their pre-fades: every swell ends in a fade, none is cut dead");
+        {
+            Rig r;
+            for (int k = 0; k < 16; ++k) r.timeline.place(3, 0.125 * k, 0.0);
+            for (int i = 0; i < r.audio.getNumSamples(); ++i) r.audio.setSample(0, i, 0.4f);
+            SliceSettings own; own.preFade = true; own.preLengthMs = 400.0f; own.preLevelDb = 0.0f; own.levelDb = -60.0f;
+            r.slices.setSettings(3, own);
+            const auto out = r.run(48000, 256);
+            float step = 0.0f;
+            for (int i = 1; i < out.getNumSamples(); ++i)
+                if (i % 3000 > 2)   // the hits themselves cut the swell that ends in them
+                    step = juce::jmax(step, std::abs(out.getSample(0, i) - out.getSample(0, i - 1)));
+            logMessage("pre-fade pile-up: largest step " + juce::String(step, 4));
+            expect(step < 0.003f, juce::String(step, 4));   // a swell cut dead is 0.01
+        }
+
         beginTest("a pre-fade mixes over the slice before it, which is not cut");
         {
             Rig r;

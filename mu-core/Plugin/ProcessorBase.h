@@ -1134,6 +1134,7 @@ public:
         else
         {
             rs.bypassGain = 0.0f;
+            if (editQuiet.load()) editSilent.store(true);
             pollHostTransport();
             buffer.clear();
         }
@@ -1154,6 +1155,25 @@ protected:
         return juce::jlimit(0.0f, 1.0f, gain + step * (float) n);
     }
     static constexpr double kBypassFadeMs = 10.0;
+
+public:
+    // Message thread, before a layer edit that pauses processing: asks the audio thread to fade the output out and waits for
+    // it, so the edit lands in silence; endEditFade lets the sound fade back in. Returns at once when no audio is running.
+    void beginEditFade()
+    {
+        if (isSuspended() || juce::Time::getMillisecondCounter() - lastBlockMs.load() > 100
+            || lastBlockThread.load() == juce::Thread::getCurrentThreadId()) return;
+        editSilent.store(false);
+        editQuiet.store(true);
+        const auto start = juce::Time::getMillisecondCounter();
+        while (! editSilent.load() && juce::Time::getMillisecondCounter() - start < kEditFadeWaitMs) juce::Thread::sleep(1);
+    }
+    void endEditFade() noexcept { editQuiet.store(false); }
+protected:
+    static constexpr juce::uint32 kEditFadeWaitMs = 250;   // room for a few blocks of any size; they normally answer in 10 to 30 ms
+    std::atomic<bool> editQuiet { false }, editSilent { false };
+    std::atomic<juce::uint32> lastBlockMs { 0 };              // when, and on which thread, the last block rendered
+    std::atomic<juce::Thread::ThreadID> lastBlockThread {};
 
     // A key released while the plugin is bypassed or being prepared is never seen, so nothing held before may stay held.
     // Audio thread in a bypassed block, else the preparing thread while nothing processes.
@@ -1454,7 +1474,7 @@ private:
         bool  lastWasSkip = false;      // the previous block was refused by an edit
         int   fadePos = kFadeIn;        // kFadeIn: no fade-in pending
 
-        float bypassGain = 1.0f;        // the host bypass's fade: 1 = heard, 0 = bypassed
+        float bypassGain = 1.0f;        // the host bypass's and a layer edit's fade: 1 = heard, 0 = silent
         bool  inBypassedBlock = false;  // the block being rendered is one that fades out into a bypass
 
         int lastBlockFrames = 0;        // frames of the last rendered host block (mergeLayerMidiOut clamps to it)

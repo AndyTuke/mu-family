@@ -20,6 +20,7 @@ namespace
         explicit ScopedSuspend(ProcessorBase& p) : proc(p), wasSuspended(p.isSuspended())
         {
             jassert(! proc.layerEditInFlight.load(std::memory_order_relaxed));   // edits do not nest
+            proc.beginEditFade();
             proc.layerEditInFlight.store(true, std::memory_order_release);
             proc.suspendProcessing(true);
         }
@@ -34,6 +35,7 @@ namespace
             released = true;
             proc.suspendProcessing(wasSuspended);
             proc.layerEditInFlight.store(false, std::memory_order_release);
+            proc.endEditFade();
         }
 
         ProcessorBase& proc;

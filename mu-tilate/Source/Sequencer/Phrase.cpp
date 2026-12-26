@@ -436,16 +436,33 @@ void Phrase::renderBlock(const PhraseData* d, PhraseClock clock, juce::AudioBuff
         loop.slices = &d->slices;
         loop.timeline = &d->timeline;
     }
-    playback->render(loop, settings, clock, buf, n);
-    // The newest sounding hit moves the insert's knobs by its own offsets (held to the knob's travel) for this block; a knob the hit
-    // sets Absolute takes the hit's value instead of the layer's.
-    float held[4], off[4];
-    unsigned insAbs = 0;
+    // The newest sounding hit moves the insert's knobs by its own offsets (held to the knob's travel); a knob the hit sets
+    // Absolute takes the hit's value instead of the layer's.
+    float held[4], was[4], now[4];
     for (int i = 0; i < 4; ++i) held[i] = insertCfg.insertParam[i];
-    if (playback->insertOffsets(off, insAbs))
-        for (int i = 0; i < 4; ++i) insertCfg.insertParam[i] = juce::jlimit(0.0f, 1.0f, (insAbs >> i & 1u) ? off[i] : held[i] + off[i]);
-    insert->process(buf, n, buf.getNumChannels(), insertCfg);
-    for (int i = 0; i < 4; ++i) insertCfg.insertParam[i] = held[i];
+    const auto knobs = [&](float (&v)[4])
+    {
+        float off[4];
+        unsigned insAbs = 0;
+        const bool sounding = playback->insertOffsets(off, insAbs);
+        for (int i = 0; i < 4; ++i)
+            v[i] = ! sounding ? held[i] : juce::jlimit(0.0f, 1.0f, (insAbs >> i & 1u) ? off[i] : held[i] + off[i]);
+    };
+    knobs(was);
+    playback->render(loop, settings, clock, buf, n);
+    knobs(now);
+    // A hit that starts inside the block changes them from its first sample, not from the block's.
+    const int age = playback->newestAge();
+    const int start = age > 0 && age < n && ! std::equal(was, was + 4, now) ? n - age : 0;
+    const auto process = [&](const float (&v)[4], int from, int count)
+    {
+        std::copy(v, v + 4, insertCfg.insertParam);
+        juce::AudioBuffer<float> part(buf.getArrayOfWritePointers(), buf.getNumChannels(), from, count);
+        insert->process(part, count, part.getNumChannels(), insertCfg);
+    };
+    if (start > 0) process(was, 0, start);
+    process(now, start, n - start);
+    std::copy(held, held + 4, insertCfg.insertParam);
 
     // The newest sounding hit's send offsets ride on the strip's sends like a modulation (the mixer's knobs do not move).
     float sendOff[3];

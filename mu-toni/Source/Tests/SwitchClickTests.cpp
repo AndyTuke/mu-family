@@ -8,6 +8,10 @@
 #include "Tests/ProcessorSeamHelpers.h"
 #include "Tests/ClickMeter.h"   // mu-core
 
+#include <chrono>
+#include <functional>
+#include <thread>
+
 using namespace mu_toni;
 
 struct MuToniSwitchClickTests : juce::UnitTest
@@ -152,10 +156,48 @@ struct MuToniSwitchClickTests : juce::UnitTest
         }
     }
 
+    // Adding, duplicating or removing another layer while a host plays: the message thread edits, this thread is the audio.
+    void layerEdits()
+    {
+        beginTest("a layer edit under a held note fades the sound out and back in");
+        HeldNote n;
+        n.host.bpm = 1.0;   // the new layer's own arpeggio may not reach a step and start playing
+        const auto edit = [&](const char* what, std::function<void()> change)
+        {
+            const auto at = n.heard.size();
+            std::atomic<bool> stop { false };
+            std::thread audio([&]
+            {
+                // Real time, as a host runs: a block each 5.3 ms, and a suspended plugin gets silence.
+                auto due = std::chrono::steady_clock::now();
+                for (int k = 0; k < 400 && (! stop.load() || k < 60); ++k)
+                {
+                    const juce::ScopedLock sl(n.p.getCallbackLock());
+                    if (n.p.isSuspended()) n.heard.insert(n.heard.end(), kBlock, 0.0f);
+                    else n.play(1);
+                    due += std::chrono::microseconds(5333);
+                    std::this_thread::sleep_until(due);
+                }
+            });
+            std::this_thread::sleep_for(std::chrono::milliseconds(60));
+            change();
+            std::this_thread::sleep_for(std::chrono::milliseconds(120));
+            stop.store(true);
+            audio.join();
+            const double db = mu_click::clickDb(n.heard, kSr, at);
+            logMessage(juce::String(what) + ": click " + juce::String(db, 1) + " dB");
+            expect(db < -42.0, juce::String(what) + ": " + juce::String(db, 1) + " dB");
+            expect(n.peakSince(n.heard.size() - 4000) > 0.01f, juce::String(what) + ": the note is back");
+        };
+        edit("add a layer", [&] { n.p.addLayer(); });
+        edit("remove it",   [&] { n.p.removeLayer(2); });
+    }
+
     void runTest() override
     {
         presetJumps();
         bypassAndFewerLayers();
+        layerEdits();
 
         bank.loadFactoryBank();
         beginTest("levels and the cross-mod switches on a held note");

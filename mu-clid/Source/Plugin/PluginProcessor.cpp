@@ -196,7 +196,9 @@ void PluginProcessor::processBlock(juce::AudioBuffer<float>& buffer,
 // Bypassed: no hit fires, but the note-offs still owed go out so the instrument the notes drive never hangs.
 void PluginProcessor::processBlockBypassed(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages)
 {
+    noteOffsCounted = false;
     ProcessorBase::processBlockBypassed(buffer, midiMessages);
+    if (noteOffsCounted) return;     // the block that fades out was rendered, and rendering counts the note-offs down
     const juce::ScopedTryLock lock(layersLock);
     if (! lock.isLocked()) return;   // an edit holds the layers: the next bypassed block sends them
     sendOrphanOffs(midiMessages);
@@ -333,6 +335,7 @@ void PluginProcessor::layersBlockRendered(const mu_core::LayerView& view, juce::
     const int numRhythms = juce::jlimit(0, (int) mu_clid::kLimits.layers, (int) view.numLive);
     for (int r = 0; r < numRhythms; ++r)
         sampleRhythm(r).midi.processBlock(midiMessages, total);
+    noteOffsCounted = true;
 }
 
 //==============================================================================

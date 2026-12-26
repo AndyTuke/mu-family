@@ -147,7 +147,9 @@ bool SlicePlayer::isActive() const noexcept
 {
     for (const auto& v : voices)
         if (v.active) return true;
-    return preVoices[0].active || preVoices[1].active;
+    for (const auto& pv : preVoices)
+        if (pv.active) return true;
+    return false;
 }
 
 void SlicePlayer::cut() noexcept
@@ -193,10 +195,22 @@ void SlicePlayer::triggerPre(const juce::AudioBuffer<float>* src, SliceRange ran
     if (tone < -0.01f)     { v.own.filterType = 1; v.own.cutoffHz = 20000.0f * std::pow(0.0125f, -tone); }
     else if (tone > 0.01f) { v.own.filterType = 2; v.own.cutoffHz = 20.0f * std::pow(100.0f, tone); }
     mu_core::equalPowerPan(p.own.pan, v.panL, v.panR);   // equal power; a mono output ignores it
-    // A free pre-fade voice, else the one furthest along (it is nearest its hit).
-    Voice* slot = &preVoices[0];
-    if (preVoices[0].active && preVoices[1].active) slot = preVoices[1].age > preVoices[0].age ? &preVoices[1] : &preVoices[0];
-    else if (preVoices[0].active) slot = &preVoices[1];
+    // A free pre-fade voice, else the one furthest into its cut. Taking the last free one starts the oldest swell's cut, so
+    // there is a silent voice again by the time the next is wanted.
+    Voice* slot = nullptr;
+    Voice* oldest = nullptr;
+    int free = 0;
+    for (auto& pv : preVoices)
+    {
+        if (! pv.active) { ++free; if (slot == nullptr) slot = &pv; }
+        else if (! pv.fading && (oldest == nullptr || pv.age > oldest->age)) oldest = &pv;
+    }
+    if (slot == nullptr)
+    {
+        slot = &preVoices[0];
+        for (auto& pv : preVoices) if (pv.cutGain < slot->cutGain) slot = &pv;
+    }
+    else if (free == 1 && oldest != nullptr) oldest->fading = true;
     *slot = v;
 }
 
@@ -242,6 +256,14 @@ bool SlicePlayer::insertOffsets(float (&out)[4], unsigned& absMask) const noexce
         if (ov.absolute) absMask |= 1u << i;
     }
     return true;
+}
+
+int SlicePlayer::newestAge() const noexcept
+{
+    int age = std::numeric_limits<int>::max();
+    for (const auto& v : voices)
+        if (v.active && ! v.swell) age = std::min(age, v.age);
+    return age;
 }
 
 bool SlicePlayer::sendOffsets(float (&out)[3], unsigned& absMask) const noexcept

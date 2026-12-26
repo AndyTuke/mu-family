@@ -286,6 +286,14 @@ inline constexpr InsertMenuEntry kInsertMenu[] = {
 
 static_assert((int) std::size(kInsertMenu) == mu_ui::kInsertAlgoCount, "kInsertMenu must list every insert algorithm once");
 
+// The name the user knows an insert algorithm by.
+inline const char* insertMenuName(int algoIndex) noexcept
+{
+    for (const auto& row : kInsertMenu)
+        if (row.algoIndex == algoIndex) return row.menuName;
+    return "";
+}
+
 // Fill an insert-algorithm selector in kInsertMenu order, shared by the voice insert, the master inserts and mu-link's master
 // FX. Item ID = algorithm index + 1. Call as:
 //   mu_audio::populateInsertAlgoDropdown([&d](const char* n, int id){ d.addItem(n, id); });

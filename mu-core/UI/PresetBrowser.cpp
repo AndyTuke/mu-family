@@ -1,5 +1,6 @@
 #include "PresetBrowser.h"
 #include "Persistence/PresetMeta.h"   // mu-core: preset metadata (root tag only)
+#include <algorithm>
 
 PresetBrowser::PresetBrowser()
 {
@@ -126,7 +127,12 @@ void PresetBrowser::applyFilter()
 void PresetBrowser::loadSelectedPreset()
 {
     if (selectedRow < 0 || selectedRow >= (int)filteredIndices.size()) return;
-    const auto file = allPresets[filteredIndices[selectedRow]].file;
+    loadPresetFile(allPresets[filteredIndices[selectedRow]].file);
+}
+
+void PresetBrowser::loadPresetFile(const juce::File& chosen)
+{
+    const auto file = chosen;   // a copy: the callbacks below may refill the list it came from
     if (pickCallback)
     {
         auto picked = std::move(pickCallback);
@@ -180,13 +186,20 @@ void PresetBrowser::listBoxItemClicked(int row, const juce::MouseEvent& e)
         juce::PopupMenu menu;
         menu.addItem(1, "Load");
         menu.addItem(2, "Delete");
-        menu.showMenuAsync(juce::PopupMenu::Options{}, [this, row](int result)
+        // The window can close, and the list change, while the menu is open: hold the file, not its row.
+        if (row < 0 || row >= (int)filteredIndices.size()) return;
+        const auto file = allPresets[filteredIndices[row]].file;
+        juce::Component::SafePointer<PresetBrowser> safe(this);
+        menu.showMenuAsync(juce::PopupMenu::Options{}, [safe, file](int result)
         {
-            if (result == 1) loadSelectedPreset();
-            else if (result == 2 && row < (int)filteredIndices.size())
+            if (safe == nullptr) return;
+            if (result == 1) safe->loadPresetFile(file);
+            else if (result == 2)
             {
-                allPresets[filteredIndices[row]].file.deleteFile();
-                applyFilter();
+                if (! file.deleteFile()) return;
+                auto& all = safe->allPresets;
+                all.erase(std::remove_if(all.begin(), all.end(), [&file](const PresetInfo& p) { return p.file == file; }), all.end());
+                safe->applyFilter();
             }
         });
     }

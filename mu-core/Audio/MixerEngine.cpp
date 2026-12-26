@@ -265,9 +265,11 @@ void MixerEngine::processBlock(juce::AudioBuffer<float>&    output,
     {
         const auto& ch = channels[r];
         const int assign = ch.busAssign.load(std::memory_order_relaxed);
-        // An output this product does not have (an old preset, host automation) counts as Main, so it cannot silence the channel.
+        // An output that does not exist (another product's preset, one the DAW has off) counts as Main, so it cannot silence the channel.
         const int wantedOut = ch.outputBus.load(std::memory_order_relaxed);
-        chOut[r] = wantedOut <= numDirectOuts ? wantedOut : 0;
+        const bool exists   = wantedOut > 0 && wantedOut <= numDirectOuts && directOuts != nullptr
+                              && (*directOuts)[(size_t) (wantedOut - 1)] != nullptr;
+        chOut[r] = exists ? wantedOut : 0;
         chBus[r] = (numBuses > 0 && chOut[r] == 0 && assign >= 1 && assign <= numBuses)
                      ? assign - 1 : -1;
         if (ch.solo.load(std::memory_order_relaxed))
@@ -475,7 +477,7 @@ void MixerEngine::processBlock(juce::AudioBuffer<float>&    output,
                        sends ? ChannelState::effective(ch.sendDelay,  ch.sendDelayMod)  : 0.0f,
                        sends ? ChannelState::effective(ch.sendReverb, ch.sendReverbMod) : 0.0f);
 
-        // Direct outs. A bus the host layout does not have stays silent; a non-finite block never reaches the DAW (the
+        // Direct outs. A non-finite block never reaches the DAW (the
         // master's containment below does not see a direct out).
         if (out > 0 || prevOut > 0)
         {

@@ -160,7 +160,7 @@ public:
             expect(engine.clientPeakMeterL(0).load() > 0.1f, "the mono output still meters the client");
         }
 
-        beginTest("underrun zero-fills the missing tail and is counted, never clicks");
+        beginTest("an underrun fades from the last frame to silence and is counted");
         {
             MuLinkServerMemory mem;
             expect(mem.create(), "server memory failed");
@@ -178,22 +178,24 @@ public:
             auto st = engine.renderBlock(out.data(), 2, 64);
             expectEquals(st.underrunFrames, (64 - 10));
 
-            bool headOk = true, tailSilent = true;
+            bool headOk = true, tailFades = true;
             for (int i = 0; i < 64; ++i)
                 for (int c = 0; c < 2; ++c)
                 {
                     const float v = out.storage[(std::size_t) c][(std::size_t) i];
                     if (i < 10) { if (std::abs(v - 0.5f) > 1.0e-6f) headOk = false; }
-                    else        { if (v != 0.0f) tailSilent = false; }
+                    else        { const float d = out.storage[(std::size_t) c][(std::size_t) (i - 1)] - v; if (d <= 0.0f || d > 0.01f) tailFades = false; }
                 }
             expect(headOk, "available frames not summed");
-            expect(tailSilent, "underrun tail was not silent - would click the master");
+            expect(tailFades, "the missing frames do not fade - a step would click the master");
 
             // The shortfall is also counted per client, for the UI, and reset when a slot is claimed.
             expectEquals((int) engine.clientUnderrunFrames(0), 64 - 10);
             expectEquals((int) mem.registry().slots[0].underrunFrames.load(), 64 - 10);
             engine.renderBlock(out.data(), 2, 64);
             expectEquals((int) engine.clientUnderrunFrames(0), (64 - 10) + 64);   // cumulative: the ring is now empty, so a whole block is short
+            for (int b = 0; b < 2; ++b) engine.renderBlock(out.data(), 2, 64);
+            expectEquals(out.storage[0][63], 0.0f, "and the fade ends in silence");
             a.releaseSlot();
             MuLinkClientMemory again;
             expect(again.open(), "client failed to re-attach");
@@ -744,6 +746,47 @@ public:
                       [algo](ServerEngine& e) { e.setMasterInsertAlgo(0, algo); for (int k = 0; k < 4; ++k) e.setMasterInsertParam(0, k, 0.7f); }, dry);
         }
 
+        beginTest("a client that runs short, or leaves, on a low sounding note does not click, and fades back in");
+        for (const bool leaves : { false, true })
+        {
+            MuLinkServerMemory mem;
+            expect(mem.create(), "server memory failed");
+            ServerEngine engine;
+            engine.attachMemory(&mem);
+            engine.prepare(48000.0, 256, 120.0);
+            engine.setPlaying(true);
+            mem.registry().slots[0].active.store(1);
+            std::vector<float> all;
+            OutputBuffers out(2, 256);
+            for (int b = 0; b < 100; ++b)
+            {
+                const bool gone = b >= 60 && b < 64;
+                if (leaves) mem.registry().slots[0].active.store(gone ? 0u : 1u);
+                std::vector<float> in(256 * kMaxChannels);
+                for (int i = 0; i < 256; ++i)
+                    for (int c = 0; c < kMaxChannels; ++c)
+                        in[(size_t) (i * kMaxChannels + c)] = 0.4f * (float) std::cos(juce::MathConstants<double>::twoPi * 60.0 * (b * 256 + i) / 48000.0);
+                if (! gone) mem.ring(0).writeFrames(in.data(), b == 59 && ! leaves ? 100 : 256);
+                engine.renderBlock(out.data(), 2, 256);
+                all.insert(all.end(), out.storage[0].begin(), out.storage[0].begin() + 256);
+            }
+            const double db = mu_click::clickDb(all, 48000.0, 58 * 256);
+            logMessage(juce::String(leaves ? "client leaves" : "client runs short") + ": click " + juce::String(db, 1) + " dB");
+            expect(db < (leaves ? -20.0 : -30.0), juce::String(db, 1) + " dB");
+        }
+
+        beginTest("a flooded MIDI out drops notes but never their note-offs");
+        {
+            mu_core::TimedMidiOut midiOut(false);
+            midiOut.armForTest();
+            const juce::uint8 on[] = { 0x90, 60, 100 }, off[] = { 0x80, 60, 0 }, offAsOn[] = { 0x90, 61, 0 };
+            for (int i = 0; i < 2000; ++i) midiOut.push(0.0, on, 3);
+            for (int i = 0; i < 100; ++i) { midiOut.push(1.0, off, 3); midiOut.push(1.0, offAsOn, 3); }
+            int offs = 0;
+            midiOut.sendDue(2.0, [&](const juce::MidiMessage& m, double) { if (m.isNoteOff()) ++offs; });
+            expectEquals(offs, 200);
+        }
+
         beginTest("mixer: solo isolates the soloed client");
         {
             MuLinkServerMemory mem;
@@ -789,8 +832,11 @@ public:
             for (int b = 0; b < 2; ++b) engine.renderBlock(out.data(), 2, 64);   // let slot meter fall
             mem.registry().slots[1].active.store(1);
             std::vector<float> norm(64 * kMaxChannels, 0.5f);
-            mem.ring(1).writeFrames(norm.data(), 64);
-            engine.renderBlock(out.data(), 2, 64);
+            for (int b = 0; b < 3; ++b)   // a client fades in over its first 128 frames
+            {
+                mem.ring(1).writeFrames(norm.data(), 64);
+                engine.renderBlock(out.data(), 2, 64);
+            }
             expectWithinAbsoluteError(out.storage[0][0], 0.5f, 1.0e-6f);   // transparent below knee
         }
 

@@ -55,7 +55,7 @@ PluginEditor::PluginEditor(PluginProcessor& p)
     };
 
     {
-        const juce::Colour colour { 0xff7F77DD };
+        const auto colour = findColour(MuLookAndFeel::ringEuclidA);
         rhythmCircle.setPlayState(&proc.rhythmPlayState,
                                   &proc.sequencerPlaying,
                                   colour);
@@ -83,7 +83,7 @@ PluginEditor::PluginEditor(PluginProcessor& p)
             param->setValueNotifyingHost(param->convertTo0to1((float)note));
     };
     noteSelectorLabel.setText("MIDI Note", juce::dontSendNotification);
-    noteSelectorLabel.setFont(juce::Font(juce::FontOptions{}.withHeight(11.0f)));
+    noteSelectorLabel.setFont(juce::Font(juce::FontOptions{}.withHeight(MuLookAndFeel::kEngravedCaptionFont)));
     noteSelectorLabel.setJustificationType(juce::Justification::centredRight);
     addAndMakeVisible(noteSelector);
     addAndMakeVisible(noteSelectorLabel);
@@ -91,7 +91,7 @@ PluginEditor::PluginEditor(PluginProcessor& p)
     // Logic dropdown is wired by euclidPanel; the circle has no free corner here, so it
     // sits at the end of the controls row instead.
     logicLabel.setText("Logic", juce::dontSendNotification);
-    logicLabel.setFont(juce::Font(juce::FontOptions{}.withHeight(11.0f)));
+    logicLabel.setFont(juce::Font(juce::FontOptions{}.withHeight(MuLookAndFeel::kEngravedCaptionFont)));
     logicLabel.setJustificationType(juce::Justification::centredRight);
     addAndMakeVisible(logicLabel);
     addAndMakeVisible(euclidPanel.getLogicControl());
@@ -235,9 +235,9 @@ void PluginEditor::resized()
 
     // Transport bar row: size dropdown right-aligned, transport bar fills the rest.
     auto transportRow = area.removeFromTop(s(kTransportH));
-    const int dropW   = s(90);
-    const int dropGap = s(6);
-    const int dropH   = s(24);
+    const int dropW   = s(kSizeDropW);
+    const int dropGap = s(MuLookAndFeel::kSpaceS);
+    const int dropH   = s(MuLookAndFeel::kDropdownH);
     sizeDropdown.setBounds(transportRow.removeFromRight(dropW + dropGap)
                                         .reduced(dropGap / 2, (s(kTransportH) - dropH) / 2));
     transportBar.setBounds(transportRow);
@@ -265,17 +265,17 @@ void PluginEditor::resized()
     auto knobArea = controlsRow.removeFromLeft(knobW);
     accentKnob.setBounds(knobArea.withSizeKeepingCentre(knobW, juce::jmin(knobH, knobArea.getHeight())));
 
-    controlsRow.removeFromLeft(s(4));
-    const int labelW = s(70);
-    noteSelectorLabel.setBounds(controlsRow.removeFromLeft(labelW).withSizeKeepingCentre(labelW, s(22)));
-    const int noteDropW = s(65);
-    noteSelector.setBounds(controlsRow.removeFromLeft(noteDropW).withSizeKeepingCentre(noteDropW, s(24)));
+    controlsRow.removeFromLeft(s(MuLookAndFeel::kSpaceXS));
+    const int labelW = s(kNoteLabelW);
+    noteSelectorLabel.setBounds(controlsRow.removeFromLeft(labelW).withSizeKeepingCentre(labelW, s(kRowLabelH)));
+    const int noteDropW = s(kNoteDropW);
+    noteSelector.setBounds(controlsRow.removeFromLeft(noteDropW).withSizeKeepingCentre(noteDropW, s(MuLookAndFeel::kDropdownH)));
 
     controlsRow.removeFromLeft(s(MuLookAndFeel::kSpaceL));
-    const int logicLabelW = s(40);
-    logicLabel.setBounds(controlsRow.removeFromLeft(logicLabelW).withSizeKeepingCentre(logicLabelW, s(22)));
+    const int logicLabelW = s(kLogicLabelW);
+    logicLabel.setBounds(controlsRow.removeFromLeft(logicLabelW).withSizeKeepingCentre(logicLabelW, s(kRowLabelH)));
     const int logicW = s(mu_ui::EuclideanPanel::kLogicDropW);
-    euclidPanel.getLogicControl().setBounds(controlsRow.removeFromLeft(logicW).withSizeKeepingCentre(logicW, s(24)));
+    euclidPanel.getLogicControl().setBounds(controlsRow.removeFromLeft(logicW).withSizeKeepingCentre(logicW, s(MuLookAndFeel::kDropdownH)));
 
     euclidPanel.setBounds(area);
     aboutOverlay.setBounds(getLocalBounds());

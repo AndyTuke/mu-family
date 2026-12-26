@@ -162,9 +162,10 @@ void KnobWithLabel::mouseDown(const juce::MouseEvent& e)
         if ((*actions)[i].separatorBefore) menu.addSeparator();
         menu.addItem((int) i + 1, (*actions)[i].text, true, (*actions)[i].ticked);
     }
-    menu.showMenuAsync(juce::PopupMenu::Options(), [actions](int picked)
+    juce::Component::SafePointer<KnobWithLabel> safe(this);   // the actions act on the knob's owner, which goes when the knob does
+    menu.showMenuAsync(juce::PopupMenu::Options(), [safe, actions](int picked)
     {
-        if (picked > 0 && (*actions)[(size_t) picked - 1].action) (*actions)[(size_t) picked - 1].action();
+        if (safe != nullptr && picked > 0 && (*actions)[(size_t) picked - 1].action) (*actions)[(size_t) picked - 1].action();
     });
 }
 

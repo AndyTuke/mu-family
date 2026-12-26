@@ -200,6 +200,7 @@ private:
     int         hearNotes(const mu_core::RenderContext& ctx) noexcept;   // the keys of this call; returns the mode
     VoiceConfig readConfig() const noexcept;                                 // the unmodulated config
     void        applyModulation(double beat, VoiceConfig& cfg, std::array<float, 4>& insP) noexcept;
+    float       pitchEnvLevel = 0.0f;   // audio thread: the pitch envelope's last level
     void        applyFilterEnvelope(bool playing, double beat, double sampleRate, int n, VoiceConfig& cfg) noexcept;
     void        applyPitchEnvelope(bool playing, double beat, VoiceConfig& cfg) noexcept;
     void        applyOwnNoteGate(juce::AudioBuffer<float>& out, int n, int mode, double sampleRate) noexcept;

@@ -102,6 +102,8 @@ public:
     // How the newest sounding slice sets the layer's four insert knobs (fractions of their travel): out[i] is an offset to add to the layer's
     // knob, or, when bit i of `absMask` is set, the knob's absolute value (it replaces the layer's). False, with zeros, when none sounds.
     bool insertOffsets(float (&out)[4], unsigned& absMask) const noexcept;
+    // Output samples since the newest sounding slice started; a large number when none sounds.
+    int newestAge() const noexcept;
     // The same newest hit's values for the three FX sends (offsets, or absolute where `absMask` says so).
     bool sendOffsets(float (&out)[3], unsigned& absMask) const noexcept;
 
@@ -191,7 +193,7 @@ private:
 
     static constexpr int kVoices = 5;   // one playing plus the ones still fading out, and one kept free for the next hit
     std::array<Voice, kVoices> voices {};
-    std::array<Voice, 2> preVoices {};   // the pre-fades: two, so one swelling into its hit is not cut off by the next (the older is replaced if both are busy)
+    std::array<Voice, 4> preVoices {};   // the pre-fades: three can overlap, and the fourth's start fades the oldest
     std::unique_ptr<StretchState> stretch;
     double sr = 48000.0;
     int    maxBlock = 512;

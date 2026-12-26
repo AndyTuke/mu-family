@@ -152,7 +152,7 @@ footer { border-top: 1px solid var(--border); padding: 48px 0 36px; }
 <ul>
 <li><strong>mu-Clid, mu-Tant, mu-Toni, mu-On and mu-Tilate</strong> &mdash; up to eight layers, one channel strip each, and everything in this guide.</li>
 <li><strong>mu-Tronic</strong> &mdash; sixteen slots, shown eight at a time on two mixer pages, plus three group buses on a Buses page of their own (see Pages and the Buses Page). A channel&#x27;s Out selector chooses Main or a bus instead of a DAW output. mu-Tronic is standalone only, so its sidechain lists have no Ext In.</li>
-<li><strong>mu-Clid in a DAW</strong> &mdash; the only product whose Out selector feeds separate plug-in outputs (Out 1 to Out 8). See the mu-Clid manual.</li>
+<li><strong>mu-Clid in a DAW</strong> &mdash; the only product with separate plug-in outputs (Out 1 to Out 8), chosen with the Out selector on each channel strip. The mu-Clid standalone app does not have them. See the mu-Clid manual.</li>
 <li><strong>mu-Clid MIDI</strong> &mdash; a MIDI effect with no audio, so it has no mixer, no effects and no inserts. It does have the modulator panel described in chapter 6, aimed at its Euclidean controls.</li>
 <li><strong>mu-Toni MIDI</strong> &mdash; a MIDI effect with no mixer, no effects, no inserts and no modulators.</li>
 <li><strong>mu-Link</strong> &mdash; has its own mixer for the apps it connects. It uses the same faders, meters and master inserts, but its strips and controls are different and are not covered here. See the mu-Link manual.</li>
@@ -160,7 +160,7 @@ footer { border-top: 1px solid var(--border); padding: 48px 0 36px; }
 <p>What each layer&#x27;s modulators can reach (its targets) depends on the product and, in mu-Tronic, on the layer&#x27;s type. Each product manual lists them.</p>
 <h2 id="the-mixer">3. The Mixer</h2>
 <p>Click the Mixer button in the Transport Bar to open the mixer. It takes the place of the layer editor, and the button&#x27;s label changes to Sequencer; click it again to go back. In Performance mode the Mixer button is locked.</p>
-<p>From left to right the mixer shows a strip for each layer, the three return strips (Effect, Delay and Reverb) and the Master strip with its two inserts. The Effect, Delay and Reverb rows sit below the strips (see chapter 4). A narrow panel at the left names the sections of the strips: Side Chain, Sends, Levels and Output.</p>
+<p>From left to right the mixer shows a strip for each layer, the three return strips (Effect, Delay and Reverb) and the Master strip with its two inserts. The Effect, Delay and Reverb rows sit below the strips (see chapter 4). A narrow panel at the left names the sections of the strips: Side Chain, Sends, Levels and, where the strips have an Out selector, Output.</p>
 <figure><img src="manual-images/mu-effects-mixer-manual-mixer.webp" alt="The mixer: the layer strips, the Effect, Delay and Reverb returns, and the Master with its two inserts, above the Effect, Delay and Reverb rows." width="1100" height="843" loading="lazy"><figcaption>The mixer: the layer strips, the Effect, Delay and Reverb returns, and the Master with its two inserts, above the Effect, Delay and Reverb rows.</figcaption></figure>
 <h3 id="meter-mode">Meter Mode</h3>
 <p>The buttons at the top right choose how every meter in the mixer reads:</p>
@@ -178,7 +178,7 @@ footer { border-top: 1px solid var(--border); padding: 48px 0 36px; }
 <li><strong>Sends</strong> &mdash; the Effect, Delay and Reverb send knobs (see FX Sends).</li>
 <li><strong>Pan</strong> &mdash; from full left through Centre to full right.</li>
 <li><strong>Fader and meters</strong> &mdash; the level fader, with the stereo meter beside it and, while the channel is being ducked, a gain-reduction meter between them.</li>
-<li><strong>Out</strong> &mdash; where the channel goes (see Output: Main, Out or Bus).</li>
+<li><strong>Out</strong> &mdash; where the channel goes; only in mu-Clid in a DAW and in mu-Tronic (see Output: Main, Out or Bus).</li>
 <li><strong>Level readout</strong> &mdash; the fader setting in dB.</li>
 <li><strong>M and S</strong> &mdash; Mute and Solo.</li>
 </ul>
@@ -198,12 +198,12 @@ footer { border-top: 1px solid var(--border); padding: 48px 0 36px; }
 </ul>
 <p>While the strip is being ducked, a gain-reduction meter beside the main meter fills downwards to show by how much. The return strips and the buses can duck too.</p>
 <h3 id="output-main-out-or-bus">Output: Main, Out or Bus</h3>
-<p>The Out selector at the foot of each channel strip chooses where the channel&#x27;s dry sound goes. Main, the default, sends it to the Master. The rest of the list depends on the product:</p>
+<p>Where a product has more than one place to send a channel, an Out selector at the foot of each channel strip chooses where its dry sound goes. Main, the default, sends it to the Master. The rest of the list depends on the product:</p>
 <ul>
-<li><strong>Out 1 to Out 8</strong> &mdash; in mu-Clid in a DAW, a separate plug-in output for the channel. A channel on its own output skips the Master fader and the FX sends.</li>
+<li><strong>Out 1 to Out 8</strong> &mdash; in mu-Clid in a DAW, a separate plug-in output for the channel. A channel on its own output skips the Master fader and the FX sends. If that output is switched off in the DAW, the channel plays to the Master.</li>
 <li><strong>Bus 1 to Bus 3</strong> &mdash; in mu-Tronic, one of the group buses. The channel&#x27;s sends still feed the returns whatever its Out setting.</li>
 </ul>
-<p>In a product that offers neither, leave Out at Main.</p>
+<p>Every other product, and the mu-Clid standalone app, has no Out selector: every channel goes to the Master, and the faders are a little longer in its place. If you open a preset or project there that was saved with a channel on Out 1 to Out 8, that channel plays to the Master.</p>
 <h3 id="return-strips">Return Strips</h3>
 <p>The Effect, Delay and Reverb returns bring the effects back into the mix. Each return strip has a fader (default -2.5 dB), pan, mute, solo and sidechain ducking, like a channel. The Effect return is named after the current effect.</p>
 <p>The returns can also feed each other, from left to right only, so a sound can pass from one effect into the next:</p>

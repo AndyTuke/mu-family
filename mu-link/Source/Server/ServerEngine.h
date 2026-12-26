@@ -191,6 +191,12 @@ public:
         // has gone silent without a Stop (e.g. cable pulled) — treat the clock as lost. 0.5 s
         // is > 4 pulse periods even at the 20 BPM floor, so a live clock never trips it.
         extStaleThresholdFrames = (std::uint64_t) (0.5 * sr);
+        dropFadeFrames = juce::jmax(1, juce::roundToInt(sr * 128.0 / 48000.0));
+        for (int i = 0; i < kMaxClients; ++i)
+        {
+            dropLeft[i] = backFade[i] = 0;
+            for (int c = 0; c < 2; ++c) lastOut[i][c] = dropFrom[i][c] = 0.0f;   // the device restarted: nothing to fade from
+        }
         lastExtPulseCount = 0; extStaleFrames = 0;
         for (int i = 0; i < kMaxClients; ++i) { lastHeartbeat[i] = 0; staleFrames[i] = 0; }
     }
@@ -451,7 +457,10 @@ public:
                     lastHeartbeat[slot] = 0;
                     staleFrames[slot]   = 0;
                     clientEqWasOn[slot] = false;   // the next tenant's first armed block resets the EQ state
+                    if (stripPrimed[slot]) startDropFade(slot);
                     stripPrimed[slot]   = false;   // and its strip starts at its own settings
+                    backFade[slot]      = dropFadeFrames;   // whoever attaches next fades in
+                    addDropFade(slot, output, chans, 0, numFrames);
                     // Drop what the previous tenant left unread: a client claims a slot only once its ring
                     // is empty, so the next tenant never plays the last one's audio. We are the consumer,
                     // so moving readPos is ours to do. The cursor is taken BEFORE re-checking the slot is
@@ -504,6 +513,13 @@ public:
                     stats.underrunFrames += (numFrames - got);
                 if (got < want)   // a block larger than the prepared maximum is clipped by us, not a client underrun
                     reg.slots[slot].underrunFrames.fetch_add((std::uint64_t) (want - got), std::memory_order_relaxed);   // per client, for the UI
+
+                // Frames after a gap come back through the same short fade the gap began with.
+                for (int i = 0; i < got && backFade[slot] > 0; ++i, --backFade[slot])
+                {
+                    const float g = 1.0f - (float) backFade[slot] / (float) dropFadeFrames;
+                    for (int c = 0; c < rc; ++c) tmp[(std::size_t) i * (std::size_t) rc + (std::size_t) c] *= g;
+                }
 
                 // Mixer strip: mute / solo gate, then gain + linear stereo balance.
                 const bool  muted   = clientMute[slot].load(std::memory_order_relaxed) != 0;
@@ -575,6 +591,20 @@ public:
                         }
                     }
                 }
+                // A ring that runs short fades from its last sample instead of dropping to zero.
+                if (got > 0)
+                    for (int ch = 0; ch < std::min(chans, 2); ++ch)
+                        lastOut[slot][ch] = (eqOn ? eqScratch.getReadPointer(ch)[got - 1]
+                                                  : tmp[(std::size_t) (got - 1) * (std::size_t) rc + (std::size_t) std::min(ch, rc - 1)])
+                                          * (from[ch] + step[ch] * (float) got);
+                if (got < want)
+                {
+                    if (got > 0) addDropFade(slot, output, chans, 0, got);
+                    if (got > 0 || lastOut[slot][0] != 0.0f || lastOut[slot][1] != 0.0f) startDropFade(slot);
+                    addDropFade(slot, output, chans, got, numFrames);
+                    backFade[slot] = dropFadeFrames;
+                }
+                else addDropFade(slot, output, chans, 0, numFrames);
                 if (chans == 1) chPk[1] = chPk[0];   // a mono device: both bars show the one channel
                 clientPeakLevel[slot] .store(std::max(chPk[0], chPk[1]), std::memory_order_relaxed);
                 clientPeakLevelL[slot].store(chPk[0], std::memory_order_relaxed);
@@ -732,6 +762,27 @@ private:
     // Two master-bus inserts (message thread writes params, audio thread reads/runs).
     std::atomic<int>           masterInsAlgo[kMasterInserts] { };                       // 0 = None
     std::atomic<float>         masterInsParam[kMasterInserts][VoiceParams::kInsertSlotCount] { };
+    // Audio thread only: a client that runs short or leaves fades from its last sample to zero, and fades in when it returns.
+    int                        dropFadeFrames = 128;                  // 2.7 ms at any sample rate (prepare)
+    float                      lastOut[kMaxClients][2] {};            // its last sample sent to the mix (L, R)
+    float                      dropFrom[kMaxClients][2] {};           // where the running fade started
+    int                        dropLeft[kMaxClients] {};              // frames of it left
+    int                        backFade[kMaxClients] {};              // frames of the fade-in left
+    void startDropFade(int slot) noexcept
+    {
+        const float left = (float) dropLeft[slot] / (float) dropFadeFrames;   // what an unfinished fade still adds
+        for (int c = 0; c < 2; ++c) { dropFrom[slot][c] = dropFrom[slot][c] * left + lastOut[slot][c]; lastOut[slot][c] = 0.0f; }
+        dropLeft[slot] = dropFadeFrames;
+    }
+    void addDropFade(int slot, float* const* output, int chans, int begin, int end) noexcept
+    {
+        for (int i = begin; i < end && dropLeft[slot] > 0; ++i)
+        {
+            const float g = (float) --dropLeft[slot] / (float) dropFadeFrames;
+            for (int c = 0; c < chans; ++c) output[c][i] += dropFrom[slot][c == 1 ? 1 : 0] * g;
+        }
+    }
+
     float                      stripNow[kMaxClients][2] {};           // audio thread only: the strip gains (L, R) the last block ended at
     bool                       stripPrimed[kMaxClients] {};
     float                      masterGainNow = -1.0f;                 // audio thread only; negative = no block yet

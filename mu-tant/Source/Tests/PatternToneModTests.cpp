@@ -62,6 +62,42 @@ namespace
         p.releaseResources();
         return crossingHz(all, 16 * 512, 48 * 512);
     }
+
+    // A held note with a full pitch and filter envelope, one octave up; `edit` holds both patterns' locks for one block, as a
+    // draw in the designer does. Returns everything played.
+    std::vector<float> enveloped(bool edit)
+    {
+        mu_golden_rig::OwnedProcessor p;
+        mu_golden::MockHost host;
+        host.bpm = 30.0;
+        p.setPlayHead(&host);
+        p.setRateAndBufferSizeDetails(48000.0, 512);
+        p.prepareToPlay(48000.0, 512);
+        mu_golden_rig::openGate(p.apvts, 0);
+        mu_golden_rig::setVoice(p.apvts, 0, "o1_wt", 0);
+        mu_golden_rig::setVoice(p.apvts, 0, "o2_lvl", -60.0f);
+        mu_golden_rig::setVoice(p.apvts, 0, "flt_cut", 200.0f);
+        mu_golden_rig::setVoice(p.apvts, 0, "flt_env_depth", 1.0f);
+        mu_golden_rig::setVoice(p.apvts, 0, "o1_penv_depth", 12.0f);
+        auto& pat = p.getPattern(0);
+        for (auto* g : { &pat.filterGate, &pat.pitchGate }) g->addEnvelope({ 0, 16, 0.0f, 0.0f, 0.0f, false });
+        std::vector<float> all;
+        for (int b = 0; b < 40; ++b)
+        {
+            const bool locked = edit && b == 30;
+            if (locked) { mu_core::spinLock(pat.filterGate.editLock); mu_core::spinLock(pat.pitchGate.editLock); }
+            juce::AudioBuffer<float> buf(2, 512);
+            buf.clear();
+            juce::MidiBuffer midi;
+            p.processBlock(buf, midi);
+            if (locked) { mu_core::spinUnlock(pat.filterGate.editLock); mu_core::spinUnlock(pat.pitchGate.editLock); }
+            all.insert(all.end(), buf.getReadPointer(0), buf.getReadPointer(0) + 512);
+            host.ppq += 512.0 * host.bpm / (60.0 * 48000.0);
+        }
+        p.setPlayHead(nullptr);
+        p.releaseResources();
+        return all;
+    }
 }
 
 struct MuTantPatternToneModTests : juce::UnitTest
@@ -80,6 +116,18 @@ struct MuTantPatternToneModTests : juce::UnitTest
         expectWithinAbsoluteError(knobD / c, std::pow(2.0, 2.0 / 12.0), 0.02);   // the knob: one degree is D (zero-crossing estimate)
         expectWithinAbsoluteError(modD / c, std::pow(2.0, 2.0 / 12.0), 0.02);    // the smooth source lands on D too
         expect(std::abs(modD / c - std::pow(2.0, 1.0 / 12.0)) > 0.03, "and not on the chromatic C#");
+
+        beginTest("an edit in progress holds the pitch and filter envelopes where they were");
+        const auto plain = enveloped(false), edited = enveloped(true);
+        float loudest = 0.0f, furthest = 0.0f;
+        for (size_t i = 30 * 512; i < 31 * 512; ++i)
+        {
+            loudest  = juce::jmax(loudest, std::abs(plain[i]));
+            furthest = juce::jmax(furthest, std::abs(plain[i] - edited[i]));
+        }
+        logMessage("envelopes during an edit: " + juce::String(furthest, 4) + " away, of " + juce::String(loudest, 4));
+        expect(loudest > 0.01f, "the note sounds");
+        expect(furthest < 0.25f * loudest, "the edited block jumped");
     }
 };
 
