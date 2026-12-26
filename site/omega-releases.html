@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Omega Release Notes | Transwarp Development Project</title>
+  <meta name="description" content="What&#x27;s new in Omega Rack, DFAM, Mother-32, Subharmonicon, Labyrinth and SDS-3. Release notes for each version.">
+  <link rel="canonical" href="https://transwarp.me/omega-releases">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://transwarp.me/omega-releases">
+  <meta property="og:image" content="https://transwarp.me/omega-rack-semi-modular-patching.jpg">
+  <meta property="og:title" content="Omega Release Notes | Transwarp Development Project">
+  <meta property="og:description" content="What&#x27;s new in Omega Rack, DFAM, Mother-32, Subharmonicon, Labyrinth and SDS-3. Release notes for each version.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Syne:wght@700;800&family=Space+Mono:wght@400;700&family=Outfit:wght@300;400;500;600&display=swap" rel="stylesheet">
+  <style>
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+:root {
+  --bg: #07060E; --bg2: #0D0B18; --bg3: #131128; --bg4: #1A1834;
+  --accent: #6B5FE4; --accent-b: #8B80F0; --glow: rgba(107,95,228,0.35);
+  --teal: #1DB880; --teal-b: #2ECFA0; --glow2: rgba(29,184,128,0.25);
+  --amber: #D4895C; --amber-b: #E8A878;
+  --cyan: #3CB8D4; --cyan-b: #5CCEE8;
+  --text: #E8E4D8; --text2: #7A758F; --text3: #4A4565;
+  --border: #1E1C32; --border2: #2A2745;
+  --ff-disp: 'Syne', sans-serif; --ff-mono: 'Space Mono', monospace; --ff-body: 'Outfit', sans-serif;
+}
+html { scroll-behavior: smooth; }
+body { background: var(--bg); color: var(--text); font-family: var(--ff-body); font-size: 16px; line-height: 1.6; overflow-x: hidden; }
+a { color: inherit; text-decoration: none; }
+.container { max-width: 880px; margin: 0 auto; padding: 0 40px; }
+nav { position: fixed; top: 0; left: 0; right: 0; z-index: 100; padding: 0 32px; height: 56px; display: flex; align-items: center; justify-content: space-between; background: rgba(7,6,14,0.85); backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); }
+.nav-logo { display: flex; flex-direction: column; line-height: 1; gap: 2px; }
+.nav-logo .brand { font-family: var(--ff-disp); font-size: 17px; font-weight: 800; letter-spacing: -0.02em; color: var(--text); }
+.nav-logo .sub { font-family: var(--ff-mono); font-size: 8px; letter-spacing: 0.14em; color: var(--text3); text-transform: uppercase; }
+.nav-links { display: flex; align-items: center; gap: 26px; }
+.nav-links a { font-family: var(--ff-mono); font-size: 11px; letter-spacing: 0.1em; color: var(--text2); text-transform: uppercase; transition: color .2s; }
+.nav-links a:hover, .nav-links a.active { color: var(--text); }
+.nav-links .nav-clid { color: var(--accent-b); text-transform: none; }
+.nav-links .nav-tant { color: var(--amber-b); text-transform: none; }
+.nav-links .nav-free { color: var(--cyan-b); text-transform: none; }
+.nav-links .nav-cta { background: var(--accent); color: #fff !important; padding: 8px 16px; border-radius: 4px; font-size: 11px; letter-spacing: 0.08em; text-transform: none; }
+
+/* ── RELEASE NOTES ── */
+.rn-hero { padding-top: 130px; padding-bottom: 10px; }
+.rn-eyebrow { font-family: var(--ff-mono); font-size: 10px; letter-spacing: 0.22em; color: #FF8F80; text-transform: uppercase; margin-bottom: 14px; }
+.rn-hero h1 { font-family: var(--ff-disp); font-size: clamp(30px,4vw,46px); font-weight: 800; line-height: 1.0; letter-spacing: -0.03em; margin-bottom: 14px; }
+.rn-hero h1 .mu { color: #FF8F80; }
+.rn-hero p { font-size: 16px; font-weight: 300; color: var(--text2); max-width: 620px; }
+.rn-hero .rn-links { margin-top: 18px; display: flex; flex-wrap: wrap; gap: 8px 18px; font-family: var(--ff-mono); font-size: 11px; letter-spacing: 0.06em; }
+.rn-hero .rn-links a { color: #FF8F80; }
+
+.release { padding: 38px 0; border-top: 1px solid var(--border); }
+.release:first-of-type { border-top: none; }
+.rel-head { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; margin-bottom: 22px; }
+.rel-ver { font-family: var(--ff-disp); font-size: 24px; font-weight: 800; letter-spacing: -0.02em; }
+.rel-date { font-family: var(--ff-mono); font-size: 11px; color: var(--text3); letter-spacing: 0.08em; }
+.rel-pill { font-family: var(--ff-mono); font-size: 9px; letter-spacing: 0.14em; text-transform: uppercase; padding: 3px 9px; border-radius: 3px; }
+.rel-pill.testing { color: var(--amber-b); border: 1px solid var(--amber); }
+.rel-pill.current { color: var(--teal-b); border: 1px solid var(--teal); }
+.rel-note { font-size: 13px; color: var(--text2); margin: -10px 0 22px; font-style: italic; }
+
+.rn-group { margin-bottom: 20px; }
+.rn-group h3 { font-family: var(--ff-mono); font-size: 10px; letter-spacing: 0.18em; text-transform: uppercase; margin-bottom: 10px; }
+.rn-group.new h3 { color: var(--teal-b); }
+.rn-group.improved h3 { color: var(--cyan-b); }
+.rn-group.fixed h3 { color: var(--amber-b); }
+.rn-group ul { list-style: none; display: flex; flex-direction: column; gap: 8px; }
+.rn-group li { position: relative; padding-left: 18px; font-size: 15px; color: var(--text); line-height: 1.55; }
+.rn-group li::before { content: ''; position: absolute; left: 2px; top: 10px; width: 5px; height: 5px; border-radius: 50%; background: var(--border2); }
+.rn-group.new li::before { background: var(--teal); }
+.rn-group.improved li::before { background: var(--cyan); }
+.rn-group.fixed li::before { background: var(--amber); }
+.ref { font-family: var(--ff-mono); font-size: 11px; color: var(--text3); }
+
+footer { border-top: 1px solid var(--border); padding: 44px 0 36px; margin-top: 60px; }
+.footer-bottom { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.footer-bottom .copy { font-family: var(--ff-mono); font-size: 10px; letter-spacing: 0.1em; color: var(--text3); }
+.footer-social { display: flex; gap: 16px; }
+.footer-social a { font-family: var(--ff-mono); font-size: 10px; letter-spacing: 0.08em; color: var(--text3); text-transform: uppercase; }
+@media (max-width: 600px) { .container { padding: 0 20px; } nav { padding: 0 20px; } .nav-links { gap: 16px; } }
+</style>
+  <style>
+    [aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; filter: grayscale(0.4); }
+    [aria-disabled="true"]:hover { box-shadow: none !important; transform: none !important; }
+  </style>
+  <style>
+    .rn-product { scroll-margin-top: 80px; padding-top: 50px; }
+    .rn-product > h2 { font-family: var(--ff-disp); font-size: 32px; font-weight: 800; letter-spacing: -0.02em; color: #FF8F80; }
+    .rn-product .rn-about { font-family: var(--ff-mono); font-size: 11px; color: var(--text2); text-decoration: underline; }
+    h3.rel-ver { margin: 0; }
+  </style>
+  <link rel="stylesheet" href="site.css">
+</head>
+<body>
+  <nav>
+    <a href="index.html" class="nav-logo">
+      <span class="brand"><span class="mu">μ</span>-series</span>
+      <span class="sub">Transwarp Development Project</span>
+    </a>
+    <button class="nav-toggle" type="button" aria-label="Menu" aria-expanded="false" aria-controls="nav-links"><span></span><span></span><span></span></button>
+    <div class="nav-links" id="nav-links">
+      <div class="nav-dd">
+        <button class="nav-dd-btn active" type="button" aria-haspopup="true" aria-expanded="false">Products <span class="caret">▾</span></button>
+        <div class="nav-menu"><div class="nm-list">
+          <a href="mu-clid.html" class="nm nm-clid"><span class="nm-name"><span class="mu-d">μ</span>-clid</span><span class="nm-tag ">Licence <span data-price="mu-clid">£20</span></span><span class="nm-desc">Euclidean rhythm sequencer</span></a>
+          <a href="mu-tant.html" class="nm nm-tant"><span class="nm-name"><span class="mu-d">μ</span>-tant</span><span class="nm-tag ">Licence <span data-price="mu-tant">£20</span></span><span class="nm-desc">Wavetable drone sequencer</span></a>
+          <a href="mu-toni.html" class="nm nm-toni"><span class="nm-name"><span class="mu-d">μ</span>-toni</span><span class="nm-tag ">Licence <span data-price="mu-toni">£20</span></span><span class="nm-desc">Generative arpeggiator</span></a>
+          <a href="mu-on.html" class="nm nm-on"><span class="nm-name"><span class="mu-d">μ</span>-on</span><span class="nm-tag ">Licence <span data-price="mu-on">£20</span></span><span class="nm-desc">909-style groove sequencer</span></a>
+          <a href="mu-tilate.html" class="nm nm-tilate"><span class="nm-name"><span class="mu-d">μ</span>-tilate</span><span class="nm-tag ">Licence <span data-price="mu-tilate">£20</span></span><span class="nm-desc">Loop slicer</span></a>
+          <a href="mu-clid-midi.html" class="nm nm-midi"><span class="nm-name"><span class="mu-d">μ</span>-clid MIDI</span><span class="nm-tag free">Free</span><span class="nm-desc">Euclidean MIDI effect</span></a>
+          <a href="mu-toni-midi.html" class="nm nm-toni-midi"><span class="nm-name"><span class="mu-d">μ</span>-toni MIDI</span><span class="nm-tag free">Free</span><span class="nm-desc">Arpeggiator MIDI effect</span></a>
+          <a href="mu-link.html" class="nm nm-link"><span class="nm-name"><span class="mu-d">μ</span>-link</span><span class="nm-tag free">Free</span><span class="nm-desc">Sync hub and performance mixer</span></a>
+          <a href="mu-tronic.html" class="nm nm-tronic"><span class="nm-name"><span class="mu-d">μ</span>-tronic</span><span class="nm-tag ">Licence <span data-price="mu-tronic">£30</span></span><span class="nm-desc">A performance instrument for live play</span></a>
+          <a href="omega.html" class="nm nm-omega active"><span class="nm-name">Omega</span><span class="nm-tag free">Free</span><span class="nm-desc">Semi-modular synths, drums and a rack</span></a>
+        </div></div>
+      </div>
+      <a href="index.html#live">Live</a>
+      <a href="index.html#pricing">Pricing</a>
+      <a href="index.html#community">Community</a>
+      <a href="download.html" class="nav-cta">Download</a>
+    </div>
+  </nav>
+
+  <main>
+    <section class="rn-hero">
+      <div class="container">
+        <div class="rn-eyebrow">Release Notes</div>
+        <h1>Omega: what's new</h1>
+        <p>Every change that affects you, instrument by instrument. Numbers in brackets are our internal tracking references.</p>
+        <div class="rn-links"><a href="#omega-dfam">DFAM</a><a href="#omega-mother-32">Mother-32</a><a href="#omega-subharmonicon">Subharmonicon</a><a href="#omega-labyrinth">Labyrinth</a><a href="#omega-sds-3">SDS-3</a><a href="#omega-rack">Rack</a><a href="download.html#omega">Download &darr;</a></div>
+      </div>
+    </section>
+    <div class="container">
+      <div class="rn-product" id="omega-dfam"><h2>Omega DFAM</h2><a class="rn-about" href="omega-dfam.html">About Omega DFAM</a>
+      <section class="release">
+        <div class="rel-head"><h3 class="rel-ver">v1.0.0.50</h3><span class="rel-date">released 26 December 2026</span><span class="rel-pill current">Current</span></div>
+        <div class="rn-group new">
+          <h3>New</h3>
+          <ul>
+            <li>Up to four patch cables can go into one input, and their signals add together, held within a safe limit. Before, a second cable replaced the first.</li>
+          </ul>
+        </div>
+        <div class="rn-group fixed">
+          <h3>Fixed</h3>
+          <ul>
+            <li>Closing the window, or removing the plugin, while a menu is open no longer crashes it. In Bitwig one such crash stopped every plugin running beside it.</li>
+            <li>Switching the plugin off in the host fades the sound out and back in instead of cutting it, and no note is left hanging when it comes back. <span class="ref">(50)</span></li>
+            <li>A project saved again and again keeps every knob exactly where it was; a few could change in their last decimal place at each save. <span class="ref">(50)</span></li>
+          </ul>
+        </div>
+      </section>
+      <section class="release">
+        <div class="rel-head"><h3 class="rel-ver">v1.0.0.31</h3><span class="rel-date">released 24 December 2026</span></div>
+        <div class="rn-group improved">
+          <h3>Improved</h3>
+          <ul>
+            <li>Notes run into each other smoothly, as on an analogue synth, with no click when one starts over another. SMOOTH on the panel switches this off so you can compare. <span class="ref">(37)</span></li>
+            <li>The panel looks like the real thing: metal, wood, gloss knobs and satin black paint, with light and shadow. <span class="ref">(38)</span></li>
+          </ul>
+        </div>
+        <div class="rn-group fixed">
+          <h3>Fixed</h3>
+          <ul>
+            <li>Opening the filter right up no longer jams it, which gave a loud thump or silence. Resonance now stays strong at high cutoffs, so bright, resonant patches sound more resonant than before. <span class="ref">(31)</span></li>
+            <li>A quiet hit straight after a loud one no longer clicks. <span class="ref">(32)</span></li>
+            <li>Moving or automating a knob no longer crackles. <span class="ref">(33)</span></li>
+            <li>Flicking the waveform or filter mode switches, and loading a preset while playing, no longer clicks. <span class="ref">(36)</span></li>
+          </ul>
+        </div>
+      </section>
+      <section class="release">
+        <div class="rel-head"><h3 class="rel-ver">v0.1.11</h3><span class="rel-date">released 23 December 2026</span></div>
+        <div class="rn-group new">
+          <h3>New</h3>
+          <ul>
+            <li>Stackable patch cables. Several plugs on one jack fan out so each can be grabbed; Ctrl-drag a patched input to take the same signal on to another input, Ctrl-drag an output's plug to move that cable, and right-click an output to see, recolour or unplug the cables it feeds.</li>
+          </ul>
+        </div>
+        <div class="rn-group improved">
+          <h3>Improved</h3>
+          <ul>
+            <li>Patch cables are thicker and shaded, with bigger plugs, and the walnut sides show their grain.</li>
+            <li>A cable only ever joins an output to an input: let go of a plug on the wrong kind of jack and nothing changes, a moved cable goes back where it was, and the status bar says why. Before, a moved cable dropped on an output came unplugged.</li>
+            <li>A moved cable keeps its colour and takes any cables stacked on it along, and dragging a plug no longer unplugs it until you let go.</li>
+            <li>The switches are drawn as chrome toggles, their position names can be clicked, and the status bar shows the current setting.</li>
+            <li>With HOST SYNC on, the sequencer locks to the DAW's timeline: start playback anywhere, loop or jump, and it plays the step it would have reached from bar 1.</li>
+          </ul>
+        </div>
+      </section>
+      <section class="release">
+        <div class="rel-head"><h3 class="rel-ver">v0.1.2</h3><span class="rel-date">released 22 December 2026</span></div>
+        <p class="rel-note">First release.</p>
+        <div class="rn-group new">
+          <h3>New</h3>
+          <ul>
+            <li>The full DFAM: two VCOs, noise, ladder filter, decay envelopes, the 8-step pitch and velocity sequencer and the complete patch bay.</li>
+            <li>Factory presets, the sequencer follows the DAW transport (HOST SYNC) or MIDI clock, and a Standalone app.</li>
+          </ul>
+        </div>
+      </section>
+      </div>
+      <div class="rn-product" id="omega-mother-32"><h2>Omega Mother-32</h2><a class="rn-about" href="omega-mother-32.html">About Omega Mother-32</a>
+      <section class="release">
+        <div class="rel-head"><h3 class="rel-ver">v1.0.0.50</h3><span class="rel-date">released 26 December 2026</span><span class="rel-pill current">Current</span></div>
+        <div class="rn-group new">
+          <h3>New</h3>
+          <ul>
+            <li>Up to four patch cables can go into one input, and their signals add together, held within a safe limit. Before, a second cable replaced the first.</li>
+          </ul>
+        </div>
+        <div class="rn-group fixed">
+          <h3>Fixed</h3>
+          <ul>
+            <li>Closing the window, or removing the plugin, while a menu is open no longer crashes it. In Bitwig one such crash stopped every plugin running beside it.</li>
+            <li>Switching the plugin off in the host fades the sound out and back in instead of cutting it, and no note is left hanging when it comes back. <span class="ref">(50)</span></li>
+            <li>A project saved again and again keeps every knob exactly where it was; a few could change in their last decimal place at each save. <span class="ref">(50)</span></li>
+          </ul>
+        </div>
+      </section>
+      <section class="release">
+        <div class="rel-head"><h3 class="rel-ver">v1.0.0.31</h3><span class="rel-date">released 24 December 2026</span></div>
+        <div class="rn-group improved">
+          <h3>Improved</h3>
+          <ul>
+            <li>Notes run into each other smoothly, as on an analogue synth, with no click when one starts over another. SMOOTH on the panel switches this off so you can compare. <span class="ref">(37)</span></li>
+            <li>The panel looks like the real thing: metal, wood, gloss knobs and satin black paint, with light and shadow. The buttons are now grey keys, with arrows for KB and STEP. <span class="ref">(38)</span></li>
+          </ul>
+        </div>
+        <div class="rn-group fixed">
+          <h3>Fixed</h3>
+          <ul>
+            <li>Opening the filter right up no longer jams it, which gave a loud thump or silence. Resonance now stays strong at high cutoffs, so bright, resonant patches sound more resonant than before. <span class="ref">(31)</span></li>
+            <li>Moving or automating a knob no longer crackles. <span class="ref">(33)</span></li>
+            <li>Notes no longer start and end with a low thump when the pulse wave is narrow. <span class="ref">(34)</span></li>
+            <li>Notes no longer hang when the DAW sends All Notes Off, or stops and restarts audio. <span class="ref">(35)</span></li>
+            <li>Flicking the waveform, filter mode or VCA mode switches, and loading a preset while playing, no longer clicks. <span class="ref">(36)</span></li>
+          </ul>
+        </div>
+      </section>
+      <section class="release">
+        <div class="rel-head"><h3 class="rel-ver">v0.1.11</h3><span class="rel-date">released 23 December 2026</span></div>
+        <div class="rn-group new">
+          <h3>New</h3>
+          <ul>
+            <li>Stackable patch cables. Several plugs on one jack fan out so each can be grabbed; Ctrl-drag a patched input to take the same signal on to another input, Ctrl-drag an output's plug to move that cable, and right-click an output to see, recolour or unplug the cables it feeds.</li>
+          </ul>
+        </div>
+        <div class="rn-group improved">
+          <h3>Improved</h3>
+          <ul>
+            <li>Patch cables are thicker and shaded, with bigger plugs, and the walnut sides show their grain.</li>
+            <li>A cable only ever joins an output to an input: let go of a plug on the wrong kind of jack and nothing changes, a moved cable goes back where it was, and the status bar says why. Before, a moved cable dropped on an output came unplugged.</li>
+            <li>A moved cable keeps its colour and takes any cables stacked on it along, and dragging a plug no longer unplugs it until you let go.</li>
+            <li>The switches are drawn as chrome toggles, their position names can be clicked, and the status bar shows the current setting.</li>
+            <li>With HOST SYNC on, the sequencer locks to the DAW's timeline: start playback anywhere, loop or jump, and it plays the step it would have reached from bar 1.</li>
+          </ul>
+        </div>
+      </section>
+      <section class="release">
+        <div class="rel-head"><h3 class="rel-ver">v0.1.2</h3><span class="rel-date">released 22 December 2026</span></div>
+        <p class="rel-note">First release.</p>
+        <div class="rn-group new">
+          <h3>New</h3>
+          <ul>
+            <li>The full Mother-32: VCO, filter, envelope, LFO, the 32-step sequencer with 64 patterns, keyboard play from MIDI and the complete patch bay.</li>
+            <li>Factory presets, HOST SYNC or MIDI clock, and a Standalone app.</li>
+          </ul>
+        </div>
+      </section>
+      </div>
+      <div class="rn-product" id="omega-subharmonicon"><h2>Omega Subharmonicon</h2><a class="rn-about" href="omega-subharmonicon.html">About Omega Subharmonicon</a>
+      <section class="release">
+        <div class="rel-head"><h3 class="rel-ver">v1.0.0.50</h3><span class="rel-date">released 26 December 2026</span><span class="rel-pill current">Current</span></div>
+        <div class="rn-group new">
+          <h3>New</h3>
+          <ul>
+            <li>Up to four patch cables can go into one input, and their signals add together, held within a safe limit. Before, a second cable replaced the first.</li>
+          </ul>
+        </div>
+        <div class="rn-group fixed">
+          <h3>Fixed</h3>
+          <ul>
+            <li>Closing the window, or removing the plugin, while a menu is open no longer crashes it. In Bitwig one such crash stopped every plugin running beside it.</li>
+            <li>Switching the plugin off in the host fades the sound out and back in instead of cutting it, and no note is left hanging when it comes back. <span class="ref">(50)</span></li>
+            <li>A project saved again and again keeps every knob exactly where it was; a few could change in their last decimal place at each save. <span class="ref">(50)</span></li>
+            <li>With a pre-roll (a host that starts before bar 1), bar 1 now starts on step 1 of both sequencers. <span class="ref">(50)</span></li>
+          </ul>
+        </div>
+      </section>
+      <section class="release">
+        <div class="rel-head"><h3 class="rel-ver">v1.0.0.31</h3><span class="rel-date">released 24 December 2026</span></div>
+        <div class="rn-group improved">
+          <h3>Improved</h3>
+          <ul>
+            <li>Notes run into each other smoothly, as on an analogue synth, with no click when one starts over another. SMOOTH on the panel switches this off so you can compare. <span class="ref">(37)</span></li>
+            <li>The panel looks like the real thing: metal, wood, gloss knobs and satin black paint, with light and shadow. The buttons are now grey keys with their names on them. <span class="ref">(38)</span></li>
+          </ul>
+        </div>
+        <div class="rn-group fixed">
+          <h3>Fixed</h3>
+          <ul>
+            <li>Opening the filter right up no longer jams it, which gave a loud thump or silence. Resonance now stays strong at high cutoffs, so bright, resonant patches sound more resonant than before. <span class="ref">(31)</span></li>
+            <li>Moving or automating a knob no longer crackles. <span class="ref">(33)</span></li>
+            <li>Notes no longer start and end with a low thump when a voltage is patched into a PWM jack. <span class="ref">(34)</span></li>
+            <li>Notes no longer hang when the DAW sends All Notes Off, or stops and restarts audio. <span class="ref">(35)</span></li>
+            <li>Flicking a waveform switch, and loading a preset while playing, no longer clicks. <span class="ref">(36)</span></li>
+          </ul>
+        </div>
+      </section>
+      <section class="release">
+        <div class="rel-head"><h3 class="rel-ver">v0.1.11</h3><span class="rel-date">released 23 December 2026</span></div>
+        <div class="rn-group new">
+          <h3>New</h3>
+          <ul>
+            <li>Stackable patch cables. Several plugs on one jack fan out so each can be grabbed; Ctrl-drag a patched input to take the same signal on to another input, Ctrl-drag an output's plug to move that cable, and right-click an output to see, recolour or unplug the cables it feeds.</li>
+          </ul>
+        </div>
+        <div class="rn-group improved">
+          <h3>Improved</h3>
+          <ul>
+            <li>Patch cables are thicker and shaded, with bigger plugs, and the walnut sides show their grain.</li>
+            <li>A cable only ever joins an output to an input: let go of a plug on the wrong kind of jack and nothing changes, a moved cable goes back where it was, and the status bar says why. Before, a moved cable dropped on an output came unplugged.</li>
+            <li>A moved cable keeps its colour and takes any cables stacked on it along, and dragging a plug no longer unplugs it until you let go.</li>
+            <li>The switches are drawn as chrome toggles, their position names can be clicked, and the status bar shows the current setting.</li>
+            <li>With HOST SYNC on, both sequencers and the rhythm generators lock to the DAW's timeline: start playback anywhere, loop or jump, and they play what they would have reached from bar 1.</li>
+          </ul>
+        </div>
+      </section>
+      <section class="release">
+        <div class="rel-head"><h3 class="rel-ver">v0.1.2</h3><span class="rel-date">released 22 December 2026</span></div>
+        <p class="rel-note">First release.</p>
+        <div class="rn-group new">
+          <h3>New</h3>
+          <ul>
+            <li>The full Subharmonicon: two VCOs with two subharmonics each, the two 4-step sequencers, four rhythm generators, the quantizer and the complete patch bay.</li>
+            <li>Factory presets, HOST SYNC or MIDI clock, and a Standalone app.</li>
+          </ul>
+        </div>
+      </section>
+      </div>
+      <div class="rn-product" id="omega-labyrinth"><h2>Omega Labyrinth</h2><a class="rn-about" href="omega-labyrinth.html">About Omega Labyrinth</a>
+      <section class="release">
+        <div class="rel-head"><h3 class="rel-ver">v1.0.0.50</h3><span class="rel-date">released 26 December 2026</span><span class="rel-pill current">Current</span></div>
+        <div class="rn-group new">
+          <h3>New</h3>
+          <ul>
+            <li>Up to four patch cables can go into one input, and their signals add together, held within a safe limit. Before, a second cable replaced the first.</li>
+          </ul>
+        </div>
+        <div class="rn-group fixed">
+          <h3>Fixed</h3>
+          <ul>
+            <li>Closing the window, or removing the plugin, while a menu is open no longer crashes it. In Bitwig one such crash stopped every plugin running beside it.</li>
+            <li>Switching the plugin off in the host fades the sound out and back in instead of cutting it, and no note is left hanging when it comes back. <span class="ref">(50)</span></li>
+            <li>A project saved again and again keeps every knob exactly where it was; a few could change in their last decimal place at each save. <span class="ref">(50)</span></li>
+            <li>The presets Swirling Magenta and Celestial Conversations made no sound; both now play. <span class="ref">(50)</span></li>
+          </ul>
+        </div>
+      </section>
+      <section class="release">
+        <div class="rel-head"><h3 class="rel-ver">v1.0.0.31</h3><span class="rel-date">released 24 December 2026</span></div>
+        <div class="rn-group improved">
+          <h3>Improved</h3>
+          <ul>
+            <li>Notes run into each other smoothly, as on an analogue synth, with no click when one starts over another. SMOOTH on the panel switches this off so you can compare. Sequencer steps into the wavefolder are smoothed too. <span class="ref">(37)</span></li>
+            <li>The panel looks like the real thing: metal, wood, gloss knobs and satin black paint, with light and shadow. <span class="ref">(38)</span></li>
+          </ul>
+        </div>
+        <div class="rn-group fixed">
+          <h3>Fixed</h3>
+          <ul>
+            <li>A quiet hit straight after a loud one no longer clicks. <span class="ref">(32)</span></li>
+            <li>Notes no longer start and end with a low thump when BIAS is turned up. <span class="ref">(34)</span></li>
+            <li>Flicking the ORDER switch, and loading a preset while playing, no longer clicks. <span class="ref">(36)</span></li>
+          </ul>
+        </div>
+      </section>
+      <section class="release">
+        <div class="rel-head"><h3 class="rel-ver">v0.1.11</h3><span class="rel-date">released 23 December 2026</span></div>
+        <div class="rn-group new">
+          <h3>New</h3>
+          <ul>
+            <li>Stackable patch cables. Several plugs on one jack fan out so each can be grabbed; Ctrl-drag a patched input to take the same signal on to another input, Ctrl-drag an output's plug to move that cable, and right-click an output to see, recolour or unplug the cables it feeds.</li>
+          </ul>
+        </div>
+        <div class="rn-group improved">
+          <h3>Improved</h3>
+          <ul>
+            <li>Patch cables are thicker and shaded, with bigger plugs, and the walnut sides show their grain.</li>
+            <li>A cable only ever joins an output to an input: let go of a plug on the wrong kind of jack and nothing changes, a moved cable goes back where it was, and the status bar says why. Before, a moved cable dropped on an output came unplugged.</li>
+            <li>A moved cable keeps its colour and takes any cables stacked on it along, and dragging a plug no longer unplugs it until you let go.</li>
+            <li>The switches are drawn as chrome toggles, their position names can be clicked, and the status bar shows the current setting.</li>
+            <li>With HOST SYNC on, both sequencers' play positions lock to the DAW's timeline: start playback anywhere, loop or jump, and they play the step they would have reached from bar 1.</li>
+          </ul>
+        </div>
+        <div class="rn-group fixed">
+          <h3>Fixed</h3>
+          <ul>
+            <li>The BITS lights are no longer cut off at the top and bottom.</li>
+          </ul>
+        </div>
+      </section>
+      <section class="release">
+        <div class="rel-head"><h3 class="rel-ver">v0.1.2</h3><span class="rel-date">released 22 December 2026</span></div>
+        <p class="rel-note">First release.</p>
+        <div class="rn-group new">
+          <h3>New</h3>
+          <ul>
+            <li>The full Labyrinth: two voices, the two generative sequencers, the wavefolder and filter, and the complete patch bay.</li>
+            <li>Factory presets from the manual, HOST SYNC, MIDI clock and RESET, and a Standalone app.</li>
+          </ul>
+        </div>
+      </section>
+      </div>
+      <div class="rn-product" id="omega-sds-3"><h2>Omega SDS-3</h2><a class="rn-about" href="omega-sds-3.html">About Omega SDS-3</a>
+      <section class="release">
+        <div class="rel-head"><h3 class="rel-ver">v1.0.0.50</h3><span class="rel-date">released 26 December 2026</span><span class="rel-pill current">Current</span></div>
+        <div class="rn-group new">
+          <h3>New</h3>
+          <ul>
+            <li>A four-channel analogue drum synth after the Behringer SDS-3. Its sound follows the original Simmons SDS-3 circuit: each channel is a filter that turns from tuned noise into a ringing tone, with a decay from 50 ms to 7 s, an upward or downward pitch bend and an impact click. A shared LFO reaches audio speeds for bells and gongs, and RUN makes a fill step down in pitch. <span class="ref">(39)</span></li>
+            <li>Play it from MIDI (C, C#, D and D# in any octave are channels 1 to 4), with its HIT buttons, or by patching another instrument's trigger into a MIC jack. <span class="ref">(39)</span></li>
+            <li>Eight factory presets, from disco toms to thunder. <span class="ref">(39)</span></li>
+          </ul>
+        </div>
+      </section>
+      </div>
+      <div class="rn-product" id="omega-rack"><h2>Omega Rack</h2><a class="rn-about" href="omega-rack.html">About Omega Rack</a>
+      <section class="release">
+        <div class="rel-head"><h3 class="rel-ver">v1.0.0.50</h3><span class="rel-date">released 26 December 2026</span><span class="rel-pill current">Current</span></div>
+        <div class="rn-group new">
+          <h3>New</h3>
+          <ul>
+            <li>Up to four patch cables can go into one input, and their signals add together, held within a safe limit. Before, a second cable replaced the first.</li>
+          </ul>
+        </div>
+        <div class="rn-group fixed">
+          <h3>Fixed</h3>
+          <ul>
+            <li>Closing the window, or removing the plugin, while a menu is open no longer crashes it. In Bitwig one such crash stopped every plugin running beside it.</li>
+            <li>Switching the plugin off in the host fades the sound out and back in instead of cutting it, and no note is left hanging when it comes back. <span class="ref">(50)</span></li>
+            <li>A project saved again and again keeps every knob exactly where it was; a few could change in their last decimal place at each save. <span class="ref">(50)</span></li>
+            <li>The Subharmonicon and Labyrinth fixes above apply in the rack too. <span class="ref">(50)</span></li>
+          </ul>
+        </div>
+      </section>
+      <section class="release">
+        <div class="rel-head"><h3 class="rel-ver">v1.0.0.31</h3><span class="rel-date">released 24 December 2026</span></div>
+        <div class="rn-group improved">
+          <h3>Improved</h3>
+          <ul>
+            <li>The panel looks like the real thing: metal, wood, gloss knobs and satin black paint, with light and shadow. <span class="ref">(38)</span></li>
+          </ul>
+        </div>
+        <div class="rn-group fixed">
+          <h3>Fixed</h3>
+          <ul>
+            <li>The instruments' filter, click and knob fixes listed under each of them apply in the rack too. <span class="ref">(31, 32, 33)</span></li>
+            <li>The thump and hanging-note fixes listed under each instrument apply in the rack too. <span class="ref">(34, 35)</span></li>
+            <li>Removing or swapping an instrument while it plays no longer clicks. <span class="ref">(36)</span></li>
+          </ul>
+        </div>
+      </section>
+      <section class="release">
+        <div class="rel-head"><h3 class="rel-ver">v0.1.11</h3><span class="rel-date">released 23 December 2026</span></div>
+        <p class="rel-note">First release.</p>
+        <div class="rn-group new">
+          <h3>New</h3>
+          <ul>
+            <li>Omega Rack, as a plugin (VST3, CLAP) and a Standalone app: up to eight Omega instruments in one window, patched together with cables, and a mixer with level, pan, mute and solo for each.</li>
+            <li>The rack shows the instruments you have loaded and one ADD DEVICE row to add another.</li>
+            <li>In the plugin, eight extra outputs and an OWN OUT button on each mixer channel: on, that channel plays on its own output (its own track in the DAW) instead of the main mix, never both.</li>
+          </ul>
+        </div>
+      </section>
+      </div>
+      <p style="font-size:13px;color:var(--text2);padding:30px 0">Omega is an unofficial fan project. It is not made by, endorsed by or connected with Moog Music Inc., Simmons or Behringer. DFAM, Mother-32, Subharmonicon, Labyrinth and Moog are trademarks of Moog Music Inc.; Simmons, SDS-3 and Behringer belong to their owners. The names are used only to say which instrument each plugin is modelled on.</p>
+    </div>
+  </main>
+
+  <footer>
+    <div class="container">
+      <div class="footer-inner">
+        <div class="footer-brand">
+          <div class="fb-logo">Transwarp</div>
+          <div class="fb-sub">Development Project</div>
+          <p>Indie audio plugin development from Bath, UK. Building the <span class="mu-d">μ</span>-series and Omega: creative instruments for electronic music producers, made for the DAW and for the stage.</p>
+        </div>
+        <div class="footer-col"><h4>Products</h4><ul><li><a href="mu-clid.html"><span class="mu-d">μ</span>-clid</a></li><li><a href="mu-tant.html"><span class="mu-d">μ</span>-tant</a></li><li><a href="mu-toni.html"><span class="mu-d">μ</span>-toni</a></li><li><a href="mu-on.html"><span class="mu-d">μ</span>-on</a></li><li><a href="mu-tilate.html"><span class="mu-d">μ</span>-tilate</a></li><li><a href="mu-clid-midi.html"><span class="mu-d">μ</span>-clid MIDI</a></li><li><a href="mu-toni-midi.html"><span class="mu-d">μ</span>-toni MIDI</a></li><li><a href="mu-link.html"><span class="mu-d">μ</span>-link</a></li><li><a href="mu-tronic.html"><span class="mu-d">μ</span>-tronic</a></li><li><a href="omega.html">Omega</a></li></ul></div>
+        <div class="footer-col"><h4>Release notes</h4><ul><li><a href="mu-clid-releases.html"><span class="mu-d">μ</span>-clid</a></li><li><a href="mu-tant-releases.html"><span class="mu-d">μ</span>-tant</a></li><li><a href="mu-toni-releases.html"><span class="mu-d">μ</span>-toni</a></li><li><a href="mu-on-releases.html"><span class="mu-d">μ</span>-on</a></li><li><a href="mu-tilate-releases.html"><span class="mu-d">μ</span>-tilate</a></li><li><a href="mu-clid-midi-releases.html"><span class="mu-d">μ</span>-clid MIDI</a></li><li><a href="mu-toni-midi-releases.html"><span class="mu-d">μ</span>-toni MIDI</a></li><li><a href="mu-link-releases.html"><span class="mu-d">μ</span>-link</a></li><li><a href="mu-tronic-releases.html"><span class="mu-d">μ</span>-tronic</a></li><li><a href="mu-host-releases.html"><span class="mu-d">μ</span>-host</a></li><li><a href="omega-releases.html">Omega</a></li></ul></div>
+        <div class="footer-col"><h4>Company</h4><ul><li><a href="download.html">Download</a></li><li><a href="index.html#pricing">Pricing</a></li><li><a href="index.html#community">Community</a></li><li><a href="free-vst3-clap-plugins.html">Free VST3 &amp; CLAP plugins</a></li><li><a href="guides.html">Guides</a></li><li><a href="contact.html">Contact</a></li><li><a href="https://github.com/AndyTuke/mu-family">Source (GPLv3)</a></li><li><a href="mailto:info@transwarp.me">info@transwarp.me</a></li><li><a href="mailto:feedback@transwarp.me">Feedback and feature requests</a></li></ul></div>
+      </div>
+      <div class="footer-bottom">
+        <span class="copy">© 2026 Transwarp Development Project · transwarp.me · Bath, UK</span>
+        <div class="footer-social"><a href="https://github.com/AndyTuke/Omega">Omega on GitHub</a></div>
+      </div>
+    </div>
+  </footer>
+  <script src="prices.js" defer></script>
+  <script src="site.js"></script>
+</body>
+</html>

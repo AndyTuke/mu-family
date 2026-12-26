@@ -72,6 +72,13 @@ nav { position: fixed; top: 0; left: 0; right: 0; z-index: 100; padding: 0 32px;
 .dl-card.tilate { border-left: 3px solid #3A86E0; }
 .dl-card.tronic { border-left: 3px solid #D4668F; }
 .dl-card.tronic .dl-name .mu { color: #EC8BAE; }
+.dl-card.omega { border-left: 3px solid #E0594E; }
+.btn-dl.omega { background: #E0594E; color: #1A0706; }
+.btn-dl.omega:hover { box-shadow: 0 0 22px rgba(224,89,78,0.3); }
+.dl-omega { padding-top: 30px; border-top: 1px solid var(--border); }
+.dl-omega h2 { font-family: var(--ff-disp); font-size: 30px; font-weight: 800; letter-spacing: -0.02em; margin-bottom: 8px; }
+.dl-omega p { font-size: 15px; color: var(--text2); max-width: 680px; }
+.dl-omega a { color: #FF8F80; text-decoration: underline; }
 .dl-card.toni .dl-name .mu { color: var(--teal-b); }
 .dl-card.on .dl-name .mu { color: #E0C568; }
 .dl-card.tilate .dl-name .mu { color: #6FAEF5; }
@@ -219,6 +226,7 @@ footer { border-top: 1px solid var(--border); padding: 48px 0 36px; margin-top: 
           <a href="mu-toni-midi.html" class="nm nm-toni-midi"><span class="nm-name"><span class="mu-d">μ</span>-toni MIDI</span><span class="nm-tag free">Free</span><span class="nm-desc">Arpeggiator MIDI effect</span></a>
           <a href="mu-link.html" class="nm nm-link"><span class="nm-name"><span class="mu-d">μ</span>-link</span><span class="nm-tag free">Free</span><span class="nm-desc">Sync hub and performance mixer</span></a>
           <a href="mu-tronic.html" class="nm nm-tronic"><span class="nm-name"><span class="mu-d">μ</span>-tronic</span><span class="nm-tag ">Licence <span data-price="mu-tronic">£30</span></span><span class="nm-desc">A performance instrument for live play</span></a>
+          <a href="omega.html" class="nm nm-omega"><span class="nm-name">Omega</span><span class="nm-tag free">Free</span><span class="nm-desc">Semi-modular synths, drums and a rack</span></a>
         </div></div>
       </div>
       <a href="index.html#live">Live</a>
@@ -233,7 +241,7 @@ footer { border-top: 1px solid var(--border); padding: 48px 0 36px; margin-top: 
       <div class="container">
         <div class="dl-eyebrow">Downloads</div>
         <h1>Get the plugins.</h1>
-        <p>μ-clid MIDI, μ-toni MIDI and μ-link are freeware. μ-clid, μ-tant, μ-toni, μ-on, μ-tilate and μ-tronic are free to download and every feature works. Each shows a polite licence reminder once each time it loads. A one-off licence (<span data-price="mu-clid">£20</span>, or <span data-price="mu-tronic">£30</span> for μ-tronic) removes it for good. Every download is the current release. Everything is for Windows as VST3, CLAP and Standalone (μ-tronic is Standalone only).</p>
+        <p>μ-clid MIDI, μ-toni MIDI and μ-link are freeware, and so is everything in <a href="#omega" style="color:#FF8F80;text-decoration:underline">Omega</a>. μ-clid, μ-tant, μ-toni, μ-on, μ-tilate and μ-tronic are free to download and every feature works. Each shows a polite licence reminder once each time it loads. A one-off licence (<span data-price="mu-clid">£20</span>, or <span data-price="mu-tronic">£30</span> for μ-tronic) removes it for good. Every download is the current release. Everything is for Windows as VST3, CLAP and Standalone (μ-tronic is Standalone only).</p>
         <div class="ver-banner">
           <span class="ver-dot"></span>
           <div>
@@ -374,8 +382,89 @@ footer { border-top: 1px solid var(--border); padding: 48px 0 36px; margin-top: 
 
         </div>
 
+        <div class="dl-omega" id="omega">
+          <h2>Omega</h2>
+          <p>Five instruments modelled on semi-modular and drum hardware, and a rack to patch them together. The rack already contains all five, so it is the only download you need to play them together. Current release v1.0.0.50, 26 December 2026. <a href="omega.html">About Omega</a></p>
+        </div>
+        <div class="dl-list" style="padding-top:18px">
+
+          <div class="dl-card omega" id="omega-rack">
+            <div>
+              <div class="dl-name">Omega Rack<span class="dl-tag free">Free</span></div>
+              <div class="dl-formats">Eight-slot rack for the Omega instruments, with a mixer · VST3 · CLAP · Standalone · Windows</div>
+              <div class="dl-meta"><span>Version <b>v1.0.0.50</b></span><span>20.7 MB</span><span>Free · No licence reminder · No key needed</span></div>
+            </div>
+            <div class="dl-actions">
+              <a class="btn-dl omega" href="https://github.com/AndyTuke/Omega/releases/latest/download/Omega-Rack-Windows.zip">Download for Windows ↓</a>
+              <div class="dl-sub"><a href="omega-rack.html" style="color:#FF8F80">About</a> · <a href="omega-releases.html#omega-rack" style="color:#FF8F80">Release notes</a></div>
+            </div>
+          </div>
+
+          <div class="dl-card omega" id="omega-dfam">
+            <div>
+              <div class="dl-name">Omega DFAM<span class="dl-tag free">Free</span></div>
+              <div class="dl-formats">Analogue percussion synth, 8-step sequencer · VST3 · CLAP · Standalone · Windows</div>
+              <div class="dl-meta"><span>Version <b>v1.0.0.50</b></span><span>18.3 MB</span><span>Free · No licence reminder · No key needed</span></div>
+            </div>
+            <div class="dl-actions">
+              <a class="btn-dl omega" href="https://github.com/AndyTuke/Omega/releases/latest/download/Omega-DFAM-Windows.zip">Download for Windows ↓</a>
+              <div class="dl-sub"><a href="omega-dfam.html" style="color:#FF8F80">About</a> · <a href="omega-releases.html#omega-dfam" style="color:#FF8F80">Release notes</a></div>
+            </div>
+          </div>
+
+          <div class="dl-card omega" id="omega-mother-32">
+            <div>
+              <div class="dl-name">Omega Mother-32<span class="dl-tag free">Free</span></div>
+              <div class="dl-formats">Semi-modular mono synth, 32-step sequencer · VST3 · CLAP · Standalone · Windows</div>
+              <div class="dl-meta"><span>Version <b>v1.0.0.50</b></span><span>18.3 MB</span><span>Free · No licence reminder · No key needed</span></div>
+            </div>
+            <div class="dl-actions">
+              <a class="btn-dl omega" href="https://github.com/AndyTuke/Omega/releases/latest/download/Omega-Mother-32-Windows.zip">Download for Windows ↓</a>
+              <div class="dl-sub"><a href="omega-mother-32.html" style="color:#FF8F80">About</a> · <a href="omega-releases.html#omega-mother-32" style="color:#FF8F80">Release notes</a></div>
+            </div>
+          </div>
+
+          <div class="dl-card omega" id="omega-subharmonicon">
+            <div>
+              <div class="dl-name">Omega Subharmonicon<span class="dl-tag free">Free</span></div>
+              <div class="dl-formats">Polyrhythmic synth with subharmonics · VST3 · CLAP · Standalone · Windows</div>
+              <div class="dl-meta"><span>Version <b>v1.0.0.50</b></span><span>18.3 MB</span><span>Free · No licence reminder · No key needed</span></div>
+            </div>
+            <div class="dl-actions">
+              <a class="btn-dl omega" href="https://github.com/AndyTuke/Omega/releases/latest/download/Omega-Subharmonicon-Windows.zip">Download for Windows ↓</a>
+              <div class="dl-sub"><a href="omega-subharmonicon.html" style="color:#FF8F80">About</a> · <a href="omega-releases.html#omega-subharmonicon" style="color:#FF8F80">Release notes</a></div>
+            </div>
+          </div>
+
+          <div class="dl-card omega" id="omega-labyrinth">
+            <div>
+              <div class="dl-name">Omega Labyrinth<span class="dl-tag free">Free</span></div>
+              <div class="dl-formats">Generative two-voice synth · VST3 · CLAP · Standalone · Windows</div>
+              <div class="dl-meta"><span>Version <b>v1.0.0.50</b></span><span>18.3 MB</span><span>Free · No licence reminder · No key needed</span></div>
+            </div>
+            <div class="dl-actions">
+              <a class="btn-dl omega" href="https://github.com/AndyTuke/Omega/releases/latest/download/Omega-Labyrinth-Windows.zip">Download for Windows ↓</a>
+              <div class="dl-sub"><a href="omega-labyrinth.html" style="color:#FF8F80">About</a> · <a href="omega-releases.html#omega-labyrinth" style="color:#FF8F80">Release notes</a></div>
+            </div>
+          </div>
+
+          <div class="dl-card omega" id="omega-sds-3">
+            <div>
+              <div class="dl-name">Omega SDS-3<span class="dl-tag free">Free</span></div>
+              <div class="dl-formats">Four-channel analogue drum synth · VST3 · CLAP · Standalone · Windows</div>
+              <div class="dl-meta"><span>Version <b>v1.0.0.50</b></span><span>18.3 MB</span><span>Free · No licence reminder · No key needed</span></div>
+            </div>
+            <div class="dl-actions">
+              <a class="btn-dl omega" href="https://github.com/AndyTuke/Omega/releases/latest/download/Omega-SDS-3-Windows.zip">Download for Windows ↓</a>
+              <div class="dl-sub"><a href="omega-sds-3.html" style="color:#FF8F80">About</a> · <a href="omega-releases.html#omega-sds-3" style="color:#FF8F80">Release notes</a></div>
+            </div>
+          </div>
+
+        </div>
+        <p class="dl-help" style="margin:0 0 28px">Omega is an unofficial fan project, not made by, endorsed by or connected with Moog Music Inc., Simmons or Behringer.</p>
+
         <div class="dl-note" style="border-style: solid; border-color: var(--amber);">
-          <p style="margin:0 0 8px;"><strong style="color: var(--amber-b);">μ-host comes with every instrument.</strong> It is a free VST3 and CLAP plug-in, inside each instrument's zip, that plays one instrument channel in your DAW using the engines you have licensed. <a href="mu-host-releases.html" style="color:var(--accent-b)">μ-host release notes</a></p>
+          <p style="margin:0 0 8px;"><strong style="color: var(--amber-b);">μ-host comes with every μ-series instrument.</strong> It is a free VST3 and CLAP plug-in, inside each instrument's zip, that plays one instrument channel in your DAW using the engines you have licensed. <a href="mu-host-releases.html" style="color:var(--accent-b)">μ-host release notes</a></p>
           <p style="margin:0 0 8px;"><strong style="color: var(--amber-b);">macOS is on hold.</strong> Without an Apple code-signing certificate we can't sign and notarise the plug-ins for Mac, so macOS development is paused and there are no Mac downloads. If that changes, we will say so on the mailing list.</p>
           <p style="margin:0;"><strong style="color: var(--amber-b);">Windows only.</strong> Every download above is for Windows 10 or 11, 64-bit. Questions? Email <a href="mailto:support@transwarp.me">support@transwarp.me</a>.</p>
         </div>
@@ -437,8 +526,8 @@ footer { border-top: 1px solid var(--border); padding: 48px 0 36px; margin-top: 
           <div class="fb-sub">Development Project</div>
           <p>Indie audio plugin development from Bath, UK. Building the <span class="mu-d">μ</span>-series: creative instruments for electronic music producers, made for the DAW and for the stage.</p>
         </div>
-        <div class="footer-col"><h4>Products</h4><ul><li><a href="mu-clid.html"><span class="mu-d">μ</span>-clid</a></li><li><a href="mu-tant.html"><span class="mu-d">μ</span>-tant</a></li><li><a href="mu-toni.html"><span class="mu-d">μ</span>-toni</a></li><li><a href="mu-on.html"><span class="mu-d">μ</span>-on</a></li><li><a href="mu-tilate.html"><span class="mu-d">μ</span>-tilate</a></li><li><a href="mu-clid-midi.html"><span class="mu-d">μ</span>-clid MIDI</a></li><li><a href="mu-toni-midi.html"><span class="mu-d">μ</span>-toni MIDI</a></li><li><a href="mu-link.html"><span class="mu-d">μ</span>-link</a></li><li><a href="mu-tronic.html"><span class="mu-d">μ</span>-tronic</a></li></ul></div>
-        <div class="footer-col"><h4>Release notes</h4><ul><li><a href="mu-clid-releases.html"><span class="mu-d">μ</span>-clid</a></li><li><a href="mu-tant-releases.html"><span class="mu-d">μ</span>-tant</a></li><li><a href="mu-toni-releases.html"><span class="mu-d">μ</span>-toni</a></li><li><a href="mu-on-releases.html"><span class="mu-d">μ</span>-on</a></li><li><a href="mu-tilate-releases.html"><span class="mu-d">μ</span>-tilate</a></li><li><a href="mu-clid-midi-releases.html"><span class="mu-d">μ</span>-clid MIDI</a></li><li><a href="mu-toni-midi-releases.html"><span class="mu-d">μ</span>-toni MIDI</a></li><li><a href="mu-link-releases.html"><span class="mu-d">μ</span>-link</a></li><li><a href="mu-tronic-releases.html"><span class="mu-d">μ</span>-tronic</a></li><li><a href="mu-host-releases.html"><span class="mu-d">μ</span>-host</a></li></ul></div>
+        <div class="footer-col"><h4>Products</h4><ul><li><a href="mu-clid.html"><span class="mu-d">μ</span>-clid</a></li><li><a href="mu-tant.html"><span class="mu-d">μ</span>-tant</a></li><li><a href="mu-toni.html"><span class="mu-d">μ</span>-toni</a></li><li><a href="mu-on.html"><span class="mu-d">μ</span>-on</a></li><li><a href="mu-tilate.html"><span class="mu-d">μ</span>-tilate</a></li><li><a href="mu-clid-midi.html"><span class="mu-d">μ</span>-clid MIDI</a></li><li><a href="mu-toni-midi.html"><span class="mu-d">μ</span>-toni MIDI</a></li><li><a href="mu-link.html"><span class="mu-d">μ</span>-link</a></li><li><a href="mu-tronic.html"><span class="mu-d">μ</span>-tronic</a></li><li><a href="omega.html">Omega</a></li></ul></div>
+        <div class="footer-col"><h4>Release notes</h4><ul><li><a href="mu-clid-releases.html"><span class="mu-d">μ</span>-clid</a></li><li><a href="mu-tant-releases.html"><span class="mu-d">μ</span>-tant</a></li><li><a href="mu-toni-releases.html"><span class="mu-d">μ</span>-toni</a></li><li><a href="mu-on-releases.html"><span class="mu-d">μ</span>-on</a></li><li><a href="mu-tilate-releases.html"><span class="mu-d">μ</span>-tilate</a></li><li><a href="mu-clid-midi-releases.html"><span class="mu-d">μ</span>-clid MIDI</a></li><li><a href="mu-toni-midi-releases.html"><span class="mu-d">μ</span>-toni MIDI</a></li><li><a href="mu-link-releases.html"><span class="mu-d">μ</span>-link</a></li><li><a href="mu-tronic-releases.html"><span class="mu-d">μ</span>-tronic</a></li><li><a href="mu-host-releases.html"><span class="mu-d">μ</span>-host</a></li><li><a href="omega-releases.html">Omega</a></li></ul></div>
         <div class="footer-col"><h4>Company</h4><ul><li><a href="download.html">Download</a></li><li><a href="index.html#pricing">Pricing</a></li><li><a href="index.html#community">Community</a></li><li><a href="free-vst3-clap-plugins.html">Free VST3 &amp; CLAP plugins</a></li><li><a href="guides.html">Guides</a></li><li><a href="contact.html">Contact</a></li><li><a href="https://github.com/AndyTuke/mu-family">Source (GPLv3)</a></li><li><a href="mailto:info@transwarp.me">info@transwarp.me</a></li><li><a href="mailto:feedback@transwarp.me">Feedback and feature requests</a></li></ul></div>
       </div>
       <div class="footer-bottom">
@@ -495,6 +584,7 @@ footer { border-top: 1px solid var(--border); padding: 48px 0 36px; margin-top: 
     var pendingUrl = null;
 
     function productName(url) {
+      if (/Omega/.test(url)) return 'Omega download';
       if (/MIDI/i.test(url)) return 'μ-clid MIDI download';
       if (/Link/i.test(url)) return 'μ-link download';
       if (/Clid/i.test(url)) return 'μ-clid download';

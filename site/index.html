@@ -323,6 +323,22 @@ footer { border-top: 1px solid var(--border); padding: 48px 0 36px; }
     .btn-pc-outline:hover { background: color-mix(in srgb, var(--c) 12%, transparent); }
     .pcard a:focus-visible { outline: 2px solid var(--cb); outline-offset: 3px; }
 
+    /* ── OMEGA ── */
+    #omega { padding: 100px 0; border-top: 1px solid var(--border); }
+    .om-label { color: #FF8F80; }
+    .om-btn { background: #E0594E; color: #1A0706; }
+    .om-btn:hover { background: #FF8F80; box-shadow: 0 0 32px rgba(224,89,78,0.3); }
+    .om-shot { display: block; aspect-ratio: 4 / 3; border: 1px solid #E0594E; border-radius: 8px; overflow: hidden; }
+    .om-shot img { width: 100%; height: 100%; object-fit: cover; object-position: top; display: block; }
+    .om-row { display: grid; grid-template-columns: repeat(5,1fr); gap: 14px; margin-top: 44px; }
+    .om-card { background: var(--bg2); border: 1px solid var(--border2); border-radius: 8px; overflow: hidden; padding-bottom: 14px; transition: border-color .2s; }
+    .om-card:hover, .om-card:focus-visible { border-color: #E0594E; }
+    .om-card img { width: 100%; height: auto; display: block; margin-bottom: 12px; }
+    .om-card strong, .om-card span { display: block; padding: 0 14px; }
+    .om-card strong { font-family: var(--ff-disp); font-size: 15px; }
+    .om-card span { font-size: 12px; color: var(--text2); }
+    @media (max-width: 900px) { .om-row { grid-template-columns: 1fr 1fr; } }
+
     /* ── LICENCE AND PRICE ── */
     #pricing { padding: 100px 0; border-top: 1px solid var(--border); }
     .pay-inner { display: grid; grid-template-columns: 1fr 1fr; gap: 60px; align-items: center; }
@@ -384,6 +400,7 @@ footer { border-top: 1px solid var(--border); padding: 48px 0 36px; }
           <a href="mu-toni-midi.html" class="nm nm-toni-midi"><span class="nm-name"><span class="mu-d">μ</span>-toni MIDI</span><span class="nm-tag free">Free</span><span class="nm-desc">Arpeggiator MIDI effect</span></a>
           <a href="mu-link.html" class="nm nm-link"><span class="nm-name"><span class="mu-d">μ</span>-link</span><span class="nm-tag free">Free</span><span class="nm-desc">Sync hub and performance mixer</span></a>
           <a href="mu-tronic.html" class="nm nm-tronic"><span class="nm-name"><span class="mu-d">μ</span>-tronic</span><span class="nm-tag ">Licence <span data-price="mu-tronic">£30</span></span><span class="nm-desc">A performance instrument for live play</span></a>
+          <a href="omega.html" class="nm nm-omega"><span class="nm-name">Omega</span><span class="nm-tag free">Free</span><span class="nm-desc">Semi-modular synths, drums and a rack</span></a>
         </div></div>
       </div>
       <a href="index.html#live">Live</a>
@@ -575,6 +592,28 @@ footer { border-top: 1px solid var(--border); padding: 48px 0 36px; }
     </div>
   </section>
 
+  <section id="omega">
+    <div class="container">
+      <div class="pay-inner">
+        <a class="om-shot" href="omega.html" tabindex="-1" aria-hidden="true"><img src="omega-rack-semi-modular-patching.jpg" alt="Omega Rack with a DFAM patched to a Mother-32 by a red cable" width="1500" height="1676" loading="lazy"></a>
+        <div>
+          <div class="section-label om-label">Also from Transwarp</div>
+          <h2 class="section-heading">Omega. Patch cables,<br>knobs and wooden ends.</h2>
+          <p class="section-sub">Five instruments modelled on semi-modular synths and drum hardware, each with a patch bay you drag cables around, and a rack to play up to eight of them together. Free, with no licence and no reminder.</p>
+          <div class="pay-ctas" style="margin-top:28px"><a href="omega.html" class="btn-primary om-btn">Meet Omega</a><a href="download.html#omega" class="btn-secondary">Download free</a></div>
+        </div>
+      </div>
+      <div class="om-row">
+        <a class="om-card" href="omega-dfam.html"><img src="omega-dfam-plugin-panel.jpg" alt="" width="1500" height="634" loading="lazy"><strong>Omega DFAM</strong><span>Percussion synth</span></a>
+        <a class="om-card" href="omega-mother-32.html"><img src="omega-mother-32-plugin-panel.jpg" alt="" width="1500" height="634" loading="lazy"><strong>Omega Mother-32</strong><span>Mono synth, 32 steps</span></a>
+        <a class="om-card" href="omega-subharmonicon.html"><img src="omega-subharmonicon-plugin-panel.jpg" alt="" width="1500" height="634" loading="lazy"><strong>Omega Subharmonicon</strong><span>Polyrhythmic synth</span></a>
+        <a class="om-card" href="omega-labyrinth.html"><img src="omega-labyrinth-plugin-panel.jpg" alt="" width="1500" height="634" loading="lazy"><strong>Omega Labyrinth</strong><span>Generative synth</span></a>
+        <a class="om-card" href="omega-sds-3.html"><img src="omega-sds-3-plugin-panel.jpg" alt="" width="1500" height="634" loading="lazy"><strong>Omega SDS-3</strong><span>Four-channel drums</span></a>
+      </div>
+      <p class="pay-fine">Omega is an unofficial fan project, not made by, endorsed by or connected with Moog Music Inc., Simmons or Behringer.</p>
+    </div>
+  </section>
+
   <section id="pricing">
     <div class="container">
       <div class="pay-inner">
@@ -717,8 +756,8 @@ footer { border-top: 1px solid var(--border); padding: 48px 0 36px; }
           <div class="fb-sub">Development Project</div>
           <p>Indie audio plugin development from Bath, UK. Building the <span class="mu-d">μ</span>-series: creative instruments for electronic music producers, made for the DAW and for the stage.</p>
         </div>
-        <div class="footer-col"><h4>Products</h4><ul><li><a href="mu-clid.html"><span class="mu-d">μ</span>-clid</a></li><li><a href="mu-tant.html"><span class="mu-d">μ</span>-tant</a></li><li><a href="mu-toni.html"><span class="mu-d">μ</span>-toni</a></li><li><a href="mu-on.html"><span class="mu-d">μ</span>-on</a></li><li><a href="mu-tilate.html"><span class="mu-d">μ</span>-tilate</a></li><li><a href="mu-clid-midi.html"><span class="mu-d">μ</span>-clid MIDI</a></li><li><a href="mu-toni-midi.html"><span class="mu-d">μ</span>-toni MIDI</a></li><li><a href="mu-link.html"><span class="mu-d">μ</span>-link</a></li><li><a href="mu-tronic.html"><span class="mu-d">μ</span>-tronic</a></li></ul></div>
-        <div class="footer-col"><h4>Release notes</h4><ul><li><a href="mu-clid-releases.html"><span class="mu-d">μ</span>-clid</a></li><li><a href="mu-tant-releases.html"><span class="mu-d">μ</span>-tant</a></li><li><a href="mu-toni-releases.html"><span class="mu-d">μ</span>-toni</a></li><li><a href="mu-on-releases.html"><span class="mu-d">μ</span>-on</a></li><li><a href="mu-tilate-releases.html"><span class="mu-d">μ</span>-tilate</a></li><li><a href="mu-clid-midi-releases.html"><span class="mu-d">μ</span>-clid MIDI</a></li><li><a href="mu-toni-midi-releases.html"><span class="mu-d">μ</span>-toni MIDI</a></li><li><a href="mu-link-releases.html"><span class="mu-d">μ</span>-link</a></li><li><a href="mu-tronic-releases.html"><span class="mu-d">μ</span>-tronic</a></li><li><a href="mu-host-releases.html"><span class="mu-d">μ</span>-host</a></li></ul></div>
+        <div class="footer-col"><h4>Products</h4><ul><li><a href="mu-clid.html"><span class="mu-d">μ</span>-clid</a></li><li><a href="mu-tant.html"><span class="mu-d">μ</span>-tant</a></li><li><a href="mu-toni.html"><span class="mu-d">μ</span>-toni</a></li><li><a href="mu-on.html"><span class="mu-d">μ</span>-on</a></li><li><a href="mu-tilate.html"><span class="mu-d">μ</span>-tilate</a></li><li><a href="mu-clid-midi.html"><span class="mu-d">μ</span>-clid MIDI</a></li><li><a href="mu-toni-midi.html"><span class="mu-d">μ</span>-toni MIDI</a></li><li><a href="mu-link.html"><span class="mu-d">μ</span>-link</a></li><li><a href="mu-tronic.html"><span class="mu-d">μ</span>-tronic</a></li><li><a href="omega.html">Omega</a></li></ul></div>
+        <div class="footer-col"><h4>Release notes</h4><ul><li><a href="mu-clid-releases.html"><span class="mu-d">μ</span>-clid</a></li><li><a href="mu-tant-releases.html"><span class="mu-d">μ</span>-tant</a></li><li><a href="mu-toni-releases.html"><span class="mu-d">μ</span>-toni</a></li><li><a href="mu-on-releases.html"><span class="mu-d">μ</span>-on</a></li><li><a href="mu-tilate-releases.html"><span class="mu-d">μ</span>-tilate</a></li><li><a href="mu-clid-midi-releases.html"><span class="mu-d">μ</span>-clid MIDI</a></li><li><a href="mu-toni-midi-releases.html"><span class="mu-d">μ</span>-toni MIDI</a></li><li><a href="mu-link-releases.html"><span class="mu-d">μ</span>-link</a></li><li><a href="mu-tronic-releases.html"><span class="mu-d">μ</span>-tronic</a></li><li><a href="mu-host-releases.html"><span class="mu-d">μ</span>-host</a></li><li><a href="omega-releases.html">Omega</a></li></ul></div>
         <div class="footer-col"><h4>Company</h4><ul><li><a href="download.html">Download</a></li><li><a href="index.html#pricing">Pricing</a></li><li><a href="index.html#community">Community</a></li><li><a href="free-vst3-clap-plugins.html">Free VST3 &amp; CLAP plugins</a></li><li><a href="guides.html">Guides</a></li><li><a href="contact.html">Contact</a></li><li><a href="https://github.com/AndyTuke/mu-family">Source (GPLv3)</a></li><li><a href="mailto:info@transwarp.me">info@transwarp.me</a></li><li><a href="mailto:feedback@transwarp.me">Feedback and feature requests</a></li></ul></div>
       </div>
       <div class="footer-bottom">
